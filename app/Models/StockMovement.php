@@ -63,4 +63,25 @@ class StockMovement extends Model
     {
         return $this->belongsTo(User::class);
     }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function typeLabels(): array
+    {
+        return [
+            self::TYPE_INITIAL => 'Inicial',
+            self::TYPE_PURCHASE => 'Compra',
+            self::TYPE_ADJUSTMENT => 'Ajuste',
+            self::TYPE_TRANSFER_IN => 'Transferencia entrada',
+            self::TYPE_TRANSFER_OUT => 'Transferencia salida',
+            self::TYPE_SALE => 'Venta',
+            self::TYPE_RETURN => 'Devolución',
+        ];
+    }
+
+    public static function typeLabel(string $type): string
+    {
+        return self::typeLabels()[$type] ?? $type;
+    }
 }

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Tenant\CategoryController;
+use App\Http\Controllers\Tenant\InventoryController;
 use App\Http\Controllers\Tenant\ProductController;
 use App\Http\Controllers\Tenant\TaxController;
 use App\Http\Controllers\Tenant\WorkspaceController;
@@ -16,7 +17,11 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::resource('categories', CategoryController::class)->only(['index', 'store', 'update', 'destroy']);
         Route::resource('taxes', TaxController::class)->only(['index', 'store', 'update', 'destroy']);
 
-        Route::get('inventory', [WorkspaceController::class, 'inventory'])->name('inventory.index');
+        Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');
+        Route::post('inventory/adjustments', [InventoryController::class, 'adjust'])->name('inventory.adjust');
+        Route::post('inventory/transfers', [InventoryController::class, 'transfer'])->name('inventory.transfer');
+        Route::get('inventory/movements', [InventoryController::class, 'movements'])->name('inventory.movements');
+
         Route::get('suppliers', [WorkspaceController::class, 'suppliers'])->name('suppliers.index');
         Route::get('purchases', [WorkspaceController::class, 'purchases'])->name('purchases.index');
     });

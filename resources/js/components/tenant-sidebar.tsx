@@ -3,7 +3,7 @@ import { NavUser } from '@/components/nav-user';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { type NavItem, type SharedData } from '@/types';
 import { Link, usePage } from '@inertiajs/react';
-import { Boxes, LayoutGrid, Package, Percent, ShoppingCart, Store, Tags, Truck } from 'lucide-react';
+import { Boxes, History, LayoutGrid, Package, Percent, ShoppingCart, Store, Tags, Truck } from 'lucide-react';
 
 interface TenantSharedData extends SharedData {
     tenant?: {
@@ -47,6 +47,11 @@ export function TenantSidebar() {
             title: 'Inventario',
             url: '/app/inventory',
             icon: Boxes,
+        },
+        {
+            title: 'Movimientos',
+            url: '/app/inventory/movements',
+            icon: History,
         },
         {
             title: 'Proveedores',

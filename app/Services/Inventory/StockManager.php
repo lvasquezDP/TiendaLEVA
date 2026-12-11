@@ -8,6 +8,7 @@ use App\Models\StockMovement;
 use App\Models\User;
 use App\Models\Warehouse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class StockManager
 {
@@ -61,6 +62,155 @@ class StockManager
                 'quantity' => $quantity,
                 'unit_cost' => $unitCost,
                 'notes' => 'Stock inicial',
+            ]);
+        });
+    }
+
+    public function adjust(
+        Product $product,
+        Warehouse $warehouse,
+        float $newQuantity,
+        ?User $user = null,
+        ?string $notes = null,
+    ): ?StockMovement {
+        if (! $product->track_stock) {
+            throw ValidationException::withMessages([
+                'product_id' => 'Este producto no controla stock.',
+            ]);
+        }
+
+        abort_unless((int) $warehouse->tenant_id === (int) $product->tenant_id, 403);
+
+        $newQuantity = round(max(0, $newQuantity), 3);
+
+        return DB::transaction(function () use ($product, $warehouse, $newQuantity, $user, $notes): ?StockMovement {
+            $stock = Stock::query()
+                ->where('tenant_id', $product->tenant_id)
+                ->where('warehouse_id', $warehouse->id)
+                ->where('product_id', $product->id)
+                ->lockForUpdate()
+                ->first();
+
+            $current = (float) ($stock?->quantity ?? 0);
+            $delta = round($newQuantity - $current, 3);
+
+            if (abs($delta) < 0.0005) {
+                return null;
+            }
+
+            if ($stock === null) {
+                $stock = Stock::query()->create([
+                    'tenant_id' => $product->tenant_id,
+                    'warehouse_id' => $warehouse->id,
+                    'product_id' => $product->id,
+                    'quantity' => 0,
+                    'min_quantity' => 0,
+                ]);
+            }
+
+            $stock->update(['quantity' => $newQuantity]);
+
+            return StockMovement::query()->create([
+                'tenant_id' => $product->tenant_id,
+                'warehouse_id' => $warehouse->id,
+                'product_id' => $product->id,
+                'user_id' => $user?->id,
+                'type' => StockMovement::TYPE_ADJUSTMENT,
+                'quantity' => $delta,
+                'unit_cost' => $product->cost,
+                'notes' => $notes ?: 'Ajuste manual',
+            ]);
+        });
+    }
+
+    public function transfer(
+        Product $product,
+        Warehouse $from,
+        Warehouse $to,
+        float $quantity,
+        ?User $user = null,
+        ?string $notes = null,
+    ): void {
+        if (! $product->track_stock) {
+            throw ValidationException::withMessages([
+                'product_id' => 'Este producto no controla stock.',
+            ]);
+        }
+
+        abort_unless(
+            (int) $from->tenant_id === (int) $product->tenant_id
+                && (int) $to->tenant_id === (int) $product->tenant_id,
+            403,
+        );
+
+        if ($from->id === $to->id) {
+            throw ValidationException::withMessages([
+                'to_warehouse_id' => 'El almacén de destino debe ser distinto al de origen.',
+            ]);
+        }
+
+        $quantity = round($quantity, 3);
+
+        if ($quantity <= 0) {
+            throw ValidationException::withMessages([
+                'quantity' => 'La cantidad debe ser mayor que cero.',
+            ]);
+        }
+
+        DB::transaction(function () use ($product, $from, $to, $quantity, $user, $notes): void {
+            $source = Stock::query()
+                ->where('tenant_id', $product->tenant_id)
+                ->where('warehouse_id', $from->id)
+                ->where('product_id', $product->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($source === null || (float) $source->quantity < $quantity) {
+                throw ValidationException::withMessages([
+                    'quantity' => 'No hay stock suficiente en el almacén de origen.',
+                ]);
+            }
+
+            $destination = Stock::query()
+                ->where('tenant_id', $product->tenant_id)
+                ->where('warehouse_id', $to->id)
+                ->where('product_id', $product->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($destination === null) {
+                $destination = Stock::query()->create([
+                    'tenant_id' => $product->tenant_id,
+                    'warehouse_id' => $to->id,
+                    'product_id' => $product->id,
+                    'quantity' => 0,
+                    'min_quantity' => 0,
+                ]);
+            }
+
+            $source->decrement('quantity', $quantity);
+            $destination->increment('quantity', $quantity);
+
+            StockMovement::query()->create([
+                'tenant_id' => $product->tenant_id,
+                'warehouse_id' => $from->id,
+                'product_id' => $product->id,
+                'user_id' => $user?->id,
+                'type' => StockMovement::TYPE_TRANSFER_OUT,
+                'quantity' => -$quantity,
+                'unit_cost' => $product->cost,
+                'notes' => $notes ?: 'Transferencia a '.$to->name,
+            ]);
+
+            StockMovement::query()->create([
+                'tenant_id' => $product->tenant_id,
+                'warehouse_id' => $to->id,
+                'product_id' => $product->id,
+                'user_id' => $user?->id,
+                'type' => StockMovement::TYPE_TRANSFER_IN,
+                'quantity' => $quantity,
+                'unit_cost' => $product->cost,
+                'notes' => $notes ?: 'Transferencia desde '.$from->name,
             ]);
         });
     }

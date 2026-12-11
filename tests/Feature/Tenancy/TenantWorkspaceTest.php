@@ -57,7 +57,7 @@ class TenantWorkspaceTest extends TestCase
     {
         [$tenant, $owner] = $this->tenantWithOwner();
 
-        foreach (['inventory', 'suppliers', 'purchases'] as $module) {
+        foreach (['suppliers', 'purchases'] as $module) {
             $this->actingAs($owner)
                 ->withHeader('X-Tenant', $tenant->slug)
                 ->get('/app/'.$module)

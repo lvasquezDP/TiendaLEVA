@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Tenant;
 
 use App\Models\Branch;
+use App\Models\Stock;
 use App\Models\Warehouse;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -40,6 +41,7 @@ class WorkspaceController extends TenantController
         return Inertia::render('tenant/dashboard', [
             'branches' => $branches,
             'warehouses' => $warehouses,
+            'lowStockCount' => Stock::query()->lowStock()->count(),
             'subscription' => $tenant->subscription === null ? null : [
                 'status' => $tenant->subscription->status->value,
                 'status_label' => $tenant->subscription->status->label(),
@@ -47,11 +49,6 @@ class WorkspaceController extends TenantController
                 'current_period_end' => $tenant->subscription->current_period_end?->toIso8601String(),
             ],
         ]);
-    }
-
-    public function inventory(): Response
-    {
-        return $this->module('Inventario', 'Stock por almacén, movimientos, ajustes y transferencias.');
     }
 
     public function suppliers(): Response

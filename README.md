@@ -17,6 +17,7 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - Configuración inicial de la tienda (nombre, moneda, zona horaria y pie de ticket).
 - Fase 2 en curso: workspace de tienda, sucursal principal y almacén principal.
 - Catálogo: categorías, impuestos, productos con SKU/código de barras y stock inicial.
+- Inventario: ajustes manuales, transferencias, stock bajo y movimientos.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -165,8 +166,9 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 
 - `/app`: panel de la tienda con sucursales, almacenes y suscripción.
 - `/app/products`, `/app/categories`, `/app/taxes`: catálogo real.
-- `/app/inventory`, `/app/suppliers`, `/app/purchases`: placeholders de los módulos que se
-  construyen en las siguientes tandas.
+- `/app/inventory`, `/app/inventory/movements`: inventario real.
+- `/app/suppliers`, `/app/purchases`: placeholders de los módulos que se construyen en las
+  siguientes tandas.
 - Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
   tienda; los administradores de plataforma también pueden entrar para soporte.
 - Cada tenant recibe una **Sucursal principal** y un **Almacén principal** al registrarse o al
@@ -191,6 +193,21 @@ subdominio de cada tienda, bajo el prefijo `/app`:
   ahora.
 - El formulario valida que categoría, impuesto y almacén pertenezcan a la tienda activa.
 
+## Inventario
+
+- `/app/inventory` muestra el stock por producto y almacén, con filtro por almacén y “solo stock
+  bajo”.
+- `/app/inventory/movements` muestra el historial de movimientos con filtros por almacén y tipo.
+- **Ajuste manual**: se escribe la cantidad contada y se registra la diferencia como movimiento
+  `adjustment` con cantidad firmada.
+- **Transferencia**: mueve stock entre dos almacenes/sucursales y genera dos movimientos,
+  `transfer_out` y `transfer_in`. Si no hay stock suficiente, se rechaza la operación.
+- Las alertas de stock bajo se muestran en inventario y en el panel de la tienda cuando
+  `quantity <= min_quantity` y el mínimo es mayor que cero.
+- `App\Services\Inventory\StockManager` centraliza `recordInitial`, `adjust` y `transfer`. Los
+  movimientos son inmutables y el stock no se modifica directamente desde otros lugares.
+- Los ajustes y transferencias usan transacciones y bloqueo de la fila de stock.
+
 ## Estructura relevante
 
 ```
@@ -198,7 +215,7 @@ app/
   Console/Commands/         SendTrialEndingReminders
   Enums/                    SubscriptionStatus
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax controllers
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory controllers
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request
   Mail/                     Correos transaccionales
@@ -216,13 +233,14 @@ database/migrations/        tenants, branches, warehouses, categories, taxes, pr
 resources/js/
   components/               UI compartida + tenant-sidebar + tenant/product-form
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central, tenant y catálogo)
+  pages/                    Páginas Inertia (central, tenant, catálogo e inventario)
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales
   tenant.php                Workspace /app del tenant
   channels.php              Canales de broadcasting
   auth.php / settings.php   Autenticación y ajustes
+tests/bootstrap.php         Fuerza SQLite/array/sync antes de cargar .env
 ```
 
 ## Realtime
@@ -243,6 +261,10 @@ vendor/bin/pint --test
 npm run build
 ```
 
+Los tests se ejecutan siempre con SQLite en memoria: `tests/bootstrap.php` fija el entorno antes de
+que Laravel cargue `.env`, y `.env.testing` contiene la configuración de pruebas. No necesitas
+MariaDB para correr la suite.
+
 El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior.
 
 ## Roadmap
@@ -251,7 +273,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
-| 2 | En curso: workspace, sucursales/almacenes y catálogo; luego inventario, proveedores, compras y contrato de sincronización |
+| 2 | En curso: workspace, sucursales/almacenes, catálogo e inventario; luego proveedores, compras y contrato de sincronización |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |

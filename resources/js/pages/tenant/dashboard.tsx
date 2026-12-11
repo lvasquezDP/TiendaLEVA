@@ -35,6 +35,7 @@ interface DashboardProps {
     branches: BranchSummary[];
     warehouses: WarehouseSummary[];
     subscription: SubscriptionSummary | null;
+    lowStockCount: number;
 }
 
 interface TenantSharedData {
@@ -104,7 +105,7 @@ function subscriptionVariant(status?: string): 'default' | 'secondary' | 'outlin
     }
 }
 
-export default function TenantDashboard({ branches, warehouses, subscription }: DashboardProps) {
+export default function TenantDashboard({ branches, warehouses, subscription, lowStockCount }: DashboardProps) {
     const { tenant } = usePage<TenantSharedData>().props;
     const settingsUrl = tenant ? route('tenant.settings.edit', tenant.id) : '/dashboard';
 
@@ -125,6 +126,15 @@ export default function TenantDashboard({ branches, warehouses, subscription }: 
                         Administra el catálogo, el inventario y las compras de tu negocio.
                     </p>
                 </div>
+
+                {lowStockCount > 0 && (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+                        Hay {lowStockCount} {lowStockCount === 1 ? 'producto' : 'productos'} con stock bajo.{' '}
+                        <Link href={route('tenant.inventory.index', { low_stock: 1 })} className="font-medium underline">
+                            Revisar inventario
+                        </Link>
+                    </div>
+                )}
 
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                     <Card>

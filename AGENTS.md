@@ -4,9 +4,10 @@ TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Phase 0 plus Phase 1
 exists**: auth, tenant foundation, Filament admin, Reverb, `/register` creating a user + store +
 14-day trial + owner membership, plans/subscriptions with manual billing actions, transactional
 emails, and initial store settings. **Phase 2 has started**: branches/warehouses, automatic default
-provisioning, a tenant workspace under `/app`, and a catalog (categories, taxes, products with
-SKU/barcode and initial stock). There are no sales, full inventory movements, online payments or
-webhooks yet. `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
+provisioning, a tenant workspace under `/app`, a catalog (categories, taxes, products with
+SKU/barcode and initial stock), and inventory (adjustments, transfers, low-stock alerts, movement
+history). There are no sales, suppliers/purchases, online payments or webhooks yet. `README.md` is
+the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -56,7 +57,11 @@ fail with `Vite manifest not found`.
   Category/tax/warehouse references must be validated against the active tenant.
 - Initial stock goes through `App\Services\Inventory\StockManager`; it creates the `stocks` row and
   an `initial` `stock_movements` row. Do not edit `Stock.quantity` directly outside the service.
-  Product edit intentionally does not change stock; adjustments belong to the inventory slice.
+  Product edit intentionally does not change stock.
+- Inventory adjustments and transfers also go through `StockManager` (`adjust`, `transfer`).
+  Movements use signed quantities (`adjustment` can be negative, transfers create `transfer_out` +
+  `transfer_in`). Do not add a second code path that mutates stock.
+- Low-stock rows are `quantity <= min_quantity` with `min_quantity > 0` (`Stock::scopeLowStock`).
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -85,7 +90,9 @@ fail with `Vite manifest not found`.
   `TenantSidebar`. Tenant routes are under `/app`; the central dashboard is `/dashboard`.
 - Tenant catalog pages live under `resources/js/pages/tenant/` (`products`, `categories`, `taxes`);
   the shared product form is `components/tenant/product-form.tsx`. Stock is read-only on product
-  edit until the inventory slice.
+  edit.
+- Inventory pages are `pages/tenant/inventory/index.tsx` and `movements.tsx`; stock changes only via
+  the adjustment/transfer forms, which call `StockManager`.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
 - Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
 - UI primitives are shadcn-style components under `resources/js/components/ui`; Tailwind 4 is wired
@@ -123,6 +130,8 @@ fail with `Vite manifest not found`.
 
 - PHPUnit 11 classes only; no Pest helpers.
 - Feature tests use `RefreshDatabase`.
+- Tests always run on SQLite in memory: `tests/bootstrap.php` forces the env before Laravel loads
+  `.env`, and `.env.testing` mirrors the config. Do not switch tests to MySQL or remove the bootstrap.
 - `PlatformAdminAccessTest` renders Filament pages and is the slowest test (~20s locally); keep it.
 - Filament table actions are exercised with Livewire in `tests/Feature/Platform/TenantActionsTest.php`.
 - Mail templates are rendered in `BillingMailTest`; keep that test when editing Blade mail views.
@@ -130,14 +139,16 @@ fail with `Vite manifest not found`.
   `TenantWorkspaceTest`, `TenantProvisionerTest` and `BranchIsolationTest`.
 - Catalog behavior (initial stock, tenant scoping, SKU/barcode uniqueness, search, CRUD) is covered
   in `TenantCatalogTest`.
+- Inventory behavior (adjustments, transfers, insufficient stock, low-stock filter, movements,
+  tenant scoping) is covered in `TenantInventoryTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 
 - The planned POS is a **standalone PWA at `/pos`** with its own service worker and IndexedDB, not an
   Inertia page. Don't entangle the backoffice with offline storage.
-- Stock movements are append-only; initial stock is created by `StockManager`. Never mutate stock
-  directly once inventory adjustments exist.
+- Stock movements are append-only; initial stock, adjustments and transfers are created by
+  `StockManager`. Never mutate stock directly.
 - Product delete is currently a hard delete that cascades stock and movements; consider soft deletes
   once sales/history exist.
 - Keep tenant isolation tests and Filament access tests passing when adding modules.
