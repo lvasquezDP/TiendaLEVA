@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Enums\SubscriptionStatus;
+use App\Models\Plan;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -12,6 +14,16 @@ use Tests\TestCase;
 class RegistrationTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Plan::factory()->create([
+            'slug' => (string) config('billing.default_plan_slug'),
+            'is_active' => true,
+        ]);
+    }
 
     public function test_registration_screen_can_be_rendered(): void
     {
@@ -49,6 +61,13 @@ class RegistrationTest extends TestCase
             'user_id' => $user->id,
             'role' => 'owner',
         ]);
+
+        $subscription = $tenant->subscription()->firstOrFail();
+
+        $this->assertSame(SubscriptionStatus::Trialing, $subscription->status);
+        $this->assertNotNull($subscription->plan_id);
+        $this->assertNotNull($subscription->current_period_end);
+        $this->assertTrue($subscription->current_period_end->equalTo($tenant->trial_ends_at));
     }
 
     public function test_it_generates_a_slug_from_the_store_name(): void

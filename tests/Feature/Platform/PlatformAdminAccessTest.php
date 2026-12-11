@@ -29,5 +29,7 @@ class PlatformAdminAccessTest extends TestCase
         $this->actingAs($admin)->get('/admin')->assertOk();
         $this->actingAs($admin)->get('/admin/tenants')->assertOk();
         $this->actingAs($admin)->get('/admin/tenants/create')->assertOk();
+        $this->actingAs($admin)->get('/admin/plans')->assertOk();
+        $this->actingAs($admin)->get('/admin/plans/create')->assertOk();
     }
 }

@@ -1,9 +1,10 @@
 # AGENTS.md
 
-TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Phase 0 plus registration onboarding
-exists**: auth, tenant foundation, Filament admin, Reverb, and `/register` creating a user + store +
-14-day trial + owner membership. There are no products, sales, inventory or billing modules yet.
-`README.md` is the architecture/roadmap reference; keep it in sync when changing design.
+TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Phase 0 plus Phase 1 onboarding
+exists**: auth, tenant foundation, Filament admin, Reverb, `/register` creating a user + store +
+14-day trial + owner membership, plus plans, subscriptions and manual billing actions in `/admin`.
+There are no products, sales, inventory, online payments or webhooks yet. `README.md` is the
+architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -43,9 +44,15 @@ fail with `Vite manifest not found`.
   Current UI routes are central-auth only; do not assume a tenant is present in controllers.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
-- Registration lives in `RegisteredUserController`: one DB transaction creates the user, the tenant
-  (`trial_ends_at = +14 days`) and the `owner` membership. Slugs are normalized with `Str::slug` and
-  validated against `config('tenancy.reserved_slugs')`.
+- Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
+  user, the tenant and the `owner` membership, then calls `SubscriptionManager::startTrial()`. Slugs
+  are normalized in the request and validated against `config('tenancy.reserved_slugs')`.
+- Billing lives in `App\Services\Billing\SubscriptionManager` (`startTrial`, `extendTrial`,
+  `activate`, `suspend`). Use it instead of mutating tenant/subscription status ad hoc.
+- Plans are managed in `/admin/plans`. `/admin/tenants` row actions are the manual activation surface
+  (extend trial, activate with a plan, suspend); they are covered by Livewire tests.
+- `tenants.status` is operational (suspension blocks tenant resolution); `subscriptions.status` is
+  billing. `trial_days` and the default plan slug come from `config/billing.php` (`BILLING_*`).
 - `Membership.role` is a plain string (`owner`, etc.). spatie/laravel-permission is **not** installed.
 - `Tenant` carries `currency` and `timezone`; use those for tenant-facing money/dates, not global config.
 
@@ -79,7 +86,8 @@ fail with `Vite manifest not found`.
   `.env.example`. Tests use SQLite `:memory:` (`phpunit.xml`), so they do not need MariaDB.
 - Local cache/queue/sessions use the database; **do not assume Redis is running**.
 - Seeded accounts (password `password`): `admin@tiendaleva.test` (platform admin) and
-  `dueno@tiendaleva.test` (owner of the `demo` tenant). The seeder is idempotent.
+  `dueno@tiendaleva.test` (owner of the `demo` tenant). The seeder is idempotent and creates the
+  `basico` plan plus the demo trial subscription.
 - Dev URLs: `http://localhost:8000`, demo store `http://demo.localhost:8000`, admin `/admin`.
 - New user-facing copy should be Spanish. The register screen and dashboard are Spanish; login,
   password-reset and settings screens are still English from the starter kit.
@@ -89,6 +97,7 @@ fail with `Vite manifest not found`.
 - PHPUnit 11 classes only; no Pest helpers.
 - Feature tests use `RefreshDatabase`.
 - `PlatformAdminAccessTest` renders Filament pages and is the slowest test (~20s locally); keep it.
+- Filament table actions are exercised with Livewire in `tests/Feature/Platform/TenantActionsTest.php`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails

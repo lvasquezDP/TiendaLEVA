@@ -13,6 +13,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('dashboard', function (Request $request) {
         $tenants = $request->user()
             ->tenants()
+            ->with(['subscription.plan'])
             ->orderBy('name')
             ->get()
             ->map(fn (Tenant $tenant): array => [
@@ -22,6 +23,12 @@ Route::middleware(['auth'])->group(function () {
                 'status' => $tenant->status,
                 'currency' => $tenant->currency,
                 'trial_ends_at' => $tenant->trial_ends_at?->toIso8601String(),
+                'subscription' => $tenant->subscription === null ? null : [
+                    'status' => $tenant->subscription->status->value,
+                    'status_label' => $tenant->subscription->status->label(),
+                    'plan' => $tenant->subscription->plan?->name,
+                    'current_period_end' => $tenant->subscription->current_period_end?->toIso8601String(),
+                ],
             ]);
 
         return Inertia::render('dashboard', [

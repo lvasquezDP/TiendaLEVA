@@ -7,11 +7,12 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 
 ## Estado actual
 
-**Fase 0 completada; Fase 1 en curso (registro).**
+**Fase 0 completada; Fase 1 en curso (registro, planes y suscripciones).**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, verificación de correo, recuperación de contraseña y perfil.
 - Registro que crea usuario, tienda, prueba de 14 días y membresía de dueño.
+- Planes y suscripciones con estados y activación manual desde `/admin`.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -91,26 +92,48 @@ Reglas al añadir modelos de negocio:
 
 ## Registro de tiendas
 
-`POST /register` valida y, en una sola transacción, crea:
+`POST /register` valida con `App\Http\Requests\Auth\RegisterRequest` y, en una sola transacción, crea:
 
 1. El usuario dueño.
-2. La tienda con `status = active` y `trial_ends_at = now()->addDays(14)`.
-3. La membresía `owner` en `memberships`.
+2. La tienda con `status = active`.
+3. La suscripción en `trialing` con el plan por defecto y `trial_ends_at = now()->addDays(14)`.
+4. La membresía `owner` en `memberships`.
 
 El slug se normaliza con `Str::slug`, se valida contra `config('tenancy.reserved_slugs')` y debe ser
 único. Tras registrarse, el usuario va al dashboard central, donde ve sus tiendas y el enlace al
 subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.php`.
 
+## Planes y suscripciones
+
+- `plans`: catálogo editable en `/admin/plans` (nombre, slug, precio, moneda, periodicidad y activo).
+- `subscriptions`: una por tienda (`tenant_id` único). Estados en `App\Enums\SubscriptionStatus`:
+  `trialing`, `active`, `past_due`, `suspended`, `canceled`.
+- Al registrarse se crea la suscripción en `trialing` con el plan por defecto
+  (`BILLING_DEFAULT_PLAN_SLUG`, el seeder crea `basico`) y el trial de `BILLING_TRIAL_DAYS` (14).
+- `App\Services\Billing\SubscriptionManager` centraliza `startTrial`, `extendTrial`, `activate` y
+  `suspend`; no se modifica el estado a mano en los controladores.
+- En `/admin/tenants` hay acciones por fila:
+  - **Extender prueba**: agrega días desde el final actual (o desde hoy si ya venció).
+  - **Activar**: elige un plan y abre un periodo de un mes.
+  - **Suspender**: bloquea el acceso porque `ResolveTenant` solo resuelve tiendas activas.
+- `tenants.status` es el estado operativo; `subscriptions.status` es el estado de facturación.
+  `past_due` y `canceled` quedan listos para los webhooks de pago de la siguiente parte de la fase.
+- El plan del seeder tiene precio 0 como marcador: edítalo en `/admin/plans` antes de producción.
+
 ## Estructura relevante
 
 ```
 app/
+  Enums/                    SubscriptionStatus
   Filament/                 Panel de plataforma
   Http/Middleware/          ResolveTenant, EnsureTenant, Inertia
+  Http/Requests/            RegisterRequest, LoginRequest
   Models/Concerns/          BelongsToTenant
+  Services/Billing/         SubscriptionManager
   Tenancy/                  TenantContext
+config/billing.php
 config/tenancy.php
-database/migrations/        tenants, memberships, tenant_settings
+database/migrations/        tenants, memberships, tenant_settings, plans, subscriptions
 resources/js/
   components/               UI compartida (shadcn)
   layouts/                  Layouts de la app
@@ -146,7 +169,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 | Fase | Contenido |
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
-| 1 | Registro/onboarding de tiendas (hecho: usuario + tienda + trial + dueño) y suscripciones (Stripe, MercadoPago y activación manual) |
+| 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin`); faltan Stripe/MercadoPago, webhooks y correos |
 | 2 | Catálogo, inventario, almacenes, proveedores, compras y contrato de sincronización |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |

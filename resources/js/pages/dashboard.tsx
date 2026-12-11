@@ -5,7 +5,27 @@ import AppLayout from '@/layouts/app-layout';
 import { tenantUrl } from '@/lib/tenancy';
 import { type BreadcrumbItem } from '@/types';
 import { Head, usePage } from '@inertiajs/react';
-import { ArrowUpRight, BarChart3, Boxes, CheckCircle2, Clock3, MessageSquare, Package, ReceiptText, Store, Truck, Users } from 'lucide-react';
+import {
+    ArrowUpRight,
+    BarChart3,
+    Boxes,
+    CheckCircle2,
+    Clock3,
+    CreditCard,
+    MessageSquare,
+    Package,
+    ReceiptText,
+    Store,
+    Truck,
+    Users,
+} from 'lucide-react';
+
+interface SubscriptionSummary {
+    status: string;
+    status_label: string;
+    plan: string | null;
+    current_period_end: string | null;
+}
 
 interface TenantSummary {
     id: number;
@@ -14,6 +34,7 @@ interface TenantSummary {
     status: string;
     currency: string;
     trial_ends_at: string | null;
+    subscription: SubscriptionSummary | null;
 }
 
 interface DashboardProps {
@@ -81,6 +102,7 @@ const foundations = [
     'Multi-tenant con contexto y aislamiento',
     'Panel de plataforma en /admin',
     'Registro con tienda, trial de 14 días y dueño',
+    'Planes y suscripciones con activación manual',
     'WebSockets con Laravel Reverb',
 ];
 
@@ -92,11 +114,40 @@ function daysLeft(iso: string | null): number | null {
     return Math.max(Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000), 0);
 }
 
+function formatDate(iso: string | null): string {
+    if (!iso) {
+        return '—';
+    }
+
+    return new Intl.DateTimeFormat('es', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(iso));
+}
+
+function subscriptionVariant(status?: string): 'default' | 'secondary' | 'outline' | 'destructive' {
+    switch (status) {
+        case 'active':
+            return 'default';
+        case 'trialing':
+            return 'secondary';
+        case 'suspended':
+        case 'canceled':
+            return 'destructive';
+        default:
+            return 'outline';
+    }
+}
+
 export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
     const { isPlatformAdmin, flash } = usePage<SharedProps>().props;
     const activeTenants = tenants.filter((tenant) => tenant.status === 'active');
-    const trialDays = daysLeft(tenants.find((tenant) => tenant.trial_ends_at)?.trial_ends_at ?? null);
-    const currency = tenants[0]?.currency ?? '—';
+    const firstSubscription = tenants.find((tenant) => tenant.subscription)?.subscription ?? null;
+    const trialDays = daysLeft(tenants.find((tenant) => tenant.subscription?.status === 'trialing')?.trial_ends_at ?? null);
+
+    const subscriptionDescription =
+        firstSubscription?.status === 'trialing' && trialDays !== null
+            ? `Prueba: ${trialDays} días restantes`
+            : firstSubscription?.status === 'active'
+              ? `Hasta ${formatDate(firstSubscription.current_period_end)}`
+              : 'Estado de facturación de la tienda';
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
@@ -111,7 +162,7 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                         </Badge>
                     </div>
                     <p className="text-muted-foreground text-sm">
-                        Tu cuenta y tu tienda están listas. Los módulos de negocio se construyen en las siguientes fases.
+                        Tu cuenta, tu tienda y tu suscripción están listas. Los módulos de negocio se construyen en las siguientes fases.
                     </p>
                 </div>
 
@@ -146,20 +197,23 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                     </Card>
                     <Card>
                         <CardHeader className="pb-2">
-                            <CardDescription>Prueba</CardDescription>
+                            <CardDescription>Suscripción</CardDescription>
                             <CardTitle className="flex items-center gap-2 text-lg">
                                 <Clock3 className="size-4 text-amber-500" />
-                                {trialDays === null ? '—' : `${trialDays} días`}
+                                {firstSubscription?.status_label ?? 'Sin suscripción'}
                             </CardTitle>
                         </CardHeader>
-                        <CardContent className="text-muted-foreground text-xs">Tiempo restante de la prueba</CardContent>
+                        <CardContent className="text-muted-foreground text-xs">{subscriptionDescription}</CardContent>
                     </Card>
                     <Card>
                         <CardHeader className="pb-2">
-                            <CardDescription>Moneda</CardDescription>
-                            <CardTitle className="text-lg">{currency}</CardTitle>
+                            <CardDescription>Plan</CardDescription>
+                            <CardTitle className="flex items-center gap-2 text-lg">
+                                <CreditCard className="size-4 text-emerald-500" />
+                                {firstSubscription?.plan ?? '—'}
+                            </CardTitle>
                         </CardHeader>
-                        <CardContent className="text-muted-foreground text-xs">Configurable por tienda</CardContent>
+                        <CardContent className="text-muted-foreground text-xs">Plan asignado a tu tienda</CardContent>
                     </Card>
                 </div>
 
@@ -198,11 +252,25 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                                                             <Badge variant={isActive ? 'default' : 'destructive'}>
                                                                 {isActive ? 'Activa' : 'Suspendida'}
                                                             </Badge>
-                                                            {remaining !== null && (
+                                                            {tenant.subscription && (
+                                                                <Badge variant={subscriptionVariant(tenant.subscription.status)}>
+                                                                    {tenant.subscription.status_label}
+                                                                </Badge>
+                                                            )}
+                                                            {tenant.subscription?.plan && (
+                                                                <Badge variant="outline">{tenant.subscription.plan}</Badge>
+                                                            )}
+                                                            {tenant.subscription?.status === 'trialing' && remaining !== null && (
                                                                 <Badge variant="secondary">
                                                                     {remaining === 0 ? 'Prueba vence hoy' : `Prueba: ${remaining} días`}
                                                                 </Badge>
                                                             )}
+                                                            {tenant.subscription?.status === 'active' &&
+                                                                tenant.subscription.current_period_end && (
+                                                                    <Badge variant="outline">
+                                                                        Hasta {formatDate(tenant.subscription.current_period_end)}
+                                                                    </Badge>
+                                                                )}
                                                             <Badge variant="outline">{tenant.currency}</Badge>
                                                         </div>
                                                     </div>

@@ -2,8 +2,10 @@
 
 namespace Database\Seeders;
 
+use App\Models\Plan;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Billing\SubscriptionManager;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 
@@ -15,6 +17,18 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         $password = Hash::make('password');
+
+        $plan = Plan::query()->updateOrCreate(
+            ['slug' => 'basico'],
+            [
+                'name' => 'Plan Básico',
+                'price' => 0,
+                'currency' => 'USD',
+                'interval' => 'monthly',
+                'description' => 'Plan inicial. Edita el precio y las condiciones desde /admin.',
+                'is_active' => true,
+            ],
+        );
 
         User::query()->updateOrCreate(
             ['email' => 'admin@tiendaleva.test'],
@@ -52,5 +66,9 @@ class DatabaseSeeder extends Seeder
             ['user_id' => $owner->id],
             ['role' => 'owner'],
         );
+
+        if (! $tenant->subscription()->exists()) {
+            app(SubscriptionManager::class)->startTrial($tenant, $plan);
+        }
     }
 }

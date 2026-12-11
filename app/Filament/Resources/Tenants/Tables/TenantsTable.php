@@ -2,11 +2,20 @@
 
 namespace App\Filament\Resources\Tenants\Tables;
 
+use App\Enums\SubscriptionStatus;
+use App\Models\Plan;
+use App\Models\Tenant;
+use App\Services\Billing\SubscriptionManager;
+use Filament\Actions\Action;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ForceDeleteBulkAction;
 use Filament\Actions\RestoreBulkAction;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
+use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TrashedFilter;
@@ -43,6 +52,34 @@ class TenantsTable
                         'suspended' => 'danger',
                         default => 'gray',
                     }),
+                TextColumn::make('subscription.status')
+                    ->label('Suscripción')
+                    ->badge()
+                    ->formatStateUsing(function ($state): string {
+                        if ($state instanceof SubscriptionStatus) {
+                            return $state->label();
+                        }
+
+                        return is_string($state)
+                            ? SubscriptionStatus::tryFrom($state)?->label() ?? $state
+                            : 'Sin suscripción';
+                    })
+                    ->color(function ($state): string {
+                        if ($state instanceof SubscriptionStatus) {
+                            return $state->color();
+                        }
+
+                        return is_string($state)
+                            ? SubscriptionStatus::tryFrom($state)?->color() ?? 'gray'
+                            : 'gray';
+                    }),
+                TextColumn::make('subscription.plan.name')
+                    ->label('Plan')
+                    ->placeholder('—'),
+                TextColumn::make('subscription.current_period_end')
+                    ->label('Periodo hasta')
+                    ->dateTime('d/m/Y')
+                    ->placeholder('—'),
                 TextColumn::make('memberships_count')
                     ->label('Usuarios')
                     ->counts('memberships')
@@ -73,6 +110,78 @@ class TenantsTable
             ])
             ->recordActions([
                 EditAction::make(),
+                Action::make('extendTrial')
+                    ->label('Extender prueba')
+                    ->icon(Heroicon::OutlinedClock)
+                    ->color('info')
+                    ->modalHeading('Extender prueba')
+                    ->modalSubmitActionLabel('Extender')
+                    ->schema([
+                        TextInput::make('days')
+                            ->label('Días a extender')
+                            ->numeric()
+                            ->required()
+                            ->minValue(1)
+                            ->maxValue(365)
+                            ->default(14)
+                            ->suffix('días'),
+                    ])
+                    ->action(function (Tenant $record, array $data): void {
+                        app(SubscriptionManager::class)->extendTrial($record, (int) $data['days']);
+
+                        Notification::make()
+                            ->title('Prueba extendida')
+                            ->body('La tienda tiene '.$data['days'].' días adicionales de prueba.')
+                            ->success()
+                            ->send();
+                    }),
+                Action::make('activate')
+                    ->label('Activar')
+                    ->icon(Heroicon::OutlinedCheckCircle)
+                    ->color('success')
+                    ->modalHeading('Activar suscripción')
+                    ->modalSubmitActionLabel('Activar')
+                    ->visible(fn (Tenant $record): bool => $record->subscription?->status !== SubscriptionStatus::Active)
+                    ->schema([
+                        Select::make('plan_id')
+                            ->label('Plan')
+                            ->options(fn (): array => Plan::query()
+                                ->where('is_active', true)
+                                ->orderBy('name')
+                                ->pluck('name', 'id')
+                                ->all())
+                            ->required()
+                            ->searchable(),
+                    ])
+                    ->action(function (Tenant $record, array $data): void {
+                        $plan = Plan::query()->findOrFail($data['plan_id']);
+
+                        app(SubscriptionManager::class)->activate($record, $plan);
+
+                        Notification::make()
+                            ->title('Suscripción activada')
+                            ->body('La tienda quedó activa con el plan '.$plan->name.'.')
+                            ->success()
+                            ->send();
+                    }),
+                Action::make('suspend')
+                    ->label('Suspender')
+                    ->icon(Heroicon::OutlinedPauseCircle)
+                    ->color('danger')
+                    ->requiresConfirmation()
+                    ->modalHeading('Suspender tienda')
+                    ->modalDescription('La tienda dejará de estar disponible hasta que se reactive.')
+                    ->modalSubmitActionLabel('Suspender')
+                    ->visible(fn (Tenant $record): bool => $record->status === 'active')
+                    ->action(function (Tenant $record): void {
+                        app(SubscriptionManager::class)->suspend($record);
+
+                        Notification::make()
+                            ->title('Tienda suspendida')
+                            ->body('La tienda ya no está disponible para sus usuarios.')
+                            ->success()
+                            ->send();
+                    }),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
