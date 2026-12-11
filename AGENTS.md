@@ -52,6 +52,9 @@ fail with `Vite manifest not found`.
   tenant, warehouses unique per branch. `TenantProvisioner` creates the default "Sucursal
   principal" + "Almacén principal"; call it on registration and Filament tenant creation, never
   create defaults ad hoc.
+- Branch/warehouse management lives at `/app/locations` (`LocationController`, `BranchRequest`,
+  `WarehouseRequest`). Only one warehouse is default per tenant; creating/updating a default unsets
+  the previous one. There is no delete UI yet to protect stock history.
 - Catalog models (`Category`, `Tax`, `Product`, `Stock`, `StockMovement`) are tenant-owned. Products
   use SKU and barcode unique per tenant, validated in `App\Http\Requests\Tenant\ProductRequest`.
   Category/tax/warehouse references must be validated against the active tenant.
@@ -93,6 +96,8 @@ fail with `Vite manifest not found`.
   edit.
 - Inventory pages are `pages/tenant/inventory/index.tsx` and `movements.tsx`; stock changes only via
   the adjustment/transfer forms, which call `StockManager`.
+- Branch/warehouse management is `pages/tenant/locations/index.tsx`; it creates/edits locations
+  only, no deletes.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
 - Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
 - UI primitives are shadcn-style components under `resources/js/components/ui`; Tailwind 4 is wired
@@ -141,6 +146,7 @@ fail with `Vite manifest not found`.
   in `TenantCatalogTest`.
 - Inventory behavior (adjustments, transfers, insufficient stock, low-stock filter, movements,
   tenant scoping) is covered in `TenantInventoryTest`.
+- Branch/warehouse management is covered in `TenantLocationsTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails

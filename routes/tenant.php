@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Tenant\CategoryController;
 use App\Http\Controllers\Tenant\InventoryController;
+use App\Http\Controllers\Tenant\LocationController;
 use App\Http\Controllers\Tenant\ProductController;
 use App\Http\Controllers\Tenant\TaxController;
 use App\Http\Controllers\Tenant\WorkspaceController;
@@ -12,6 +13,12 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
     ->name('tenant.')
     ->group(function () {
         Route::get('/', [WorkspaceController::class, 'dashboard'])->name('dashboard');
+
+        Route::get('locations', [LocationController::class, 'index'])->name('locations.index');
+        Route::post('branches', [LocationController::class, 'storeBranch'])->name('branches.store');
+        Route::put('branches/{branch}', [LocationController::class, 'updateBranch'])->name('branches.update');
+        Route::post('warehouses', [LocationController::class, 'storeWarehouse'])->name('warehouses.store');
+        Route::put('warehouses/{warehouse}', [LocationController::class, 'updateWarehouse'])->name('warehouses.update');
 
         Route::resource('products', ProductController::class)->except(['show']);
         Route::resource('categories', CategoryController::class)->only(['index', 'store', 'update', 'destroy']);

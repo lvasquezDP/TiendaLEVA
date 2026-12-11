@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowLeftRight, History, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeftRight, Building2, History, SlidersHorizontal } from 'lucide-react';
 import { FormEventHandler, useState } from 'react';
 
 interface StockRow {
@@ -160,12 +160,20 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                         <h1 className="text-2xl font-semibold tracking-tight">Inventario</h1>
                         <p className="text-muted-foreground text-sm">Stock por almacén, ajustes y transferencias.</p>
                     </div>
-                    <Button asChild variant="outline">
-                        <Link href={route('tenant.inventory.movements')}>
-                            <History className="size-4" />
-                            Ver movimientos
-                        </Link>
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                        <Button asChild variant="outline">
+                            <Link href={route('tenant.locations.index')}>
+                                <Building2 className="size-4" />
+                                Sucursales y almacenes
+                            </Link>
+                        </Button>
+                        <Button asChild variant="outline">
+                            <Link href={route('tenant.inventory.movements')}>
+                                <History className="size-4" />
+                                Ver movimientos
+                            </Link>
+                        </Button>
+                    </div>
                 </div>
 
                 {lowStockCount > 0 && (

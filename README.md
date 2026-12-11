@@ -16,6 +16,7 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - Correos de bienvenida, cambios de suscripción y recordatorio de fin de prueba.
 - Configuración inicial de la tienda (nombre, moneda, zona horaria y pie de ticket).
 - Fase 2 en curso: workspace de tienda, sucursal principal y almacén principal.
+- Sucursales y almacenes editables desde `/app/locations`.
 - Catálogo: categorías, impuestos, productos con SKU/código de barras y stock inicial.
 - Inventario: ajustes manuales, transferencias, stock bajo y movimientos.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
@@ -165,6 +166,7 @@ La cuenta central (`/dashboard`) muestra las tiendas del usuario. El trabajo dia
 subdominio de cada tienda, bajo el prefijo `/app`:
 
 - `/app`: panel de la tienda con sucursales, almacenes y suscripción.
+- `/app/locations`: gestión de sucursales y almacenes.
 - `/app/products`, `/app/categories`, `/app/taxes`: catálogo real.
 - `/app/inventory`, `/app/inventory/movements`: inventario real.
 - `/app/suppliers`, `/app/purchases`: placeholders de los módulos que se construyen en las
@@ -201,7 +203,8 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - **Ajuste manual**: se escribe la cantidad contada y se registra la diferencia como movimiento
   `adjustment` con cantidad firmada.
 - **Transferencia**: mueve stock entre dos almacenes/sucursales y genera dos movimientos,
-  `transfer_out` y `transfer_in`. Si no hay stock suficiente, se rechaza la operación.
+  `transfer_out` y `transfer_in`. Si no hay stock suficiente, se rechaza la operación. Para tener
+  varios almacenes, gestiónalos en `/app/locations`.
 - Las alertas de stock bajo se muestran en inventario y en el panel de la tienda cuando
   `quantity <= min_quantity` y el mínimo es mayor que cero.
 - `App\Services\Inventory\StockManager` centraliza `recordInitial`, `adjust` y `transfer`. Los
@@ -215,7 +218,7 @@ app/
   Console/Commands/         SendTrialEndingReminders
   Enums/                    SubscriptionStatus
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory controllers
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location controllers
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request
   Mail/                     Correos transaccionales
@@ -233,7 +236,7 @@ database/migrations/        tenants, branches, warehouses, categories, taxes, pr
 resources/js/
   components/               UI compartida + tenant-sidebar + tenant/product-form
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central, tenant, catálogo e inventario)
+  pages/                    Páginas Inertia (central, tenant, catálogo, inventario y ubicaciones)
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales

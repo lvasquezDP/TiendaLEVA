@@ -233,6 +233,9 @@ export default function TenantDashboard({ branches, warehouses, subscription, lo
                                     </div>
                                 </>
                             )}
+                            <Button asChild variant="outline" size="sm">
+                                <Link href={route('tenant.locations.index')}>Gestionar sucursales y almacenes</Link>
+                            </Button>
                         </CardContent>
                     </Card>
 
