@@ -1,0 +1,92 @@
+# AGENTS.md
+
+TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Only Phase 0 exists**: auth, tenant
+foundation, Filament admin and Reverb. There are no products, sales, inventory or billing modules
+yet. `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
+
+## Commands
+
+- Full dev stack (HTTP + queue + logs + Reverb + Vite): `composer dev`
+- Tests: `php artisan test`
+- One test: `php artisan test --filter=TenantIsolationTest` or `php artisan test tests/Feature/Tenancy/TenantIsolationTest.php`
+- Reset local DB + demo data: `php artisan migrate:fresh --seed`
+- TypeScript: `npx tsc --noEmit` (there is **no** npm script for this)
+- Build assets: `npm run build`
+- PHP format: `vendor/bin/pint`; check only: `vendor/bin/pint --test`
+- Frontend format/lint: `npm run format`, `npm run format:check`, `npm run lint` (ESLint `--fix`)
+- Filament assets: `php artisan filament:assets`
+
+CI runs, in this order: `npm run build` → `npx tsc --noEmit` → `vendor/bin/pint --test` → `php artisan test`.
+There is **no** PHPStan/Larastan, Vitest, Playwright or Pest configured. Do not invent commands for them.
+
+## Verification gotcha
+
+`php artisan test` needs the Vite manifest because `resources/views/app.blade.php` uses `@vite` and
+tests render Inertia pages. On a fresh clone/CI, run `npm run build` **before** tests, otherwise tests
+fail with `Vite manifest not found`.
+
+## Multi-tenancy contract (read before adding a model)
+
+- One database, `tenant_id` on every business table. Add the FK, use
+  `App\Models\Concerns\BelongsToTenant`, and include `tenant_id` in every unique index.
+- The trait applies a global scope, fills `tenant_id` on create, and throws if the context is missing,
+  mismatched, or if `tenant_id` is changed. Seeders/console/jobs must set `TenantContext` or pass
+  `tenant_id` explicitly.
+- `TenantContext` is a singleton. Long-running workers/Octane must set and `forget()` it per job.
+- Resolution is global middleware in `bootstrap/app.php`: subdomain/custom domain, plus the `X-Tenant`
+  header **only** in `local`/`testing`. `TENANCY_CENTRAL_DOMAIN` controls the suffix.
+- Routes that must have a tenant use the `tenant.required` alias (`app/Http/Middleware/EnsureTenant.php`).
+  Current UI routes are central-auth only; do not assume a tenant is present in controllers.
+- Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
+  (or its feature folder).
+- `Membership.role` is a plain string (`owner`, etc.). spatie/laravel-permission is **not** installed.
+- `Tenant` carries `currency` and `timezone`; use those for tenant-facing money/dates, not global config.
+
+## Frontend / Inertia
+
+- Pages live in `resources/js/pages/**/*.tsx` and must default-export; `resources/js/app.tsx` resolves
+  them by path.
+- `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
+- Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
+- UI primitives are shadcn-style components under `resources/js/components/ui`; Tailwind 4 is wired
+  through `@tailwindcss/vite`.
+- Dark mode is the default fallback (`use-appearance.tsx` returns `dark`, not `system`).
+- Echo is configured once in `app.tsx` with `@laravel/echo-react` + Reverb on port 8080.
+- Inertia `useForm<T>` requires a `FormDataType`-compatible shape; auth forms use an index signature.
+  Keep it when editing those forms.
+- SSR is scaffolded (`ssr.jsx`, `build:ssr`) but **not wired**; do not assume server rendering.
+- Use `composer dev` for development. Running only `php artisan serve` skips Vite and Reverb.
+
+## Platform admin (Filament)
+
+- Panel is `/admin`, built with Filament **4.17.1 pinned** (fixes security advisories; do not downgrade).
+- Access is gated by `User::canAccessPanel()` → `is_platform_admin`; regular users must get 403.
+- Resources/pages/widgets are auto-discovered under `app/Filament/`.
+- Filament UI is Livewire/Blade, **not** React/Inertia; don't try to style it from `resources/js`.
+- Published Filament assets (`public/css|fonts|js/filament`) are gitignored. `composer install` runs
+  `filament:upgrade`; deploys should run `php artisan filament:assets`.
+
+## Environment & data
+
+- Local DB is SQLite (`database/database.sqlite`). Tests use SQLite `:memory:` (`phpunit.xml`).
+- Local cache/queue/sessions use the database; **do not assume MySQL or Redis are running**. Port 3306
+  is already occupied by an unrelated Docker MySQL on this machine.
+- Seeded accounts (password `password`): `admin@tiendaleva.test` (platform admin) and
+  `dueno@tiendaleva.test` (owner of the `demo` tenant). The seeder is idempotent.
+- Dev URLs: `http://localhost:8000`, demo store `http://demo.localhost:8000`, admin `/admin`.
+- New user-facing copy should be Spanish (README and dashboard/Filament labels are Spanish). Auth
+  screens are still English from the starter kit.
+
+## Testing facts
+
+- PHPUnit 11 classes only; no Pest helpers.
+- Feature tests use `RefreshDatabase`.
+- `PlatformAdminAccessTest` renders Filament pages and is the slowest test (~20s locally); keep it.
+- Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
+
+## Architecture guardrails
+
+- The planned POS is a **standalone PWA at `/pos`** with its own service worker and IndexedDB, not an
+  Inertia page. Don't entangle the backoffice with offline storage.
+- Planned inventory uses immutable `stock_movements`; never mutate stock directly once that module exists.
+- Keep tenant isolation tests and Filament access tests passing when adding modules.
