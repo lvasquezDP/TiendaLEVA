@@ -1,59 +1,181 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# TiendaLEVA
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+SaaS multi-tienda para punto de venta, inventario, compras, reportes y soporte en tiempo real.
 
-## About Laravel
+Cada tienda se registra, paga su mensualidad y usa el sistema de forma aislada. La plataforma
+tiene un panel propio para administrar tiendas, suscripciones y métricas.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Estado actual
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+**Fase 0 completada: fundaciones.**
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+- Laravel 12 + React 19 + Inertia 2 + TypeScript.
+- Autenticación, verificación de correo, recuperación de contraseña y perfil.
+- Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
+- Panel de plataforma con Filament 4 en `/admin` (solo administradores).
+- Laravel Reverb + Echo configurados para WebSockets.
+- Tema oscuro por defecto y sistema de diseño base con Tailwind 4 y shadcn/ui.
+- CI con tests, typecheck, Pint y build de assets.
 
-## Learning Laravel
+## Stack
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+| Capa | Tecnología |
+|---|---|
+| Backend | Laravel 12, PHP 8.2+ |
+| Frontend | React 19, Inertia 2, TypeScript, Tailwind 4, shadcn/ui |
+| Panel de plataforma | Filament 4 |
+| Tiempo real | Laravel Reverb + Laravel Echo |
+| Base de datos | SQLite en local; MySQL 8 o PostgreSQL en producción |
+| Colas / caché | Base de datos en local; Redis recomendado en producción |
+| Tests | PHPUnit; Playwright pendiente para el POS |
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+## Requisitos
 
-## Laravel Sponsors
+- PHP 8.2 o superior con `pdo_sqlite` y `pdo_mysql`.
+- Composer 2.
+- Node.js 22 o superior.
+- Opcional en producción: Redis, MySQL 8/PostgreSQL y un proxy con TLS.
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+## Instalación local
 
-### Premium Partners
+```bash
+composer install
+copy .env.example .env          # Windows
+php artisan key:generate
+php -r "file_exists('database/database.sqlite') || touch('database/database.sqlite');"
+php artisan migrate --seed
+npm install
+npm run build
+composer dev
+```
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+`composer dev` levanta en paralelo: servidor HTTP, worker de colas, logs, Reverb y Vite.
 
-## Contributing
+- Aplicación: <http://localhost:8000>
+- Tienda demo por subdominio: <http://demo.localhost:8000>
+- Panel de plataforma: <http://localhost:8000/admin>
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+### Credenciales de desarrollo
 
-## Code of Conduct
+| Rol | Correo | Contraseña |
+|---|---|---|
+| Administrador de plataforma | `admin@tiendaleva.test` | `password` |
+| Dueño de la tienda demo | `dueno@tiendaleva.test` | `password` |
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Estas credenciales las crea `DatabaseSeeder` y **deben cambiarse en producción**.
 
-## Security Vulnerabilities
+## Multi-tenancy
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+Una sola base de datos con `tenant_id` en cada tabla de negocio.
 
-## License
+- `App\Models\Concerns\BelongsToTenant`: aplica un global scope, rellena `tenant_id` al crear y
+  bloquea cambios de tienda.
+- `App\Tenancy\TenantContext`: guarda la tienda activa durante la petición.
+- `App\Http\Middleware\ResolveTenant`: resuelve por subdominio (`demo.tiendaleva.com`) o dominio
+  personalizado. La cabecera `X-Tenant` solo se acepta en `local` y `testing`.
+- `tenant.required`: middleware para rutas que obligatoriamente pertenecen a una tienda.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Reglas al añadir modelos de negocio:
+
+1. La tabla debe tener `tenant_id` con clave foránea.
+2. El modelo debe usar `BelongsToTenant`.
+3. Los índices únicos deben incluir `tenant_id`.
+4. Cada funcionalidad nueva necesita una prueba de aislamiento entre dos tiendas.
+
+## Estructura relevante
+
+```
+app/
+  Filament/                 Panel de plataforma
+  Http/Middleware/          ResolveTenant, EnsureTenant, Inertia
+  Models/Concerns/          BelongsToTenant
+  Tenancy/                  TenantContext
+config/tenancy.php
+database/migrations/        tenants, memberships, tenant_settings
+resources/js/
+  components/               UI compartida (shadcn)
+  layouts/                  Layouts de la app
+  pages/                    Páginas Inertia
+routes/
+  web.php                   Rutas de la tienda
+  channels.php              Canales de broadcasting
+  auth.php / settings.php   Autenticación y ajustes
+```
+
+## Realtime
+
+Reverb corre en `0.0.0.0:8080` con `php artisan reverb:start` (incluido en `composer dev`).
+El cliente se configura en `resources/js/app.tsx` con `configureEcho({ broadcaster: 'reverb' })`.
+Las credenciales de `.env.example` son solo para desarrollo: cámbialas en producción.
+
+Para producción, Reverb debe ir detrás de Nginx con proxy WebSocket y TLS (`wss`). Redis solo es
+necesario si se escala Reverb a varias instancias.
+
+## Pruebas y calidad
+
+```bash
+php artisan test
+npx tsc --noEmit
+vendor/bin/pint --test
+npm run build
+```
+
+El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior.
+
+## Roadmap
+
+| Fase | Contenido |
+|---|---|
+| 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
+| 1 | Registro/onboarding de tiendas, planes y suscripciones (Stripe, MercadoPago y activación manual) |
+| 2 | Catálogo, inventario, almacenes, proveedores, compras y contrato de sincronización |
+| 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
+| 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
+| 5 | Reportes, configuración por tienda, empleados/permisos y chat |
+| 6 | Endurecimiento, respaldos, monitoreo, migración del sistema anterior y beta |
+
+## POS offline (decisión de arquitectura)
+
+El backoffice usa Inertia, pero el POS será una **PWA independiente** servida en `/pos` y con su
+propio service worker (scope `/pos/`). Así puede arrancar sin red y operar con IndexedDB.
+
+- Ventas con UUID generado en el cliente para idempotencia.
+- Sincronización por lotes (`pull` de catálogo y `push` de ventas/movimientos).
+- Inventario basado en movimientos inmutables para evitar conflictos entre cajas.
+- Numeración de tickets por rangos reservados a cada terminal.
+- El servidor recalcula los totales al sincronizar y marca diferencias para revisión.
+
+## Recepción de facturas de proveedor (diseño)
+
+Objetivo: leer el ticket/factura del proveedor y cargar cantidades al inventario.
+
+Flujo recomendado:
+
+1. **Entrada**: XML/QR fiscal si el proveedor lo ofrece (lo más fiable), foto/PDF con OCR como
+   alternativa, o captura manual.
+2. **Extracción**: número de factura, proveedor, fecha, líneas (código, descripción, cantidad,
+   costo, impuestos).
+3. **Coincidencia**: por código de barras, SKU del proveedor, nombre difuso y compras anteriores.
+4. **Revisión humana**: pantalla para corregir, crear productos faltantes y confirmar.
+5. **Aplicación**: crear la compra y los `stock_movements` de entrada en una transacción.
+
+Nunca aplicar automáticamente sin revisión en la primera versión. El módulo se construye en la
+Fase 2 junto con proveedores y compras.
+
+## Datos de productos
+
+No conviene importar el catálogo anterior sin limpiar. La estrategia será:
+
+- Catálogo con el **código de barras como identificador principal**.
+- Un catálogo maestro de plataforma (producto, marca, categoría, imagen) y precios por tienda.
+- Importación CSV con validación, detección de duplicados y pantalla de revisión.
+- Enriquecimiento opcional con Open Food Facts u otra base pública para productos empacados,
+  siempre verificando el resultado.
+
+## Producción
+
+- Configurar MySQL/PostgreSQL, Redis, colas con supervisor y `php artisan schedule:work`.
+- Ejecutar `php artisan filament:assets` en cada despliegue (los assets publicados no se versionan).
+- Servir Reverb detrás de Nginx/WSS.
+- Respaldos automáticos y probar la restauración.
+- HTTPS obligatorio y `SESSION_DOMAIN` con el dominio raíz para compartir sesión entre subdominios.
