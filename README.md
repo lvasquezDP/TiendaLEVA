@@ -16,6 +16,7 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - Correos de bienvenida, cambios de suscripción y recordatorio de fin de prueba.
 - Configuración inicial de la tienda (nombre, moneda, zona horaria y pie de ticket).
 - Fase 2 en curso: workspace de tienda, sucursal principal y almacén principal.
+- Catálogo: categorías, impuestos, productos con SKU/código de barras y stock inicial.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -163,8 +164,9 @@ La cuenta central (`/dashboard`) muestra las tiendas del usuario. El trabajo dia
 subdominio de cada tienda, bajo el prefijo `/app`:
 
 - `/app`: panel de la tienda con sucursales, almacenes y suscripción.
-- `/app/products`, `/app/inventory`, `/app/suppliers`, `/app/purchases`: placeholders de los
-  módulos que se construyen en las siguientes tandas.
+- `/app/products`, `/app/categories`, `/app/taxes`: catálogo real.
+- `/app/inventory`, `/app/suppliers`, `/app/purchases`: placeholders de los módulos que se
+  construyen en las siguientes tandas.
 - Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
   tienda; los administradores de plataforma también pueden entrar para soporte.
 - Cada tenant recibe una **Sucursal principal** y un **Almacén principal** al registrarse o al
@@ -173,6 +175,22 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - La configuración de la tienda se abre en `/stores/{tenant}/settings`; si hay un tenant resuelto,
   la página usa el layout del workspace y vuelve a `/app`.
 
+## Catálogo
+
+- **Categorías** e **impuestos** propios de cada tienda, administrados inline en
+  `/app/categories` y `/app/taxes`.
+- **Productos** en `/app/products`: nombre, SKU, código de barras, categoría, impuesto, unidad,
+  precio, costo, descripción y estado.
+- El SKU y el código de barras son únicos dentro de cada tienda, no globalmente.
+- Al crear un producto con “Controlar stock” se puede indicar almacén, cantidad inicial y stock
+  mínimo. Se crea una fila en `stocks` y un movimiento `initial` en `stock_movements`.
+- `App\Services\Inventory\StockManager` centraliza el stock inicial; el stock no se edita
+  directamente desde el formulario de producto. Los ajustes y transferencias llegan con el módulo
+  de Inventario.
+- Eliminar un producto borra en cascada su stock y sus movimientos. Es una eliminación física por
+  ahora.
+- El formulario valida que categoría, impuesto y almacén pertenezcan a la tienda activa.
+
 ## Estructura relevante
 
 ```
@@ -180,23 +198,25 @@ app/
   Console/Commands/         SendTrialEndingReminders
   Enums/                    SubscriptionStatus
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  WorkspaceController
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax controllers
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, Inertia
-  Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest
+  Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request
   Mail/                     Correos transaccionales
   Models/Concerns/          BelongsToTenant
-  Models/                   Tenant, Branch, Warehouse, Product...
+  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
+  Services/Inventory/       StockManager
   Services/Tenancy/         TenantProvisioner
   Tenancy/                  TenantContext
 config/billing.php
+config/catalog.php
 config/tenancy.php
-database/migrations/        tenants, memberships, tenant_settings, plans, subscriptions, branches, warehouses
+database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements
 resources/js/
-  components/               UI compartida + tenant-sidebar
+  components/               UI compartida + tenant-sidebar + tenant/product-form
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central y tenant)
+  pages/                    Páginas Inertia (central, tenant y catálogo)
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales
@@ -231,7 +251,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
-| 2 | En curso: workspace, sucursales/almacenes; luego catálogo, inventario, proveedores, compras y contrato de sincronización |
+| 2 | En curso: workspace, sucursales/almacenes y catálogo; luego inventario, proveedores, compras y contrato de sincronización |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |

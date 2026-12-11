@@ -21,6 +21,15 @@ export interface NavItem {
     isActive?: boolean;
 }
 
+export interface Paginated<T> {
+    data: T[];
+    current_page: number;
+    last_page: number;
+    prev_page_url: string | null;
+    next_page_url: string | null;
+    total: number;
+}
+
 export interface SharedData {
     name: string;
     quote: { message: string; author: string };

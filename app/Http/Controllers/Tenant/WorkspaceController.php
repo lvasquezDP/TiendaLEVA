@@ -2,15 +2,12 @@
 
 namespace App\Http\Controllers\Tenant;
 
-use App\Http\Controllers\Controller;
 use App\Models\Branch;
-use App\Models\Tenant;
 use App\Models\Warehouse;
-use App\Tenancy\TenantContext;
 use Inertia\Inertia;
 use Inertia\Response;
 
-class WorkspaceController extends Controller
+class WorkspaceController extends TenantController
 {
     public function dashboard(): Response
     {
@@ -52,11 +49,6 @@ class WorkspaceController extends Controller
         ]);
     }
 
-    public function products(): Response
-    {
-        return $this->module('Productos', 'Catálogo, precios, impuestos y códigos de barras.');
-    }
-
     public function inventory(): Response
     {
         return $this->module('Inventario', 'Stock por almacén, movimientos, ajustes y transferencias.');
@@ -78,14 +70,5 @@ class WorkspaceController extends Controller
             'title' => $title,
             'description' => $description,
         ]);
-    }
-
-    private function tenant(): Tenant
-    {
-        $tenant = app(TenantContext::class)->get();
-
-        abort_if($tenant === null, 404);
-
-        return $tenant;
     }
 }

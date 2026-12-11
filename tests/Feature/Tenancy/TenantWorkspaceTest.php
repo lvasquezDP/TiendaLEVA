@@ -53,11 +53,11 @@ class TenantWorkspaceTest extends TestCase
             ->assertOk();
     }
 
-    public function test_module_placeholders_are_available(): void
+    public function test_pending_module_placeholders_are_available(): void
     {
         [$tenant, $owner] = $this->tenantWithOwner();
 
-        foreach (['products', 'inventory', 'suppliers', 'purchases'] as $module) {
+        foreach (['inventory', 'suppliers', 'purchases'] as $module) {
             $this->actingAs($owner)
                 ->withHeader('X-Tenant', $tenant->slug)
                 ->get('/app/'.$module)

@@ -4,9 +4,9 @@ TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Phase 0 plus Phase 1
 exists**: auth, tenant foundation, Filament admin, Reverb, `/register` creating a user + store +
 14-day trial + owner membership, plans/subscriptions with manual billing actions, transactional
 emails, and initial store settings. **Phase 2 has started**: branches/warehouses, automatic default
-provisioning, and a tenant workspace under `/app` with module placeholders. There are no products,
-sales, inventory, online payments or webhooks yet. `README.md` is the architecture/roadmap
-reference; keep it in sync when changing design.
+provisioning, a tenant workspace under `/app`, and a catalog (categories, taxes, products with
+SKU/barcode and initial stock). There are no sales, full inventory movements, online payments or
+webhooks yet. `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -51,6 +51,12 @@ fail with `Vite manifest not found`.
   tenant, warehouses unique per branch. `TenantProvisioner` creates the default "Sucursal
   principal" + "Almacén principal"; call it on registration and Filament tenant creation, never
   create defaults ad hoc.
+- Catalog models (`Category`, `Tax`, `Product`, `Stock`, `StockMovement`) are tenant-owned. Products
+  use SKU and barcode unique per tenant, validated in `App\Http\Requests\Tenant\ProductRequest`.
+  Category/tax/warehouse references must be validated against the active tenant.
+- Initial stock goes through `App\Services\Inventory\StockManager`; it creates the `stocks` row and
+  an `initial` `stock_movements` row. Do not edit `Stock.quantity` directly outside the service.
+  Product edit intentionally does not change stock; adjustments belong to the inventory slice.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -77,6 +83,9 @@ fail with `Vite manifest not found`.
   them by path.
 - Central account pages use `AppLayout`; tenant workspace pages use `TenantLayout` +
   `TenantSidebar`. Tenant routes are under `/app`; the central dashboard is `/dashboard`.
+- Tenant catalog pages live under `resources/js/pages/tenant/` (`products`, `categories`, `taxes`);
+  the shared product form is `components/tenant/product-form.tsx`. Stock is read-only on product
+  edit until the inventory slice.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
 - Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
 - UI primitives are shadcn-style components under `resources/js/components/ui`; Tailwind 4 is wired
@@ -119,11 +128,16 @@ fail with `Vite manifest not found`.
 - Mail templates are rendered in `BillingMailTest`; keep that test when editing Blade mail views.
 - Tenant workspace access, provisioning and branch isolation are covered in
   `TenantWorkspaceTest`, `TenantProvisionerTest` and `BranchIsolationTest`.
+- Catalog behavior (initial stock, tenant scoping, SKU/barcode uniqueness, search, CRUD) is covered
+  in `TenantCatalogTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 
 - The planned POS is a **standalone PWA at `/pos`** with its own service worker and IndexedDB, not an
   Inertia page. Don't entangle the backoffice with offline storage.
-- Planned inventory uses immutable `stock_movements`; never mutate stock directly once that module exists.
+- Stock movements are append-only; initial stock is created by `StockManager`. Never mutate stock
+  directly once inventory adjustments exist.
+- Product delete is currently a hard delete that cascades stock and movements; consider soft deletes
+  once sales/history exist.
 - Keep tenant isolation tests and Filament access tests passing when adding modules.

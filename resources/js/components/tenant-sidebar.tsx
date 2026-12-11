@@ -3,7 +3,7 @@ import { NavUser } from '@/components/nav-user';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { type NavItem, type SharedData } from '@/types';
 import { Link, usePage } from '@inertiajs/react';
-import { Boxes, LayoutGrid, Package, ShoppingCart, Store, Truck } from 'lucide-react';
+import { Boxes, LayoutGrid, Package, Percent, ShoppingCart, Store, Tags, Truck } from 'lucide-react';
 
 interface TenantSharedData extends SharedData {
     tenant?: {
@@ -16,17 +16,33 @@ interface TenantSharedData extends SharedData {
 export function TenantSidebar() {
     const { tenant } = usePage<TenantSharedData>().props;
 
-    const mainNavItems: NavItem[] = [
+    const workspaceNavItems: NavItem[] = [
         {
             title: 'Panel',
             url: '/app',
             icon: LayoutGrid,
         },
+    ];
+
+    const catalogNavItems: NavItem[] = [
         {
             title: 'Productos',
             url: '/app/products',
             icon: Package,
         },
+        {
+            title: 'Categorías',
+            url: '/app/categories',
+            icon: Tags,
+        },
+        {
+            title: 'Impuestos',
+            url: '/app/taxes',
+            icon: Percent,
+        },
+    ];
+
+    const operationNavItems: NavItem[] = [
         {
             title: 'Inventario',
             url: '/app/inventory',
@@ -65,7 +81,9 @@ export function TenantSidebar() {
             </SidebarHeader>
 
             <SidebarContent>
-                <NavMain items={mainNavItems} label="Tienda" />
+                <NavMain items={workspaceNavItems} label="Tienda" />
+                <NavMain items={catalogNavItems} label="Catálogo" />
+                <NavMain items={operationNavItems} label="Operación" />
             </SidebarContent>
 
             <SidebarFooter>
