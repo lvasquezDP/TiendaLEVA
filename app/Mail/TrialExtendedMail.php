@@ -34,7 +34,7 @@ class TrialExtendedMail extends Mailable implements ShouldQueue
     {
         return new Content(
             markdown: 'mail.trial-extended',
-            with: ['url' => TenantUrl::for($this->tenant)],
+            with: ['url' => TenantUrl::app($this->tenant)],
         );
     }
 

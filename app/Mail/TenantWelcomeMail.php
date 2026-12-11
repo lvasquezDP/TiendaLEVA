@@ -34,7 +34,7 @@ class TenantWelcomeMail extends Mailable implements ShouldQueue
     {
         return new Content(
             markdown: 'mail.tenant-welcome',
-            with: ['url' => TenantUrl::for($this->tenant)],
+            with: ['url' => TenantUrl::app($this->tenant)],
         );
     }
 

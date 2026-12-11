@@ -35,7 +35,7 @@ class SubscriptionActivatedMail extends Mailable implements ShouldQueue
     {
         return new Content(
             markdown: 'mail.subscription-activated',
-            with: ['url' => TenantUrl::for($this->tenant)],
+            with: ['url' => TenantUrl::app($this->tenant)],
         );
     }
 

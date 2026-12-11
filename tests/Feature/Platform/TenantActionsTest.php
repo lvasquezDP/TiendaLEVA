@@ -3,6 +3,7 @@
 namespace Tests\Feature\Platform;
 
 use App\Enums\SubscriptionStatus;
+use App\Filament\Resources\Tenants\Pages\CreateTenant;
 use App\Filament\Resources\Tenants\Pages\ListTenants;
 use App\Mail\SubscriptionActivatedMail;
 use App\Mail\TenantSuspendedMail;
@@ -91,5 +92,32 @@ class TenantActionsTest extends TestCase
         $this->assertSame('suspended', $tenant->fresh()->status);
         $this->assertSame(SubscriptionStatus::Suspended, $tenant->fresh()->subscription->status);
         Mail::assertQueued(TenantSuspendedMail::class, 1);
+    }
+
+    public function test_creating_a_tenant_from_the_panel_provisions_defaults(): void
+    {
+        Livewire::actingAs($this->admin)
+            ->test(CreateTenant::class)
+            ->fillForm([
+                'name' => 'Nueva Tienda',
+                'slug' => 'nueva-tienda',
+                'status' => 'active',
+                'timezone' => 'UTC',
+                'currency' => 'USD',
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $tenant = Tenant::query()->where('slug', 'nueva-tienda')->firstOrFail();
+
+        $this->assertDatabaseHas('branches', [
+            'tenant_id' => $tenant->id,
+            'name' => 'Sucursal principal',
+        ]);
+
+        $this->assertDatabaseHas('warehouses', [
+            'tenant_id' => $tenant->id,
+            'name' => 'Almacén principal',
+        ]);
     }
 }

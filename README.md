@@ -15,6 +15,7 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - Planes y suscripciones con estados y activación manual desde `/admin`.
 - Correos de bienvenida, cambios de suscripción y recordatorio de fin de prueba.
 - Configuración inicial de la tienda (nombre, moneda, zona horaria y pie de ticket).
+- Fase 2 en curso: workspace de tienda, sucursal principal y almacén principal.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -156,6 +157,22 @@ datos (`App\Policies\TenantPolicy`). La validación vive en
 `App\Http\Requests\Settings\UpdateTenantSettingsRequest`. El dashboard tiene un botón **Configurar**
 por cada tienda.
 
+## Workspace de la tienda
+
+La cuenta central (`/dashboard`) muestra las tiendas del usuario. El trabajo diario ocurre en el
+subdominio de cada tienda, bajo el prefijo `/app`:
+
+- `/app`: panel de la tienda con sucursales, almacenes y suscripción.
+- `/app/products`, `/app/inventory`, `/app/suppliers`, `/app/purchases`: placeholders de los
+  módulos que se construyen en las siguientes tandas.
+- Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
+  tienda; los administradores de plataforma también pueden entrar para soporte.
+- Cada tenant recibe una **Sucursal principal** y un **Almacén principal** al registrarse o al
+  crearse desde `/admin`. Los tenants existentes se rellenan con la migración de backfill.
+- `App\Services\Tenancy\TenantProvisioner` es idempotente y centraliza esa creación.
+- La configuración de la tienda se abre en `/stores/{tenant}/settings`; si hay un tenant resuelto,
+  la página usa el layout del workspace y vuelve a `/app`.
+
 ## Estructura relevante
 
 ```
@@ -163,23 +180,27 @@ app/
   Console/Commands/         SendTrialEndingReminders
   Enums/                    SubscriptionStatus
   Filament/                 Panel de plataforma
-  Http/Middleware/          ResolveTenant, EnsureTenant, Inertia
+  Http/Controllers/Tenant/  WorkspaceController
+  Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest
   Mail/                     Correos transaccionales
   Models/Concerns/          BelongsToTenant
+  Models/                   Tenant, Branch, Warehouse, Product...
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
+  Services/Tenancy/         TenantProvisioner
   Tenancy/                  TenantContext
 config/billing.php
 config/tenancy.php
-database/migrations/        tenants, memberships, tenant_settings, plans, subscriptions
+database/migrations/        tenants, memberships, tenant_settings, plans, subscriptions, branches, warehouses
 resources/js/
-  components/               UI compartida (shadcn)
-  layouts/                  Layouts de la app
-  pages/                    Páginas Inertia
+  components/               UI compartida + tenant-sidebar
+  layouts/                  Layouts central y tenant
+  pages/                    Páginas Inertia (central y tenant)
 resources/views/mail/       Plantillas de correo
 routes/
-  web.php                   Rutas de la tienda
+  web.php                   Rutas centrales
+  tenant.php                Workspace /app del tenant
   channels.php              Canales de broadcasting
   auth.php / settings.php   Autenticación y ajustes
 ```
@@ -210,7 +231,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
-| 2 | Catálogo, inventario, almacenes, proveedores, compras y contrato de sincronización |
+| 2 | En curso: workspace, sucursales/almacenes; luego catálogo, inventario, proveedores, compras y contrato de sincronización |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |

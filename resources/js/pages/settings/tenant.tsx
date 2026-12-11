@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/app-layout';
+import TenantLayout from '@/layouts/tenant-layout';
 import { tenantUrl } from '@/lib/tenancy';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, useForm } from '@inertiajs/react';
@@ -29,6 +30,7 @@ interface TenantSettingsProps {
     timezones: string[];
     centralDomain: string;
     onboarding: boolean;
+    workspace: boolean;
 }
 
 interface TenantSettingsForm {
@@ -50,11 +52,11 @@ function formatDate(iso: string | null): string {
 const selectClassName =
     'border-input bg-background ring-offset-background focus-visible:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50';
 
-export default function TenantSettings({ tenant, receiptFooter, currencies, timezones, centralDomain, onboarding }: TenantSettingsProps) {
+export default function TenantSettings({ tenant, receiptFooter, currencies, timezones, centralDomain, onboarding, workspace }: TenantSettingsProps) {
     const breadcrumbs: BreadcrumbItem[] = [
         {
-            title: 'Dashboard',
-            href: '/dashboard',
+            title: workspace ? 'Panel' : 'Dashboard',
+            href: workspace ? '/app' : '/dashboard',
         },
         {
             title: 'Configuración de tienda',
@@ -74,10 +76,11 @@ export default function TenantSettings({ tenant, receiptFooter, currencies, time
         put(route('tenant.settings.update', tenant.id));
     };
 
-    const storeUrl = tenantUrl(tenant.slug, centralDomain);
+    const storeUrl = `${tenantUrl(tenant.slug, centralDomain)}/app`;
+    const PageLayout = workspace ? TenantLayout : AppLayout;
 
     return (
-        <AppLayout breadcrumbs={breadcrumbs}>
+        <PageLayout breadcrumbs={breadcrumbs}>
             <Head title="Configuración de la tienda" />
             <div className="flex flex-1 flex-col gap-6 p-4">
                 <div className="flex flex-col gap-2">
@@ -175,7 +178,7 @@ export default function TenantSettings({ tenant, receiptFooter, currencies, time
                                     </Button>
                                     {onboarding && (
                                         <Button asChild variant="ghost">
-                                            <Link href="/dashboard">Saltar por ahora</Link>
+                                            <Link href={workspace ? '/app' : '/dashboard'}>Saltar por ahora</Link>
                                         </Button>
                                     )}
                                 </div>
@@ -215,6 +218,6 @@ export default function TenantSettings({ tenant, receiptFooter, currencies, time
                     </Card>
                 </div>
             </div>
-        </AppLayout>
+        </PageLayout>
     );
 }

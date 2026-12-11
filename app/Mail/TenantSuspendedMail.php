@@ -33,7 +33,7 @@ class TenantSuspendedMail extends Mailable implements ShouldQueue
     {
         return new Content(
             markdown: 'mail.tenant-suspended',
-            with: ['url' => TenantUrl::for($this->tenant)],
+            with: ['url' => TenantUrl::app($this->tenant)],
         );
     }
 

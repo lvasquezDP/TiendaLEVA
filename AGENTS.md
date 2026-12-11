@@ -3,8 +3,10 @@
 TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Phase 0 plus Phase 1 onboarding
 exists**: auth, tenant foundation, Filament admin, Reverb, `/register` creating a user + store +
 14-day trial + owner membership, plans/subscriptions with manual billing actions, transactional
-emails, and initial store settings. There are no products, sales, inventory, online payments or
-webhooks yet. `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
+emails, and initial store settings. **Phase 2 has started**: branches/warehouses, automatic default
+provisioning, and a tenant workspace under `/app` with module placeholders. There are no products,
+sales, inventory, online payments or webhooks yet. `README.md` is the architecture/roadmap
+reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -43,6 +45,12 @@ fail with `Vite manifest not found`.
   header **only** in `local`/`testing`. `TENANCY_CENTRAL_DOMAIN` controls the suffix.
 - Routes that must have a tenant use the `tenant.required` alias (`app/Http/Middleware/EnsureTenant.php`).
   Current UI routes are central-auth only; do not assume a tenant is present in controllers.
+- The tenant workspace lives under `/app` (`routes/tenant.php`) and uses `auth`, `tenant.required`
+  and `tenant.member` (`EnsureTenantMembership`). Platform admins bypass the membership check.
+- `Branch` and `Warehouse` are tenant-owned and use `BelongsToTenant`; branches are unique per
+  tenant, warehouses unique per branch. `TenantProvisioner` creates the default "Sucursal
+  principal" + "Almacén principal"; call it on registration and Filament tenant creation, never
+  create defaults ad hoc.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -67,6 +75,8 @@ fail with `Vite manifest not found`.
 
 - Pages live in `resources/js/pages/**/*.tsx` and must default-export; `resources/js/app.tsx` resolves
   them by path.
+- Central account pages use `AppLayout`; tenant workspace pages use `TenantLayout` +
+  `TenantSidebar`. Tenant routes are under `/app`; the central dashboard is `/dashboard`.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
 - Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
 - UI primitives are shadcn-style components under `resources/js/components/ui`; Tailwind 4 is wired
@@ -107,6 +117,8 @@ fail with `Vite manifest not found`.
 - `PlatformAdminAccessTest` renders Filament pages and is the slowest test (~20s locally); keep it.
 - Filament table actions are exercised with Livewire in `tests/Feature/Platform/TenantActionsTest.php`.
 - Mail templates are rendered in `BillingMailTest`; keep that test when editing Blade mail views.
+- Tenant workspace access, provisioning and branch isolation are covered in
+  `TenantWorkspaceTest`, `TenantProvisionerTest` and `BranchIsolationTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails

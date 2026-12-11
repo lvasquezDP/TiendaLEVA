@@ -280,7 +280,7 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                                                         <Link href={route('tenant.settings.edit', tenant.id)}>Configurar</Link>
                                                     </Button>
                                                     <Button asChild variant="outline" size="sm">
-                                                        <a href={tenantUrl(tenant.slug, centralDomain)}>
+                                                        <a href={`${tenantUrl(tenant.slug, centralDomain)}/app`}>
                                                             Abrir tienda
                                                             <ArrowUpRight className="size-4" />
                                                         </a>

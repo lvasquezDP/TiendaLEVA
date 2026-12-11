@@ -73,6 +73,17 @@ class RegistrationTest extends TestCase
             'role' => 'owner',
         ]);
 
+        $this->assertDatabaseHas('branches', [
+            'tenant_id' => $tenant->id,
+            'name' => 'Sucursal principal',
+        ]);
+
+        $this->assertDatabaseHas('warehouses', [
+            'tenant_id' => $tenant->id,
+            'name' => 'Almacén principal',
+            'is_default' => true,
+        ]);
+
         $subscription = $tenant->subscription()->firstOrFail();
 
         $this->assertSame(SubscriptionStatus::Trialing, $subscription->status);

@@ -44,7 +44,8 @@ class TenantSettingsTest extends TestCase
                 ->component('settings/tenant')
                 ->where('tenant.id', $this->tenant->id)
                 ->where('tenant.name', $this->tenant->name)
-                ->where('onboarding', false));
+                ->where('onboarding', false)
+                ->where('workspace', false));
     }
 
     public function test_owner_can_update_the_tenant_settings(): void
@@ -106,5 +107,27 @@ class TenantSettingsTest extends TestCase
         $this->actingAs($admin)
             ->get(route('tenant.settings.edit', $this->tenant))
             ->assertOk();
+    }
+
+    public function test_settings_use_the_workspace_when_a_tenant_is_resolved(): void
+    {
+        $this->actingAs($this->owner)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('tenant.settings.edit', $this->tenant))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('workspace', true));
+    }
+
+    public function test_workspace_settings_update_redirects_to_the_workspace(): void
+    {
+        $this->actingAs($this->owner)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->put(route('tenant.settings.update', $this->tenant), [
+                'name' => 'Tienda Workspace',
+                'currency' => 'COP',
+                'timezone' => 'America/Bogota',
+                'receipt_footer' => 'Gracias',
+            ])
+            ->assertRedirect(route('tenant.dashboard'));
     }
 }

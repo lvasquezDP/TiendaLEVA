@@ -44,6 +44,7 @@ class BillingMailTest extends TestCase
         $tenant = Tenant::factory()->create(['slug' => 'demo', 'domain' => null]);
 
         $this->assertSame('http://demo.localhost:8000', TenantUrl::for($tenant));
+        $this->assertSame('http://demo.localhost:8000/app', TenantUrl::app($tenant));
 
         $tenant->update(['domain' => 'demo.localhost']);
 

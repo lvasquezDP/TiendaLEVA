@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureTenant;
+use App\Http\Middleware\EnsureTenantMembership;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveTenant;
 use Illuminate\Foundation\Application;
@@ -25,6 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'tenant.required' => EnsureTenant::class,
+            'tenant.member' => EnsureTenantMembership::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

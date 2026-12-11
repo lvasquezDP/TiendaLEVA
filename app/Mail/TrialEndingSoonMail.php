@@ -34,7 +34,7 @@ class TrialEndingSoonMail extends Mailable implements ShouldQueue
     {
         return new Content(
             markdown: 'mail.trial-ending-soon',
-            with: ['url' => TenantUrl::for($this->tenant)],
+            with: ['url' => TenantUrl::app($this->tenant)],
         );
     }
 

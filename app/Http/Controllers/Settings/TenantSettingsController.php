@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Settings;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\UpdateTenantSettingsRequest;
 use App\Models\Tenant;
+use App\Tenancy\TenantContext;
 use DateTimeZone;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -40,6 +41,7 @@ class TenantSettingsController extends Controller
             'timezones' => DateTimeZone::listIdentifiers(),
             'centralDomain' => (string) config('tenancy.central_domain'),
             'onboarding' => $request->boolean('onboarding'),
+            'workspace' => app(TenantContext::class)->has(),
         ]);
     }
 
@@ -58,6 +60,8 @@ class TenantSettingsController extends Controller
             ['value' => ['text' => $validated['receipt_footer'] ?? '']],
         );
 
-        return to_route('dashboard')->with('success', 'Configuración de la tienda actualizada.');
+        return app(TenantContext::class)->has()
+            ? to_route('tenant.dashboard')->with('success', 'Configuración de la tienda actualizada.')
+            : to_route('dashboard')->with('success', 'Configuración de la tienda actualizada.');
     }
 }

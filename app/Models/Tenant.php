@@ -59,4 +59,14 @@ class Tenant extends Model
     {
         return $this->hasOne(Subscription::class);
     }
+
+    public function branches(): HasMany
+    {
+        return $this->hasMany(Branch::class);
+    }
+
+    public function warehouses(): HasMany
+    {
+        return $this->hasMany(Warehouse::class);
+    }
 }

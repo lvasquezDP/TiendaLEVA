@@ -8,6 +8,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Billing\BillingNotifier;
 use App\Services\Billing\SubscriptionManager;
+use App\Services\Tenancy\TenantProvisioner;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
@@ -31,12 +32,12 @@ class RegisteredUserController extends Controller
     /**
      * Handle an incoming registration request.
      */
-    public function store(RegisterRequest $request, SubscriptionManager $subscriptions, BillingNotifier $notifier): RedirectResponse
+    public function store(RegisterRequest $request, SubscriptionManager $subscriptions, BillingNotifier $notifier, TenantProvisioner $provisioner): RedirectResponse
     {
         $validated = $request->validated();
         $trialDays = (int) config('billing.trial_days', 14);
 
-        [$user, $tenant] = DB::transaction(function () use ($validated, $subscriptions): array {
+        [$user, $tenant] = DB::transaction(function () use ($validated, $subscriptions, $provisioner): array {
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -57,6 +58,8 @@ class RegisteredUserController extends Controller
                 'user_id' => $user->id,
                 'role' => 'owner',
             ]);
+
+            $provisioner->provision($tenant);
 
             return [$user, $tenant];
         });

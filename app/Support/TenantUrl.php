@@ -20,4 +20,9 @@ class TenantUrl
 
         return $scheme.'://'.$tenant->slug.'.'.$central.($port ? ':'.$port : '');
     }
+
+    public static function app(Tenant $tenant): string
+    {
+        return self::for($tenant).'/app';
+    }
 }
