@@ -53,19 +53,6 @@ class TenantWorkspaceTest extends TestCase
             ->assertOk();
     }
 
-    public function test_pending_module_placeholders_are_available(): void
-    {
-        [$tenant, $owner] = $this->tenantWithOwner();
-
-        foreach (['suppliers', 'purchases'] as $module) {
-            $this->actingAs($owner)
-                ->withHeader('X-Tenant', $tenant->slug)
-                ->get('/app/'.$module)
-                ->assertOk()
-                ->assertInertia(fn (Assert $page) => $page->component('tenant/module'));
-        }
-    }
-
     /**
      * @return array{0: Tenant, 1: User}
      */

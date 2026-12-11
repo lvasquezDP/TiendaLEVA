@@ -5,9 +5,10 @@ exists**: auth, tenant foundation, Filament admin, Reverb, `/register` creating 
 14-day trial + owner membership, plans/subscriptions with manual billing actions, transactional
 emails, and initial store settings. **Phase 2 has started**: branches/warehouses, automatic default
 provisioning, a tenant workspace under `/app`, a catalog (categories, taxes, products with
-SKU/barcode and initial stock), and inventory (adjustments, transfers, low-stock alerts, movement
-history). There are no sales, suppliers/purchases, online payments or webhooks yet. `README.md` is
-the architecture/roadmap reference; keep it in sync when changing design.
+SKU/barcode and initial stock), inventory (adjustments, transfers, low-stock alerts, movement
+history), and suppliers/purchases (draft, receive into stock, cancel). Remaining: sync contract,
+supplier invoice extraction, sales/POS, online payments and webhooks. `README.md` is the
+architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -65,6 +66,10 @@ fail with `Vite manifest not found`.
   Movements use signed quantities (`adjustment` can be negative, transfers create `transfer_out` +
   `transfer_in`). Do not add a second code path that mutates stock.
 - Low-stock rows are `quantity <= min_quantity` with `min_quantity > 0` (`Stock::scopeLowStock`).
+- Purchases are created in `draft` by `App\Services\Purchasing\PurchaseManager`; receiving is the
+  only path that adds stock (via `StockManager::receivePurchase`) and creates `purchase` movements
+  with a polymorphic reference. Only draft purchases can be received/canceled. Purchase items keep
+  product name/SKU/tax snapshots; suppliers with purchases cannot be deleted.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -98,6 +103,9 @@ fail with `Vite manifest not found`.
   the adjustment/transfer forms, which call `StockManager`.
 - Branch/warehouse management is `pages/tenant/locations/index.tsx`; it creates/edits locations
   only, no deletes.
+- Suppliers/purchases pages are under `pages/tenant/suppliers` and `pages/tenant/purchases`;
+  purchases are created as drafts and received from the show page.
+- Tenant flash messages are rendered by `components/flash-messages.tsx` inside `TenantLayout`.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
 - Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
 - UI primitives are shadcn-style components under `resources/js/components/ui`; Tailwind 4 is wired
@@ -147,14 +155,18 @@ fail with `Vite manifest not found`.
 - Inventory behavior (adjustments, transfers, insufficient stock, low-stock filter, movements,
   tenant scoping) is covered in `TenantInventoryTest`.
 - Branch/warehouse management is covered in `TenantLocationsTest`.
+- Purchases (totals, receiving into stock, double receive, cancel, cross-tenant refs, supplier
+  deletion) are covered in `TenantPurchaseTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 
 - The planned POS is a **standalone PWA at `/pos`** with its own service worker and IndexedDB, not an
   Inertia page. Don't entangle the backoffice with offline storage.
-- Stock movements are append-only; initial stock, adjustments and transfers are created by
-  `StockManager`. Never mutate stock directly.
-- Product delete is currently a hard delete that cascades stock and movements; consider soft deletes
-  once sales/history exist.
+- Stock movements are append-only; initial stock, adjustments, transfers and purchases are created
+  by `StockManager`. Never mutate stock directly.
+- Purchase receiving is idempotent only by status check (`draft` -> `received`); do not add a second
+  path that increments stock for a received purchase.
+- Product delete is currently a hard delete that cascades stock and movements; purchase items keep
+  snapshots. Consider soft deletes once sales/history exist.
 - Keep tenant isolation tests and Filament access tests passing when adding modules.

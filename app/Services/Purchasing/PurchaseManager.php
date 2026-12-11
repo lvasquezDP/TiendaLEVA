@@ -1,0 +1,132 @@
+<?php
+
+namespace App\Services\Purchasing;
+
+use App\Enums\PurchaseStatus;
+use App\Models\Product;
+use App\Models\Purchase;
+use App\Models\Supplier;
+use App\Models\Tenant;
+use App\Models\User;
+use App\Models\Warehouse;
+use App\Services\Inventory\StockManager;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class PurchaseManager
+{
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<int, array<string, mixed>>  $items
+     */
+    public function create(
+        Tenant $tenant,
+        Supplier $supplier,
+        Warehouse $warehouse,
+        User $user,
+        array $data,
+        array $items,
+    ): Purchase {
+        return DB::transaction(function () use ($tenant, $supplier, $warehouse, $user, $data, $items): Purchase {
+            $purchase = $tenant->purchases()->create([
+                'supplier_id' => $supplier->id,
+                'warehouse_id' => $warehouse->id,
+                'user_id' => $user->id,
+                'status' => PurchaseStatus::Draft,
+                'document_number' => $data['document_number'] ?? null,
+                'purchased_at' => $data['purchased_at'],
+                'notes' => $data['notes'] ?? null,
+                'subtotal' => 0,
+                'tax_total' => 0,
+                'total' => 0,
+            ]);
+
+            $subtotal = 0.0;
+            $taxTotal = 0.0;
+            $total = 0.0;
+
+            foreach ($items as $item) {
+                /** @var Product $product */
+                $product = $tenant->products()->with('tax')->findOrFail($item['product_id']);
+
+                $quantity = round((float) $item['quantity'], 3);
+                $unitCost = round((float) $item['unit_cost'], 2);
+
+                if ($quantity <= 0) {
+                    throw ValidationException::withMessages([
+                        'items' => 'Las cantidades deben ser mayores que cero.',
+                    ]);
+                }
+
+                $taxRate = (float) ($product->tax?->rate ?? 0);
+                $taxIncluded = (bool) ($product->tax?->is_included ?? false);
+                $lineTotal = round($quantity * $unitCost, 2);
+
+                if ($taxIncluded) {
+                    $lineSubtotal = round($lineTotal / (1 + ($taxRate / 100)), 2);
+                    $lineTax = round($lineTotal - $lineSubtotal, 2);
+                } else {
+                    $lineSubtotal = $lineTotal;
+                    $lineTax = round($lineSubtotal * ($taxRate / 100), 2);
+                    $lineTotal = round($lineSubtotal + $lineTax, 2);
+                }
+
+                $purchase->items()->create([
+                    'product_id' => $product->id,
+                    'product_name' => $product->name,
+                    'sku' => $product->sku,
+                    'quantity' => $quantity,
+                    'unit_cost' => $unitCost,
+                    'tax_rate' => $taxRate,
+                    'tax_included' => $taxIncluded,
+                    'line_subtotal' => $lineSubtotal,
+                    'line_tax' => $lineTax,
+                    'line_total' => $lineTotal,
+                ]);
+
+                $subtotal += $lineSubtotal;
+                $taxTotal += $lineTax;
+                $total += $lineTotal;
+            }
+
+            $purchase->update([
+                'subtotal' => round($subtotal, 2),
+                'tax_total' => round($taxTotal, 2),
+                'total' => round($total, 2),
+            ]);
+
+            return $purchase->fresh(['items']);
+        });
+    }
+
+    public function receive(Purchase $purchase, StockManager $stockManager, ?User $user = null): void
+    {
+        DB::transaction(function () use ($purchase, $stockManager, $user): void {
+            $purchase->refresh();
+
+            if ($purchase->status !== PurchaseStatus::Draft) {
+                throw ValidationException::withMessages([
+                    'purchase' => 'Solo se pueden recibir compras en borrador.',
+                ]);
+            }
+
+            $stockManager->receivePurchase($purchase, $user);
+
+            $purchase->update([
+                'status' => PurchaseStatus::Received,
+                'received_at' => now(),
+            ]);
+        });
+    }
+
+    public function cancel(Purchase $purchase): void
+    {
+        if ($purchase->status !== PurchaseStatus::Draft) {
+            throw ValidationException::withMessages([
+                'purchase' => 'Solo se pueden cancelar compras en borrador.',
+            ]);
+        }
+
+        $purchase->update(['status' => PurchaseStatus::Canceled]);
+    }
+}

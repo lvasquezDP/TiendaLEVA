@@ -50,22 +50,4 @@ class WorkspaceController extends TenantController
             ],
         ]);
     }
-
-    public function suppliers(): Response
-    {
-        return $this->module('Proveedores', 'Directorio de proveedores y compras.');
-    }
-
-    public function purchases(): Response
-    {
-        return $this->module('Compras', 'Órdenes de compra y recepción de mercancía.');
-    }
-
-    private function module(string $title, string $description): Response
-    {
-        return Inertia::render('tenant/module', [
-            'title' => $title,
-            'description' => $description,
-        ]);
-    }
 }

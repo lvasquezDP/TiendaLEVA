@@ -19,6 +19,7 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - Sucursales y almacenes editables desde `/app/locations`.
 - Catálogo: categorías, impuestos, productos con SKU/código de barras y stock inicial.
 - Inventario: ajustes manuales, transferencias, stock bajo y movimientos.
+- Proveedores y compras: borradores, recepción con entrada de stock y totales con impuestos.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -169,8 +170,7 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - `/app/locations`: gestión de sucursales y almacenes.
 - `/app/products`, `/app/categories`, `/app/taxes`: catálogo real.
 - `/app/inventory`, `/app/inventory/movements`: inventario real.
-- `/app/suppliers`, `/app/purchases`: placeholders de los módulos que se construyen en las
-  siguientes tandas.
+- `/app/suppliers`, `/app/purchases`: proveedores y compras reales.
 - Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
   tienda; los administradores de plataforma también pueden entrar para soporte.
 - Cada tenant recibe una **Sucursal principal** y un **Almacén principal** al registrarse o al
@@ -211,6 +211,23 @@ subdominio de cada tienda, bajo el prefijo `/app`:
   movimientos son inmutables y el stock no se modifica directamente desde otros lugares.
 - Los ajustes y transferencias usan transacciones y bloqueo de la fila de stock.
 
+## Proveedores y compras
+
+- `/app/suppliers`: directorio de proveedores (nombre, documento, contacto, correo, teléfono,
+  dirección y notas). No se puede eliminar un proveedor con compras registradas.
+- `/app/purchases`: listado de compras con filtros por proveedor y estado.
+- **Nueva compra**: se crea en `draft` con proveedor, almacén de destino, fecha, documento y líneas
+  de producto. Los totales se calculan con el impuesto del producto en ese momento.
+- **Recibir compra**: pasa a `received`, registra un movimiento `purchase` por cada línea y suma el
+  stock al almacén. No se puede recibir dos veces.
+- **Cancelar**: solo compras en borrador; no toca el stock.
+- Las líneas guardan snapshot de nombre, SKU, impuesto y totales, para conservar el historial aunque
+  el producto cambie o se elimine.
+- Los movimientos de compra guardan referencia polimórfica a la compra (`reference_type` /
+  `reference_id`).
+- La lectura automática de facturas/tickets del proveedor (XML/QR u OCR) queda para una subfase
+  posterior.
+
 ## Estructura relevante
 
 ```
@@ -218,25 +235,26 @@ app/
   Console/Commands/         SendTrialEndingReminders
   Enums/                    SubscriptionStatus
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location controllers
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, Supplier, Purchase controllers
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request
   Mail/                     Correos transaccionales
   Models/Concerns/          BelongsToTenant
-  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement
+  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, Purchase, PurchaseItem
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
+  Services/Purchasing/      PurchaseManager
   Services/Tenancy/         TenantProvisioner
   Tenancy/                  TenantContext
 config/billing.php
 config/catalog.php
 config/tenancy.php
-database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements
+database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items
 resources/js/
-  components/               UI compartida + tenant-sidebar + tenant/product-form
+  components/               UI compartida + tenant-sidebar + tenant/product-form + flash-messages
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central, tenant, catálogo, inventario y ubicaciones)
+  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores y compras)
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales
@@ -276,7 +294,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
-| 2 | En curso: workspace, sucursales/almacenes, catálogo e inventario; luego proveedores, compras y contrato de sincronización |
+| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras; luego contrato de sincronización y lectura de facturas de proveedor |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |

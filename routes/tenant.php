@@ -4,6 +4,8 @@ use App\Http\Controllers\Tenant\CategoryController;
 use App\Http\Controllers\Tenant\InventoryController;
 use App\Http\Controllers\Tenant\LocationController;
 use App\Http\Controllers\Tenant\ProductController;
+use App\Http\Controllers\Tenant\PurchaseController;
+use App\Http\Controllers\Tenant\SupplierController;
 use App\Http\Controllers\Tenant\TaxController;
 use App\Http\Controllers\Tenant\WorkspaceController;
 use Illuminate\Support\Facades\Route;
@@ -23,12 +25,13 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::resource('products', ProductController::class)->except(['show']);
         Route::resource('categories', CategoryController::class)->only(['index', 'store', 'update', 'destroy']);
         Route::resource('taxes', TaxController::class)->only(['index', 'store', 'update', 'destroy']);
+        Route::resource('suppliers', SupplierController::class)->only(['index', 'store', 'update', 'destroy']);
+        Route::resource('purchases', PurchaseController::class)->only(['index', 'create', 'store', 'show']);
+        Route::post('purchases/{purchase}/receive', [PurchaseController::class, 'receive'])->name('purchases.receive');
+        Route::post('purchases/{purchase}/cancel', [PurchaseController::class, 'cancel'])->name('purchases.cancel');
 
         Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');
         Route::post('inventory/adjustments', [InventoryController::class, 'adjust'])->name('inventory.adjust');
         Route::post('inventory/transfers', [InventoryController::class, 'transfer'])->name('inventory.transfer');
         Route::get('inventory/movements', [InventoryController::class, 'movements'])->name('inventory.movements');
-
-        Route::get('suppliers', [WorkspaceController::class, 'suppliers'])->name('suppliers.index');
-        Route::get('purchases', [WorkspaceController::class, 'purchases'])->name('purchases.index');
     });

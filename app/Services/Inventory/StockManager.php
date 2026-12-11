@@ -3,6 +3,7 @@
 namespace App\Services\Inventory;
 
 use App\Models\Product;
+use App\Models\Purchase;
 use App\Models\Stock;
 use App\Models\StockMovement;
 use App\Models\User;
@@ -212,6 +213,59 @@ class StockManager
                 'unit_cost' => $product->cost,
                 'notes' => $notes ?: 'Transferencia desde '.$from->name,
             ]);
+        });
+    }
+
+    public function receivePurchase(Purchase $purchase, ?User $user = null): void
+    {
+        $purchase->loadMissing('items.product');
+
+        DB::transaction(function () use ($purchase, $user): void {
+            foreach ($purchase->items as $item) {
+                $product = $item->product;
+
+                if ($product === null || (int) $product->tenant_id !== (int) $purchase->tenant_id) {
+                    throw ValidationException::withMessages([
+                        'purchase' => 'Uno de los productos de la compra ya no existe.',
+                    ]);
+                }
+
+                if (! $product->track_stock) {
+                    continue;
+                }
+
+                $stock = Stock::query()
+                    ->where('tenant_id', $purchase->tenant_id)
+                    ->where('warehouse_id', $purchase->warehouse_id)
+                    ->where('product_id', $product->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($stock === null) {
+                    $stock = Stock::query()->create([
+                        'tenant_id' => $purchase->tenant_id,
+                        'warehouse_id' => $purchase->warehouse_id,
+                        'product_id' => $product->id,
+                        'quantity' => 0,
+                        'min_quantity' => 0,
+                    ]);
+                }
+
+                $stock->increment('quantity', $item->quantity);
+
+                StockMovement::query()->create([
+                    'tenant_id' => $purchase->tenant_id,
+                    'warehouse_id' => $purchase->warehouse_id,
+                    'product_id' => $product->id,
+                    'user_id' => $user?->id,
+                    'type' => StockMovement::TYPE_PURCHASE,
+                    'quantity' => $item->quantity,
+                    'unit_cost' => $item->unit_cost,
+                    'notes' => 'Compra #'.$purchase->id,
+                    'reference_type' => Purchase::class,
+                    'reference_id' => $purchase->id,
+                ]);
+            }
         });
     }
 }
