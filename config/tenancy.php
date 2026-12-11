@@ -27,4 +27,21 @@ return [
 
     'header' => 'X-Tenant',
 
+    /*
+    |--------------------------------------------------------------------------
+    | Subdominios reservados
+    |--------------------------------------------------------------------------
+    |
+    | No se pueden asignar a una tienda porque chocan con rutas o servicios
+    | de la plataforma.
+    |
+    */
+
+    'reserved_slugs' => [
+        'www', 'admin', 'api', 'app', 'assets', 'blog', 'cdn', 'checkout', 'dashboard',
+        'docs', 'ftp', 'help', 'login', 'logout', 'mail', 'panel', 'password', 'pos',
+        'register', 'settings', 'smtp', 'static', 'status', 'store', 'stores', 'support',
+        'tienda', 'tiendas',
+    ],
+
 ];

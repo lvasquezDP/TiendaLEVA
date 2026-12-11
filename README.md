@@ -7,10 +7,11 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 
 ## Estado actual
 
-**Fase 0 completada: fundaciones.**
+**Fase 0 completada; Fase 1 en curso (registro).**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, verificación de correo, recuperación de contraseña y perfil.
+- Registro que crea usuario, tienda, prueba de 14 días y membresía de dueño.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -25,15 +26,16 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 | Frontend | React 19, Inertia 2, TypeScript, Tailwind 4, shadcn/ui |
 | Panel de plataforma | Filament 4 |
 | Tiempo real | Laravel Reverb + Laravel Echo |
-| Base de datos | SQLite en local; MySQL 8 o PostgreSQL en producción |
+| Base de datos | MariaDB local (Docker); MySQL 8 o PostgreSQL en producción |
 | Colas / caché | Base de datos en local; Redis recomendado en producción |
 | Tests | PHPUnit; Playwright pendiente para el POS |
 
 ## Requisitos
 
-- PHP 8.2 o superior con `pdo_sqlite` y `pdo_mysql`.
+- PHP 8.2 o superior con `pdo_mysql` y `pdo_sqlite`.
 - Composer 2.
 - Node.js 22 o superior.
+- MariaDB/MySQL local (el `.env.example` asume MariaDB en `127.0.0.1:3306`, usuario `root`, contraseña `root`, base `tiendaleva`).
 - Opcional en producción: Redis, MySQL 8/PostgreSQL y un proxy con TLS.
 
 ## Instalación local
@@ -42,14 +44,19 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 composer install
 copy .env.example .env          # Windows
 php artisan key:generate
-php -r "file_exists('database/database.sqlite') || touch('database/database.sqlite');"
 php artisan migrate --seed
 npm install
 npm run build
 composer dev
 ```
 
-`composer dev` levanta en paralelo: servidor HTTP, worker de colas, logs, Reverb y Vite.
+`composer dev` levanta en paralelo: servidor HTTP, worker de colas, Reverb y Vite.
+
+La base local es MariaDB (`tiendaleva` en `127.0.0.1:3306`). Si no existe, créala antes de migrar. Los
+tests no usan esta base: `phpunit.xml` fuerza SQLite en memoria.
+
+Pail no se incluye en `composer dev` porque requiere la extensión `pcntl`, que no existe en Windows.
+Para ver logs en Windows: `Get-Content storage/logs/laravel.log -Wait`.
 
 - Aplicación: <http://localhost:8000>
 - Tienda demo por subdominio: <http://demo.localhost:8000>
@@ -81,6 +88,18 @@ Reglas al añadir modelos de negocio:
 2. El modelo debe usar `BelongsToTenant`.
 3. Los índices únicos deben incluir `tenant_id`.
 4. Cada funcionalidad nueva necesita una prueba de aislamiento entre dos tiendas.
+
+## Registro de tiendas
+
+`POST /register` valida y, en una sola transacción, crea:
+
+1. El usuario dueño.
+2. La tienda con `status = active` y `trial_ends_at = now()->addDays(14)`.
+3. La membresía `owner` en `memberships`.
+
+El slug se normaliza con `Str::slug`, se valida contra `config('tenancy.reserved_slugs')` y debe ser
+único. Tras registrarse, el usuario va al dashboard central, donde ve sus tiendas y el enlace al
+subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.php`.
 
 ## Estructura relevante
 
@@ -127,7 +146,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 | Fase | Contenido |
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
-| 1 | Registro/onboarding de tiendas, planes y suscripciones (Stripe, MercadoPago y activación manual) |
+| 1 | Registro/onboarding de tiendas (hecho: usuario + tienda + trial + dueño) y suscripciones (Stripe, MercadoPago y activación manual) |
 | 2 | Catálogo, inventario, almacenes, proveedores, compras y contrato de sincronización |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |

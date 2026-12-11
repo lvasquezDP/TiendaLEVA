@@ -48,6 +48,10 @@ class HandleInertiaRequests extends Middleware
             'tenant' => fn (): ?array => app(TenantContext::class)->get()
                 ?->only(['id', 'name', 'slug', 'currency', 'timezone']),
             'isPlatformAdmin' => fn (): bool => (bool) $request->user()?->is_platform_admin,
+            'flash' => [
+                'success' => fn (): ?string => $request->session()->get('success'),
+                'error' => fn (): ?string => $request->session()->get('error'),
+            ],
         ]);
     }
 }

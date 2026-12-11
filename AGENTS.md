@@ -1,12 +1,13 @@
 # AGENTS.md
 
-TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Only Phase 0 exists**: auth, tenant
-foundation, Filament admin and Reverb. There are no products, sales, inventory or billing modules
-yet. `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
+TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Phase 0 plus registration onboarding
+exists**: auth, tenant foundation, Filament admin, Reverb, and `/register` creating a user + store +
+14-day trial + owner membership. There are no products, sales, inventory or billing modules yet.
+`README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
-- Full dev stack (HTTP + queue + logs + Reverb + Vite): `composer dev`
+- Full dev stack (HTTP + queue + Reverb + Vite): `composer dev`
 - Tests: `php artisan test`
 - One test: `php artisan test --filter=TenantIsolationTest` or `php artisan test tests/Feature/Tenancy/TenantIsolationTest.php`
 - Reset local DB + demo data: `php artisan migrate:fresh --seed`
@@ -15,6 +16,9 @@ yet. `README.md` is the architecture/roadmap reference; keep it in sync when cha
 - PHP format: `vendor/bin/pint`; check only: `vendor/bin/pint --test`
 - Frontend format/lint: `npm run format`, `npm run format:check`, `npm run lint` (ESLint `--fix`)
 - Filament assets: `php artisan filament:assets`
+
+Pail/logs are **not** in `composer dev` because `pcntl` is unavailable on Windows. Use
+`Get-Content storage/logs/laravel.log -Wait` there.
 
 CI runs, in this order: `npm run build` → `npx tsc --noEmit` → `vendor/bin/pint --test` → `php artisan test`.
 There is **no** PHPStan/Larastan, Vitest, Playwright or Pest configured. Do not invent commands for them.
@@ -39,6 +43,9 @@ fail with `Vite manifest not found`.
   Current UI routes are central-auth only; do not assume a tenant is present in controllers.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
+- Registration lives in `RegisteredUserController`: one DB transaction creates the user, the tenant
+  (`trial_ends_at = +14 days`) and the `owner` membership. Slugs are normalized with `Str::slug` and
+  validated against `config('tenancy.reserved_slugs')`.
 - `Membership.role` is a plain string (`owner`, etc.). spatie/laravel-permission is **not** installed.
 - `Tenant` carries `currency` and `timezone`; use those for tenant-facing money/dates, not global config.
 
@@ -68,14 +75,14 @@ fail with `Vite manifest not found`.
 
 ## Environment & data
 
-- Local DB is SQLite (`database/database.sqlite`). Tests use SQLite `:memory:` (`phpunit.xml`).
-- Local cache/queue/sessions use the database; **do not assume MySQL or Redis are running**. Port 3306
-  is already occupied by an unrelated Docker MySQL on this machine.
+- Local DB is MariaDB in Docker at `127.0.0.1:3306` (user/password `root`, database `tiendaleva`), per
+  `.env.example`. Tests use SQLite `:memory:` (`phpunit.xml`), so they do not need MariaDB.
+- Local cache/queue/sessions use the database; **do not assume Redis is running**.
 - Seeded accounts (password `password`): `admin@tiendaleva.test` (platform admin) and
   `dueno@tiendaleva.test` (owner of the `demo` tenant). The seeder is idempotent.
 - Dev URLs: `http://localhost:8000`, demo store `http://demo.localhost:8000`, admin `/admin`.
-- New user-facing copy should be Spanish (README and dashboard/Filament labels are Spanish). Auth
-  screens are still English from the starter kit.
+- New user-facing copy should be Spanish. The register screen and dashboard are Spanish; login,
+  password-reset and settings screens are still English from the starter kit.
 
 ## Testing facts
 
