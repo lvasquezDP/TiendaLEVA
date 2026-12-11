@@ -2,13 +2,13 @@
 
 TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Phase 0 plus Phase 1 onboarding
 exists**: auth, tenant foundation, Filament admin, Reverb, `/register` creating a user + store +
-14-day trial + owner membership, plus plans, subscriptions and manual billing actions in `/admin`.
-There are no products, sales, inventory, online payments or webhooks yet. `README.md` is the
-architecture/roadmap reference; keep it in sync when changing design.
+14-day trial + owner membership, plans/subscriptions with manual billing actions, transactional
+emails, and initial store settings. There are no products, sales, inventory, online payments or
+webhooks yet. `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
-- Full dev stack (HTTP + queue + Reverb + Vite): `composer dev`
+- Full dev stack (HTTP + queue + Reverb + scheduler + Vite): `composer dev`
 - Tests: `php artisan test`
 - One test: `php artisan test --filter=TenantIsolationTest` or `php artisan test tests/Feature/Tenancy/TenantIsolationTest.php`
 - Reset local DB + demo data: `php artisan migrate:fresh --seed`
@@ -17,6 +17,7 @@ architecture/roadmap reference; keep it in sync when changing design.
 - PHP format: `vendor/bin/pint`; check only: `vendor/bin/pint --test`
 - Frontend format/lint: `npm run format`, `npm run format:check`, `npm run lint` (ESLint `--fix`)
 - Filament assets: `php artisan filament:assets`
+- Trial reminders: `php artisan tenants:send-trial-reminders`; check schedule with `php artisan schedule:list`
 
 Pail/logs are **not** in `composer dev` because `pcntl` is unavailable on Windows. Use
 `Get-Content storage/logs/laravel.log -Wait` there.
@@ -53,6 +54,12 @@ fail with `Vite manifest not found`.
   (extend trial, activate with a plan, suspend); they are covered by Livewire tests.
 - `tenants.status` is operational (suspension blocks tenant resolution); `subscriptions.status` is
   billing. `trial_days` and the default plan slug come from `config/billing.php` (`BILLING_*`).
+- Emails are queued through `App\Services\Billing\BillingNotifier` and the mailables in `app/Mail`.
+  Keep the queue worker running (`composer dev` includes it); trial reminders run via the scheduler
+  or `php artisan tenants:send-trial-reminders`.
+- Store settings use `App\Http\Requests\Settings\UpdateTenantSettingsRequest` and `TenantPolicy`
+  (owner/admin only; platform admin allowed). The receipt footer lives in `tenant_settings` key
+  `receipt.footer`; don't write tenant settings ad hoc.
 - `Membership.role` is a plain string (`owner`, etc.). spatie/laravel-permission is **not** installed.
 - `Tenant` carries `currency` and `timezone`; use those for tenant-facing money/dates, not global config.
 
@@ -84,7 +91,8 @@ fail with `Vite manifest not found`.
 
 - Local DB is MariaDB in Docker at `127.0.0.1:3306` (user/password `root`, database `tiendaleva`), per
   `.env.example`. Tests use SQLite `:memory:` (`phpunit.xml`), so they do not need MariaDB.
-- Local cache/queue/sessions use the database; **do not assume Redis is running**.
+- Local cache/queue/sessions use the database; **do not assume Redis is running**. Mail uses the
+  `log` driver; queued mail needs the queue worker. Check `storage/logs/laravel.log` locally.
 - Seeded accounts (password `password`): `admin@tiendaleva.test` (platform admin) and
   `dueno@tiendaleva.test` (owner of the `demo` tenant). The seeder is idempotent and creates the
   `basico` plan plus the demo trial subscription.
@@ -98,6 +106,7 @@ fail with `Vite manifest not found`.
 - Feature tests use `RefreshDatabase`.
 - `PlatformAdminAccessTest` renders Filament pages and is the slowest test (~20s locally); keep it.
 - Filament table actions are exercised with Livewire in `tests/Feature/Platform/TenantActionsTest.php`.
+- Mail templates are rendered in `BillingMailTest`; keep that test when editing Blade mail views.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails

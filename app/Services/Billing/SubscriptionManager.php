@@ -26,6 +26,7 @@ class SubscriptionManager
                 'status' => SubscriptionStatus::Trialing,
                 'current_period_start' => now(),
                 'current_period_end' => $endsAt,
+                'trial_reminder_sent_at' => null,
             ]);
         });
     }
@@ -47,6 +48,7 @@ class SubscriptionManager
                 'status' => SubscriptionStatus::Trialing,
                 'current_period_start' => now(),
                 'current_period_end' => $endsAt,
+                'trial_reminder_sent_at' => null,
             ]);
         });
     }

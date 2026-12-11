@@ -20,6 +20,7 @@ class Subscription extends Model
         'status',
         'current_period_start',
         'current_period_end',
+        'trial_reminder_sent_at',
     ];
 
     /**
@@ -31,6 +32,7 @@ class Subscription extends Model
             'status' => SubscriptionStatus::class,
             'current_period_start' => 'datetime',
             'current_period_end' => 'datetime',
+            'trial_reminder_sent_at' => 'datetime',
         ];
     }
 

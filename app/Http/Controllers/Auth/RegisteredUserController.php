@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\RegisterRequest;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Billing\BillingNotifier;
 use App\Services\Billing\SubscriptionManager;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
@@ -30,11 +31,12 @@ class RegisteredUserController extends Controller
     /**
      * Handle an incoming registration request.
      */
-    public function store(RegisterRequest $request, SubscriptionManager $subscriptions): RedirectResponse
+    public function store(RegisterRequest $request, SubscriptionManager $subscriptions, BillingNotifier $notifier): RedirectResponse
     {
         $validated = $request->validated();
+        $trialDays = (int) config('billing.trial_days', 14);
 
-        $user = DB::transaction(function () use ($validated, $subscriptions): User {
+        [$user, $tenant] = DB::transaction(function () use ($validated, $subscriptions): array {
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -56,18 +58,16 @@ class RegisteredUserController extends Controller
                 'role' => 'owner',
             ]);
 
-            return $user;
+            return [$user, $tenant];
         });
 
         event(new Registered($user));
 
         Auth::login($user);
 
-        $trialDays = (int) config('billing.trial_days', 14);
+        $notifier->welcome($user, $tenant, $trialDays);
 
-        return to_route('dashboard')->with(
-            'success',
-            'Tu tienda "'.$validated['store_name'].'" está lista. Tienes '.$trialDays.' días de prueba.'
-        );
+        return to_route('tenant.settings.edit', ['tenant' => $tenant, 'onboarding' => 1])
+            ->with('success', 'Tu tienda "'.$validated['store_name'].'" está lista. Completa la configuración inicial.');
     }
 }

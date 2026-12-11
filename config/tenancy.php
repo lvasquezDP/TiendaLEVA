@@ -44,4 +44,23 @@ return [
         'tienda', 'tiendas',
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Monedas admitidas
+    |--------------------------------------------------------------------------
+    |
+    | Se usan en la configuración de la tienda y en los planes.
+    |
+    */
+
+    'currencies' => [
+        'COP' => 'COP - Peso colombiano',
+        'USD' => 'USD - Dólar',
+        'MXN' => 'MXN - Peso mexicano',
+        'PEN' => 'PEN - Sol',
+        'ARS' => 'ARS - Peso argentino',
+        'CLP' => 'CLP - Peso chileno',
+        'EUR' => 'EUR - Euro',
+    ],
+
 ];

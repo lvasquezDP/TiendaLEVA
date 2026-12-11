@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Tenants\Tables;
 use App\Enums\SubscriptionStatus;
 use App\Models\Plan;
 use App\Models\Tenant;
+use App\Services\Billing\BillingNotifier;
 use App\Services\Billing\SubscriptionManager;
 use Filament\Actions\Action;
 use Filament\Actions\BulkActionGroup;
@@ -128,6 +129,7 @@ class TenantsTable
                     ])
                     ->action(function (Tenant $record, array $data): void {
                         app(SubscriptionManager::class)->extendTrial($record, (int) $data['days']);
+                        app(BillingNotifier::class)->trialExtended($record, (int) $data['days']);
 
                         Notification::make()
                             ->title('Prueba extendida')
@@ -155,8 +157,8 @@ class TenantsTable
                     ])
                     ->action(function (Tenant $record, array $data): void {
                         $plan = Plan::query()->findOrFail($data['plan_id']);
-
-                        app(SubscriptionManager::class)->activate($record, $plan);
+                        $subscription = app(SubscriptionManager::class)->activate($record, $plan);
+                        app(BillingNotifier::class)->activated($record, $subscription);
 
                         Notification::make()
                             ->title('Suscripción activada')
@@ -175,6 +177,7 @@ class TenantsTable
                     ->visible(fn (Tenant $record): bool => $record->status === 'active')
                     ->action(function (Tenant $record): void {
                         app(SubscriptionManager::class)->suspend($record);
+                        app(BillingNotifier::class)->suspended($record);
 
                         Notification::make()
                             ->title('Tienda suspendida')

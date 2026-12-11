@@ -1,0 +1,21 @@
+<?php
+
+namespace App\Policies;
+
+use App\Models\Tenant;
+use App\Models\User;
+
+class TenantPolicy
+{
+    public function update(User $user, Tenant $tenant): bool
+    {
+        if ($user->is_platform_admin) {
+            return true;
+        }
+
+        return $user->memberships()
+            ->where('tenant_id', $tenant->id)
+            ->whereIn('role', ['owner', 'admin'])
+            ->exists();
+    }
+}

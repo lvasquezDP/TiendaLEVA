@@ -13,6 +13,8 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - Autenticación, verificación de correo, recuperación de contraseña y perfil.
 - Registro que crea usuario, tienda, prueba de 14 días y membresía de dueño.
 - Planes y suscripciones con estados y activación manual desde `/admin`.
+- Correos de bienvenida, cambios de suscripción y recordatorio de fin de prueba.
+- Configuración inicial de la tienda (nombre, moneda, zona horaria y pie de ticket).
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -51,7 +53,7 @@ npm run build
 composer dev
 ```
 
-`composer dev` levanta en paralelo: servidor HTTP, worker de colas, Reverb y Vite.
+`composer dev` levanta en paralelo: servidor HTTP, worker de colas, Reverb, el scheduler y Vite.
 
 La base local es MariaDB (`tiendaleva` en `127.0.0.1:3306`). Si no existe, créala antes de migrar. Los
 tests no usan esta base: `phpunit.xml` fuerza SQLite en memoria.
@@ -120,16 +122,53 @@ subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.p
   `past_due` y `canceled` quedan listos para los webhooks de pago de la siguiente parte de la fase.
 - El plan del seeder tiene precio 0 como marcador: edítalo en `/admin/plans` antes de producción.
 
+## Correos
+
+Los correos se encolan (`ShouldQueue`) y se envían con el worker de colas:
+
+- **Bienvenida** al registrarse, con la URL de la tienda, el plan y el fin de la prueba.
+- **Prueba extendida**, **suscripción activada** y **tienda suspendida** desde las acciones de
+  `/admin/tenants`.
+- **Recordatorio de fin de prueba** a los dueños cuando faltan 3 días o menos.
+
+El recordatorio se programa a diario a las 09:00 y también se puede ejecutar manualmente:
+
+```bash
+php artisan tenants:send-trial-reminders
+php artisan schedule:list
+```
+
+En local `MAIL_MAILER=log`: los correos se escriben en `storage/logs/laravel.log`. Cambia las
+variables `MAIL_*` para usar un proveedor real. Los textos y plantillas están en `app/Mail` y
+`resources/views/mail`.
+
+## Configuración inicial de la tienda
+
+Después del registro, el dueño va a `/stores/{tenant}/settings?onboarding=1` para completar:
+
+- Nombre de la tienda.
+- Moneda.
+- Zona horaria.
+- Pie del ticket (se guarda en `tenant_settings` con la clave `receipt.footer`).
+
+Solo el dueño, un administrador de la tienda o un administrador de plataforma puede editar estos
+datos (`App\Policies\TenantPolicy`). La validación vive en
+`App\Http\Requests\Settings\UpdateTenantSettingsRequest`. El dashboard tiene un botón **Configurar**
+por cada tienda.
+
 ## Estructura relevante
 
 ```
 app/
+  Console/Commands/         SendTrialEndingReminders
   Enums/                    SubscriptionStatus
   Filament/                 Panel de plataforma
   Http/Middleware/          ResolveTenant, EnsureTenant, Inertia
-  Http/Requests/            RegisterRequest, LoginRequest
+  Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest
+  Mail/                     Correos transaccionales
   Models/Concerns/          BelongsToTenant
-  Services/Billing/         SubscriptionManager
+  Policies/                 TenantPolicy
+  Services/Billing/         SubscriptionManager, BillingNotifier
   Tenancy/                  TenantContext
 config/billing.php
 config/tenancy.php
@@ -138,6 +177,7 @@ resources/js/
   components/               UI compartida (shadcn)
   layouts/                  Layouts de la app
   pages/                    Páginas Inertia
+resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas de la tienda
   channels.php              Canales de broadcasting
@@ -169,7 +209,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 | Fase | Contenido |
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
-| 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin`); faltan Stripe/MercadoPago, webhooks y correos |
+| 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
 | 2 | Catálogo, inventario, almacenes, proveedores, compras y contrato de sincronización |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |

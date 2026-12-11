@@ -3,11 +3,13 @@
 namespace Tests\Feature\Auth;
 
 use App\Enums\SubscriptionStatus;
+use App\Mail\TenantWelcomeMail;
 use App\Models\Plan;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Mail;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -23,6 +25,13 @@ class RegistrationTest extends TestCase
             'slug' => (string) config('billing.default_plan_slug'),
             'is_active' => true,
         ]);
+
+        Mail::fake();
+    }
+
+    private function onboardingUrl(Tenant $tenant): string
+    {
+        return route('tenant.settings.edit', ['tenant' => $tenant, 'onboarding' => 1]);
     }
 
     public function test_registration_screen_can_be_rendered(): void
@@ -43,12 +52,14 @@ class RegistrationTest extends TestCase
             'password_confirmation' => 'password',
         ]);
 
-        $response->assertRedirect(route('dashboard', absolute: false));
         $response->assertSessionHas('success');
         $this->assertAuthenticated();
 
         $user = User::query()->where('email', 'ana@example.com')->firstOrFail();
         $tenant = Tenant::query()->where('slug', 'mi-tienda')->firstOrFail();
+
+        $response->assertRedirect($this->onboardingUrl($tenant));
+        Mail::assertQueued(TenantWelcomeMail::class, 1);
 
         $this->assertSame('Mi Tienda', $tenant->name);
         $this->assertSame('active', $tenant->status);
@@ -72,29 +83,33 @@ class RegistrationTest extends TestCase
 
     public function test_it_generates_a_slug_from_the_store_name(): void
     {
-        $this->post('/register', [
+        $response = $this->post('/register', [
             'name' => 'Ana Pérez',
             'store_name' => 'Mi Tienda',
             'email' => 'ana@example.com',
             'password' => 'password',
             'password_confirmation' => 'password',
-        ])->assertRedirect(route('dashboard', absolute: false));
+        ]);
 
-        $this->assertDatabaseHas('tenants', ['slug' => 'mi-tienda']);
+        $tenant = Tenant::query()->where('slug', 'mi-tienda')->firstOrFail();
+
+        $response->assertRedirect($this->onboardingUrl($tenant));
     }
 
     public function test_it_normalizes_a_manual_slug(): void
     {
-        $this->post('/register', [
+        $response = $this->post('/register', [
             'name' => 'Ana Pérez',
             'store_name' => 'Mi Tienda',
             'store_slug' => 'Mi Tienda!',
             'email' => 'ana@example.com',
             'password' => 'password',
             'password_confirmation' => 'password',
-        ])->assertRedirect(route('dashboard', absolute: false));
+        ]);
 
-        $this->assertDatabaseHas('tenants', ['slug' => 'mi-tienda']);
+        $tenant = Tenant::query()->where('slug', 'mi-tienda')->firstOrFail();
+
+        $response->assertRedirect($this->onboardingUrl($tenant));
     }
 
     public function test_it_rejects_reserved_slugs(): void
@@ -154,7 +169,7 @@ class RegistrationTest extends TestCase
             'email' => 'ana@example.com',
             'password' => 'password',
             'password_confirmation' => 'password',
-        ])->assertRedirect(route('dashboard', absolute: false));
+        ]);
 
         Auth::logout();
 

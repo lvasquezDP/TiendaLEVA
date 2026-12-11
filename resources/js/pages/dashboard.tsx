@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import AppLayout from '@/layouts/app-layout';
 import { tenantUrl } from '@/lib/tenancy';
 import { type BreadcrumbItem } from '@/types';
-import { Head, usePage } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import {
     ArrowUpRight,
     BarChart3,
@@ -275,12 +275,17 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                                                         </div>
                                                     </div>
                                                 </div>
-                                                <Button asChild variant="outline" size="sm">
-                                                    <a href={tenantUrl(tenant.slug, centralDomain)}>
-                                                        Abrir tienda
-                                                        <ArrowUpRight className="size-4" />
-                                                    </a>
-                                                </Button>
+                                                <div className="flex flex-wrap gap-2">
+                                                    <Button asChild variant="secondary" size="sm">
+                                                        <Link href={route('tenant.settings.edit', tenant.id)}>Configurar</Link>
+                                                    </Button>
+                                                    <Button asChild variant="outline" size="sm">
+                                                        <a href={tenantUrl(tenant.slug, centralDomain)}>
+                                                            Abrir tienda
+                                                            <ArrowUpRight className="size-4" />
+                                                        </a>
+                                                    </Button>
+                                                </div>
                                             </div>
                                         );
                                     })}

@@ -3,8 +3,10 @@ export function tenantUrl(slug: string, centralDomain: string): string {
         return `http://${slug}.${centralDomain}`;
     }
 
-    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    const base = isLocal ? window.location.host : centralDomain;
+    const hostname = window.location.hostname;
+    const isLocal = hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+    const port = window.location.port ? `:${window.location.port}` : '';
+    const base = isLocal ? `${centralDomain}${port}` : centralDomain;
 
     return `${window.location.protocol}//${slug}.${base}`;
 }
