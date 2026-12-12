@@ -77,10 +77,12 @@ fail with `Vite manifest not found`.
   Movements use signed quantities (`adjustment` can be negative, transfers create `transfer_out` +
   `transfer_in`). Do not add a second code path that mutates stock.
 - Low-stock rows are `quantity <= min_quantity` with `min_quantity > 0` (`Stock::scopeLowStock`).
-- Purchases are created in `draft` by `App\Services\Purchasing\PurchaseManager`; receiving is the
-  only path that adds stock (via `StockManager::receivePurchase`) and creates `purchase` movements
-  with a polymorphic reference. Only draft purchases can be received/canceled. Purchase items keep
-  product name/SKU/tax snapshots; suppliers with purchases cannot be deleted.
+- Purchases are created and edited in `draft` by `App\Services\Purchasing\PurchaseManager`; receiving
+  is the only path that adds stock (via `StockManager::receivePurchase`) and creates `purchase`
+  movements with a polymorphic reference. Only draft purchases can be edited/received/canceled.
+  `StorePurchaseRequest` rejects duplicate `document_number` per supplier unless the previous one is
+  canceled. Purchase items keep product name/SKU/tax snapshots; suppliers with purchases cannot be
+  deleted.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -115,7 +117,8 @@ fail with `Vite manifest not found`.
 - Branch/warehouse management is `pages/tenant/locations/index.tsx`; it creates/edits locations
   only, no deletes.
 - Suppliers/purchases pages are under `pages/tenant/suppliers` and `pages/tenant/purchases`;
-  purchases are created as drafts and received from the show page.
+  purchases share `components/tenant/purchase-form.tsx`, are created/edited as drafts and received
+  from the show page.
 - Tenant flash messages are rendered by `components/flash-messages.tsx` inside `TenantLayout`.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
 - Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
@@ -166,8 +169,8 @@ fail with `Vite manifest not found`.
 - Inventory behavior (adjustments, transfers, insufficient stock, low-stock filter, movements,
   tenant scoping) is covered in `TenantInventoryTest`.
 - Branch/warehouse management is covered in `TenantLocationsTest`.
-- Purchases (totals, receiving into stock, double receive, cancel, cross-tenant refs, supplier
-  deletion) are covered in `TenantPurchaseTest`.
+- Purchases (totals, editing drafts, document dedup, date filters, receiving into stock, double
+  receive, cancel, cross-tenant refs, supplier deletion) are covered in `TenantPurchaseTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
@@ -178,6 +181,7 @@ fail with `Vite manifest not found`.
   by `StockManager`. Never mutate stock directly.
 - Purchase receiving is idempotent only by status check (`draft` -> `received`); do not add a second
   path that increments stock for a received purchase.
-- Product delete is currently a hard delete that cascades stock and movements; purchase items keep
-  snapshots. Consider soft deletes once sales/history exist.
+- Product delete is a hard delete, but it is blocked when the product has stock movements (the
+  inventory history is append-only); deactivate it instead. Without stock history it cascades its
+  stock row; purchase items keep snapshots. Consider soft deletes once sales exist.
 - Keep tenant isolation tests and Filament access tests passing when adding modules.

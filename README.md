@@ -20,7 +20,8 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - Sucursales y almacenes editables desde `/app/locations`.
 - Catálogo: categorías, impuestos, productos con SKU/código de barras y stock inicial.
 - Inventario: ajustes manuales, transferencias, stock bajo y movimientos.
-- Proveedores y compras: borradores, recepción con entrada de stock y totales con impuestos.
+- Proveedores y compras: borradores editables, deduplicación por documento, recepción con entrada de
+  stock y totales con impuestos.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -135,9 +136,13 @@ Comandos útiles dentro del contenedor:
 docker compose exec app php -v
 docker compose exec app php artisan test
 docker compose exec app php artisan migrate:fresh --seed
-docker compose exec app vendor/bin/pint
+docker compose exec app vendor/bin/pint --test
+docker compose exec -u root app vendor/bin/pint
 docker compose exec app php artisan tinker
 ```
+
+Pint necesita escribir los archivos montados (propiedad del usuario del host), así que para
+formatear hay que ejecutarlo como `root`; `--test` solo lee y funciona como `www-data`.
 
 Toda la configuración vive en `.env`. `docker-compose.yml` solo lo carga con `env_file`; no contiene
 variables de entorno. El `Dockerfile` lee `.env` al compilar los assets de producción y no lo copia a
@@ -290,8 +295,8 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - `App\Services\Inventory\StockManager` centraliza el stock inicial; el stock no se edita
   directamente desde el formulario de producto. Los ajustes y transferencias llegan con el módulo
   de Inventario.
-- Eliminar un producto borra en cascada su stock y sus movimientos. Es una eliminación física por
-  ahora.
+- Un producto con movimientos de inventario no se puede eliminar (el historial es append-only);
+  se desactiva con `is_active`. Sin historial, el borrado es físico y arrastra su fila de stock.
 - El formulario valida que categoría, impuesto y almacén pertenezcan a la tienda activa.
 
 ## Inventario
@@ -314,9 +319,13 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 
 - `/app/suppliers`: directorio de proveedores (nombre, documento, contacto, correo, teléfono,
   dirección y notas). No se puede eliminar un proveedor con compras registradas.
-- `/app/purchases`: listado de compras con filtros por proveedor y estado.
+- `/app/purchases`: listado de compras con filtros por proveedor, estado y rango de fechas.
 - **Nueva compra**: se crea en `draft` con proveedor, almacén de destino, fecha, documento y líneas
   de producto. Los totales se calculan con el impuesto del producto en ese momento.
+- **Editar compra**: solo mientras siga en `draft`; recalcula líneas y totales con el impuesto
+  vigente y no toca el stock.
+- El número de documento es único por proveedor dentro de la tienda; una compra cancelada no
+  bloquea volver a registrar el mismo documento.
 - **Recibir compra**: pasa a `received`, registra un movimiento `purchase` por cada línea y suma el
   stock al almacén. No se puede recibir dos veces.
 - **Cancelar**: solo compras en borrador; no toca el stock.
@@ -351,7 +360,7 @@ config/catalog.php
 config/tenancy.php
 database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items
 resources/js/
-  components/               UI compartida + tenant-sidebar + tenant/product-form + flash-messages
+  components/               UI compartida + tenant-sidebar + tenant/product-form + tenant/purchase-form + flash-messages
   layouts/                  Layouts central y tenant
   pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores y compras)
 resources/views/mail/       Plantillas de correo
@@ -393,7 +402,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
-| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras; luego contrato de sincronización y lectura de facturas de proveedor |
+| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras (con edición en borrador y deduplicación por documento); faltan importación de catálogo, contrato de sincronización y lectura de facturas de proveedor |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |

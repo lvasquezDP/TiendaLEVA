@@ -1,7 +1,7 @@
 # PROYECT_CONTEXT.md — TiendaLEVA
 
 > Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
-> Última actualización: **2026-12-11**.
+> Última actualización: **2026-12-12**.
 >
 > Leyenda:
 > - `[x]` hecho y probado.
@@ -19,8 +19,9 @@ de forma aislada. La plataforma tiene un panel propio para administrar todas las
 suscripciones y métricas.
 
 **Estado general:** Fase 0 completada. Fase 1 casi completa (falta cobro automático). Fase 2 en
-curso (catálogo, inventario y compras hechos; faltan importación, facturas de proveedor y contrato
-de sincronización). POS, reportes, empleados, chat y producción siguen pendientes.
+curso: catálogo, inventario y compras operativos (incluye edición de borradores y deduplicación de
+documentos); faltan importación de catálogo, facturas de proveedor y contrato de sincronización.
+POS, reportes, empleados, chat y producción siguen pendientes.
 
 ---
 
@@ -181,8 +182,8 @@ tenant y se gestionan en `/app/locations`.
 - [ ] Importación CSV/Excel del catálogo anterior con validación y revisión.
 - [ ] Catálogo maestro compartido opcional + enriquecimiento por EAN (Open Food Facts u otra fuente).
 - [ ] Variantes de producto (talla/color). Decisión actual: un SKU por producto.
-- [~] Eliminación de producto es física y arrastra stock/movimientos; evaluar soft delete cuando
-      existan ventas.
+- [~] Eliminación de producto: bloqueada si tiene movimientos de inventario (se desactiva en su
+      lugar); sin historial es física y arrastra su fila de stock. Evaluar soft delete con ventas.
 
 ### Inventario
 
@@ -208,10 +209,11 @@ tenant y se gestionan en `/app/locations`.
 - [x] No se puede recibir dos veces ni cancelar una compra recibida.
 - [x] Cancelar borrador sin tocar stock.
 - [x] Referencia polimórfica compra → movimiento de stock.
-- [ ] Edición de compras en borrador.
+- [x] Edición de compras en borrador con recálculo de líneas y totales.
+- [x] Filtro por rango de fechas en el historial de compras.
 - [ ] Pagos a proveedores / cuentas por pagar.
 - [ ] Lectura de factura/ticket del proveedor (XML/QR fiscal u OCR) para cargar líneas.
-- [ ] Deduplicación por proveedor + número de documento.
+- [x] Deduplicación por proveedor + número de documento (una compra cancelada no bloquea).
 - [ ] Adjuntos de factura y conciliación.
 
 ### Sincronización (contrato para el POS offline)
@@ -299,7 +301,7 @@ tenant y se gestionan en `/app/locations`.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 101 tests / 588 assertions al cierre de esta actualización.
+- [~] Tests: 108 tests / 687 assertions al cierre de esta actualización.
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.
 
@@ -350,15 +352,19 @@ tenant y se gestionan en `/app/locations`.
 | `36256ec` | Gestión de sucursales y almacenes. |
 | `f0fbb22` | Eliminación de testsuite Unit vacía que rompía CI. |
 | `ef7c090` | Proveedores y compras con recepción a stock. |
+| `17451c7` | Entorno Docker de desarrollo y documentación. |
+| `cc046f2` | Edición de compras en borrador, deduplicación y filtros por fecha. |
+| `78b2cd1` | Bloqueo de borrado de productos con historial de stock. |
 
 ---
 
 ## 9. Próximo paso recomendado
 
-1. Validar CI en GitHub después del fix de `tests/Unit`.
-2. Decidir y construir la lectura de facturas de proveedor (XML/QR u OCR) o el contrato de
-   sincronización, según prioridad.
-3. Importar el catálogo anterior con un asistente de revisión.
+1. Importar el catálogo anterior con un asistente de revisión (CSV con validación y duplicados).
+2. Definir el contrato de sincronización (UUIDs, cursor `updated_at`, tombstones, `pull` de
+   catálogo/stock) antes de crear las tablas de ventas.
+3. Construir la lectura de facturas de proveedor (XML/QR fiscal u OCR) sobre la edición de compras
+   ya existente.
 4. Cobros automáticos.
 5. POS online y luego offline.
 
