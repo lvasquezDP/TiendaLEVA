@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import TenantLayout from '@/layouts/tenant-layout';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { ArrowLeft, CheckCircle2, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Pencil, XCircle } from 'lucide-react';
 
 interface PurchaseItemRow {
     id: number;
@@ -135,6 +135,12 @@ export default function PurchaseShow({ purchase }: PurchaseShowProps) {
                         </Button>
                         {isDraft && (
                             <>
+                                <Button asChild variant="outline">
+                                    <Link href={route('tenant.purchases.edit', purchase.id)}>
+                                        <Pencil className="size-4" />
+                                        Editar
+                                    </Link>
+                                </Button>
                                 <Button variant="secondary" onClick={cancel}>
                                     <XCircle className="size-4" />
                                     Cancelar

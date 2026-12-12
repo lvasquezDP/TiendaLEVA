@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Tenant;
 
 use App\Enums\PurchaseStatus;
 use App\Http\Requests\Tenant\StorePurchaseRequest;
+use App\Http\Requests\Tenant\UpdatePurchaseRequest;
 use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\PurchaseItem;
@@ -11,6 +12,7 @@ use App\Models\Tenant;
 use App\Models\Warehouse;
 use App\Services\Inventory\StockManager;
 use App\Services\Purchasing\PurchaseManager;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,6 +27,8 @@ class PurchaseController extends TenantController
         $tenant = $this->tenant();
         $status = (string) $request->query('status', '');
         $supplierId = $request->integer('supplier_id');
+        $from = $this->parseDate($request->query('from'));
+        $to = $this->parseDate($request->query('to'));
 
         if (! array_key_exists($status, PurchaseStatus::options())) {
             $status = '';
@@ -35,6 +39,8 @@ class PurchaseController extends TenantController
             ->withCount('items')
             ->when($status !== '', fn (Builder $query): Builder => $query->where('status', $status))
             ->when($supplierId > 0, fn (Builder $query): Builder => $query->where('supplier_id', $supplierId))
+            ->when($from !== null, fn (Builder $query): Builder => $query->whereDate('purchased_at', '>=', $from))
+            ->when($to !== null, fn (Builder $query): Builder => $query->whereDate('purchased_at', '<=', $to))
             ->latest('purchased_at')
             ->latest('id')
             ->paginate(20)
@@ -60,37 +66,15 @@ class PurchaseController extends TenantController
             'filters' => [
                 'status' => $status !== '' ? $status : null,
                 'supplier_id' => $supplierId > 0 ? $supplierId : null,
+                'from' => $from?->toDateString(),
+                'to' => $to?->toDateString(),
             ],
         ]);
     }
 
     public function create(): Response
     {
-        $tenant = $this->tenant();
-
-        return Inertia::render('tenant/purchases/create', [
-            'suppliers' => $this->supplierOptions($tenant),
-            'warehouses' => $tenant->warehouses()
-                ->orderBy('name')
-                ->get(['id', 'name'])
-                ->map(fn (Warehouse $warehouse): array => [
-                    'id' => $warehouse->id,
-                    'name' => $warehouse->name,
-                ]),
-            'products' => $tenant->products()
-                ->with('tax:id,rate,is_included')
-                ->orderBy('name')
-                ->get(['id', 'name', 'sku', 'cost', 'tax_id'])
-                ->map(fn (Product $product): array => [
-                    'id' => $product->id,
-                    'name' => $product->name,
-                    'sku' => $product->sku,
-                    'cost' => $product->cost,
-                    'tax_rate' => $product->tax?->rate ?? '0',
-                    'tax_included' => (bool) ($product->tax?->is_included ?? false),
-                ]),
-            'defaultWarehouseId' => $tenant->warehouses()->where('is_default', true)->value('id')
-                ?? $tenant->warehouses()->orderBy('name')->value('id'),
+        return Inertia::render('tenant/purchases/create', $this->formOptions($this->tenant()) + [
             'today' => now()->toDateString(),
         ]);
     }
@@ -156,6 +140,52 @@ class PurchaseController extends TenantController
         ]);
     }
 
+    public function edit(Purchase $purchase): Response|RedirectResponse
+    {
+        if ($purchase->status !== PurchaseStatus::Draft) {
+            return to_route('tenant.purchases.show', $purchase)
+                ->with('error', 'Solo se pueden editar compras en borrador.');
+        }
+
+        $purchase->load('items');
+
+        return Inertia::render('tenant/purchases/edit', $this->formOptions($this->tenant()) + [
+            'today' => now()->toDateString(),
+            'purchase' => [
+                'id' => $purchase->id,
+                'supplier_id' => $purchase->supplier_id,
+                'warehouse_id' => $purchase->warehouse_id,
+                'document_number' => $purchase->document_number,
+                'purchased_at' => $purchase->purchased_at?->toDateString(),
+                'notes' => $purchase->notes,
+                'items' => $purchase->items->map(fn (PurchaseItem $item): array => [
+                    'product_id' => $item->product_id,
+                    'quantity' => (float) $item->quantity,
+                    'unit_cost' => $item->unit_cost,
+                ]),
+            ],
+        ]);
+    }
+
+    public function update(UpdatePurchaseRequest $request, Purchase $purchase, PurchaseManager $manager): RedirectResponse
+    {
+        if ($purchase->status !== PurchaseStatus::Draft) {
+            return to_route('tenant.purchases.show', $purchase)
+                ->with('error', 'Solo se pueden editar compras en borrador.');
+        }
+
+        $validated = $request->validated();
+        $tenant = $this->tenant();
+
+        $supplier = $tenant->suppliers()->findOrFail($validated['supplier_id']);
+        $warehouse = $tenant->warehouses()->findOrFail($validated['warehouse_id']);
+
+        $manager->update($purchase, $supplier, $warehouse, $validated, $validated['items']);
+
+        return to_route('tenant.purchases.show', $purchase)
+            ->with('success', 'Compra actualizada.');
+    }
+
     public function receive(
         Request $request,
         Purchase $purchase,
@@ -183,6 +213,37 @@ class PurchaseController extends TenantController
     }
 
     /**
+     * @return array<string, mixed>
+     */
+    private function formOptions(Tenant $tenant): array
+    {
+        return [
+            'suppliers' => $this->supplierOptions($tenant),
+            'warehouses' => $tenant->warehouses()
+                ->orderBy('name')
+                ->get(['id', 'name'])
+                ->map(fn (Warehouse $warehouse): array => [
+                    'id' => $warehouse->id,
+                    'name' => $warehouse->name,
+                ]),
+            'products' => $tenant->products()
+                ->with('tax:id,rate,is_included')
+                ->orderBy('name')
+                ->get(['id', 'name', 'sku', 'cost', 'tax_id'])
+                ->map(fn (Product $product): array => [
+                    'id' => $product->id,
+                    'name' => $product->name,
+                    'sku' => $product->sku,
+                    'cost' => $product->cost,
+                    'tax_rate' => $product->tax?->rate ?? '0',
+                    'tax_included' => (bool) ($product->tax?->is_included ?? false),
+                ]),
+            'defaultWarehouseId' => $tenant->warehouses()->where('is_default', true)->value('id')
+                ?? $tenant->warehouses()->orderBy('name')->value('id'),
+        ];
+    }
+
+    /**
      * @return Collection<int, array<string, mixed>>
      */
     private function supplierOptions(Tenant $tenant): Collection
@@ -194,5 +255,14 @@ class PurchaseController extends TenantController
                 'id' => $supplier->id,
                 'name' => $supplier->name,
             ]);
+    }
+
+    private function parseDate(mixed $value): ?Carbon
+    {
+        if (! is_string($value) || ! Carbon::hasFormat($value, 'Y-m-d')) {
+            return null;
+        }
+
+        return Carbon::createFromFormat('Y-m-d', $value)->startOfDay();
     }
 }

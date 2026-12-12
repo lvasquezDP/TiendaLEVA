@@ -202,6 +202,177 @@ class TenantPurchaseTest extends TestCase
         ]);
     }
 
+    public function test_purchase_edit_page_renders_only_for_drafts(): void
+    {
+        $purchase = $this->createPurchase();
+
+        $this->get(route('tenant.purchases.edit', $purchase))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('tenant/purchases/edit')
+                ->where('purchase.id', $purchase->id)
+                ->has('purchase.items', 1)
+                ->has('suppliers', 1)
+                ->has('products', 1));
+
+        $this->post(route('tenant.purchases.receive', $purchase))->assertSessionHas('success');
+
+        $this->get(route('tenant.purchases.edit', $purchase))
+            ->assertRedirect(route('tenant.purchases.show', $purchase))
+            ->assertSessionHas('error');
+    }
+
+    public function test_it_updates_a_draft_purchase_and_recalculates_totals(): void
+    {
+        $purchase = $this->createPurchase();
+
+        $this->put(route('tenant.purchases.update', $purchase), [
+            'supplier_id' => $this->supplier->id,
+            'warehouse_id' => $this->warehouse->id,
+            'document_number' => 'FAC-001',
+            'purchased_at' => '2026-02-10',
+            'notes' => 'Corregida',
+            'items' => [
+                [
+                    'product_id' => $this->product->id,
+                    'quantity' => '3',
+                    'unit_cost' => '100',
+                ],
+            ],
+        ])->assertRedirect(route('tenant.purchases.show', $purchase))
+            ->assertSessionHas('success');
+
+        $purchase->refresh();
+
+        $this->assertEquals(300, (float) $purchase->subtotal);
+        $this->assertEquals(57, (float) $purchase->tax_total);
+        $this->assertEquals(357, (float) $purchase->total);
+        $this->assertSame('2026-02-10', $purchase->purchased_at->toDateString());
+        $this->assertSame('Corregida', $purchase->notes);
+        $this->assertSame(1, $purchase->items()->count());
+        $this->assertEquals(3, (float) $purchase->items()->first()->quantity);
+
+        $this->assertDatabaseMissing('stock_movements', [
+            'tenant_id' => $this->tenant->id,
+            'reference_type' => Purchase::class,
+            'reference_id' => $purchase->id,
+        ]);
+    }
+
+    public function test_it_rejects_updating_a_received_or_canceled_purchase(): void
+    {
+        $received = $this->createPurchase();
+        $this->post(route('tenant.purchases.receive', $received))->assertSessionHas('success');
+
+        $payload = [
+            'supplier_id' => $this->supplier->id,
+            'warehouse_id' => $this->warehouse->id,
+            'document_number' => 'FAC-001',
+            'purchased_at' => now()->toDateString(),
+            'items' => [
+                ['product_id' => $this->product->id, 'quantity' => '9', 'unit_cost' => '50'],
+            ],
+        ];
+
+        $this->put(route('tenant.purchases.update', $received), $payload)
+            ->assertRedirect(route('tenant.purchases.show', $received))
+            ->assertSessionHas('error');
+
+        $this->assertEquals(238, (float) $received->fresh()->total);
+
+        $canceled = $this->createPurchase(['document_number' => 'FAC-002']);
+        $this->post(route('tenant.purchases.cancel', $canceled))->assertSessionHas('success');
+
+        $this->put(route('tenant.purchases.update', $canceled), [
+            ...$payload,
+            'document_number' => 'FAC-002',
+        ])->assertRedirect(route('tenant.purchases.show', $canceled))
+            ->assertSessionHas('error');
+
+        $this->assertEquals(238, (float) $canceled->fresh()->total);
+    }
+
+    public function test_updating_a_purchase_rejects_cross_tenant_products(): void
+    {
+        $other = Tenant::factory()->create();
+        app(TenantProvisioner::class)->provision($other);
+        $otherProduct = $other->products()->create([
+            'name' => 'Producto ajeno',
+            'sku' => 'AJENO-UPD',
+            'unit' => 'unit',
+            'price' => 10,
+            'cost' => 5,
+            'track_stock' => true,
+            'is_active' => true,
+        ]);
+
+        $purchase = $this->createPurchase();
+
+        $this->put(route('tenant.purchases.update', $purchase), [
+            'supplier_id' => $this->supplier->id,
+            'warehouse_id' => $this->warehouse->id,
+            'document_number' => 'FAC-001',
+            'purchased_at' => now()->toDateString(),
+            'items' => [
+                ['product_id' => $otherProduct->id, 'quantity' => '1', 'unit_cost' => '5'],
+            ],
+        ])->assertSessionHasErrors(['items.0.product_id']);
+
+        $this->assertEquals(238, (float) $purchase->fresh()->total);
+        $this->assertSame(1, $purchase->items()->count());
+    }
+
+    public function test_document_number_is_unique_per_supplier(): void
+    {
+        $first = $this->createPurchase();
+
+        $payload = [
+            'supplier_id' => $this->supplier->id,
+            'warehouse_id' => $this->warehouse->id,
+            'document_number' => 'FAC-001',
+            'purchased_at' => now()->toDateString(),
+            'items' => [
+                ['product_id' => $this->product->id, 'quantity' => '1', 'unit_cost' => '10'],
+            ],
+        ];
+
+        $this->post(route('tenant.purchases.store'), $payload)
+            ->assertSessionHasErrors(['document_number']);
+
+        $otherSupplier = $this->tenant->suppliers()->create([
+            'name' => 'Otro proveedor',
+            'is_active' => true,
+        ]);
+
+        $second = $this->createPurchase(['supplier_id' => $otherSupplier->id]);
+        $this->assertSame('FAC-001', $second->document_number);
+
+        $this->post(route('tenant.purchases.cancel', $first))->assertSessionHas('success');
+        $this->createPurchase();
+
+        $this->assertSame(3, Purchase::query()->count());
+    }
+
+    public function test_purchases_can_be_filtered_by_date_range(): void
+    {
+        $this->createPurchase(['document_number' => 'FAC-JAN', 'purchased_at' => '2026-01-10']);
+        $february = $this->createPurchase(['document_number' => 'FAC-FEB', 'purchased_at' => '2026-02-10']);
+
+        $this->get(route('tenant.purchases.index', ['from' => '2026-02-01', 'to' => '2026-02-28']))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('purchases.data', 1)
+                ->where('purchases.data.0.id', $february->id)
+                ->where('filters.from', '2026-02-01')
+                ->where('filters.to', '2026-02-28'));
+
+        $this->get(route('tenant.purchases.index', ['from' => 'no-es-fecha']))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('purchases.data', 2)
+                ->where('filters.from', null));
+    }
+
     public function test_it_rejects_cross_tenant_purchase_references(): void
     {
         $other = Tenant::factory()->create();

@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests\Tenant;
 
+use App\Enums\PurchaseStatus;
+use App\Models\Purchase;
 use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -32,7 +34,18 @@ class StorePurchaseRequest extends FormRequest
                 'integer',
                 Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId),
             ],
-            'document_number' => ['nullable', 'string', 'max:80'],
+            'document_number' => [
+                'nullable',
+                'string',
+                'max:80',
+                // Un mismo documento no se puede registrar dos veces con el
+                // mismo proveedor, salvo que la compra anterior se cancelara.
+                Rule::unique('purchases', 'document_number')
+                    ->where('tenant_id', $tenantId)
+                    ->where('supplier_id', $this->input('supplier_id'))
+                    ->whereNot('status', PurchaseStatus::Canceled->value)
+                    ->ignore($this->currentPurchase()),
+            ],
             'purchased_at' => ['required', 'date'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
@@ -56,6 +69,7 @@ class StorePurchaseRequest extends FormRequest
             'supplier_id.exists' => 'El proveedor no pertenece a esta tienda.',
             'warehouse_id.required' => 'Selecciona el almacén de destino.',
             'warehouse_id.exists' => 'El almacén no pertenece a esta tienda.',
+            'document_number.unique' => 'Ya hay una compra de este proveedor con ese documento.',
             'purchased_at.required' => 'Indica la fecha de compra.',
             'purchased_at.date' => 'La fecha de compra no es válida.',
             'items.required' => 'Agrega al menos un producto.',
@@ -70,5 +84,15 @@ class StorePurchaseRequest extends FormRequest
             'items.*.unit_cost.min' => 'El costo no puede ser negativo.',
             'notes.max' => 'Las notas no pueden superar los 1000 caracteres.',
         ];
+    }
+
+    /**
+     * Compra que se está editando (null al crear una nueva).
+     */
+    protected function currentPurchase(): ?Purchase
+    {
+        $purchase = $this->route('purchase');
+
+        return $purchase instanceof Purchase ? $purchase : null;
     }
 }

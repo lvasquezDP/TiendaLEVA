@@ -1,6 +1,7 @@
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
 import { type BreadcrumbItem, type Paginated } from '@/types';
@@ -34,6 +35,8 @@ interface PurchasesIndexProps {
     filters: {
         status: string | null;
         supplier_id: number | null;
+        from: string | null;
+        to: string | null;
     };
 }
 
@@ -85,6 +88,8 @@ export default function PurchasesIndex({ purchases, suppliers, statuses, filters
     const { tenant } = usePage<TenantSharedData>().props;
     const [supplierId, setSupplierId] = useState(filters.supplier_id ? String(filters.supplier_id) : '');
     const [status, setStatus] = useState(filters.status ?? '');
+    const [from, setFrom] = useState(filters.from ?? '');
+    const [to, setTo] = useState(filters.to ?? '');
 
     const money = new Intl.NumberFormat('es', {
         style: 'currency',
@@ -100,6 +105,8 @@ export default function PurchasesIndex({ purchases, suppliers, statuses, filters
             {
                 supplier_id: supplierId || '',
                 status: status || '',
+                from: from || '',
+                to: to || '',
             },
             { preserveState: true, replace: true },
         );
@@ -163,12 +170,22 @@ export default function PurchasesIndex({ purchases, suppliers, statuses, filters
                                 </select>
                             </div>
 
+                            <div className="grid w-full max-w-xs gap-2">
+                                <Label htmlFor="filter_from">Desde</Label>
+                                <Input id="filter_from" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+                            </div>
+
+                            <div className="grid w-full max-w-xs gap-2">
+                                <Label htmlFor="filter_to">Hasta</Label>
+                                <Input id="filter_to" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+                            </div>
+
                             <Button type="submit" variant="secondary">
                                 <Search className="size-4" />
                                 Filtrar
                             </Button>
 
-                            {(filters.supplier_id || filters.status) && (
+                            {(filters.supplier_id || filters.status || filters.from || filters.to) && (
                                 <Button asChild variant="ghost">
                                     <Link href={route('tenant.purchases.index')}>Limpiar</Link>
                                 </Button>
@@ -224,7 +241,7 @@ export default function PurchasesIndex({ purchases, suppliers, statuses, filters
 
                         {purchases.data.length === 0 && (
                             <div className="text-muted-foreground rounded-lg border border-dashed p-8 text-center text-sm">
-                                {filters.status || filters.supplier_id
+                                {filters.status || filters.supplier_id || filters.from || filters.to
                                     ? 'No hay compras con esos filtros.'
                                     : 'Todavía no hay compras registradas.'}
                             </div>
