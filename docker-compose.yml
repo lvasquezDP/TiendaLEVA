@@ -1,0 +1,75 @@
+name: tiendaleva
+
+# ---------------------------------------------------------------------------
+# Servicios de infraestructura compartidos (ya corriendo en el host):
+#   global_mariadb  -> alias `mariadb` en global_dev_network
+#   global_mailhog  -> alias `mailhog` en global_dev_network
+#
+# Toda la configuración de la aplicación vive en `.env`. Este archivo solo
+# indica a Compose que lo cargue; no debe contener variables de entorno.
+# La app crea sola la base `tiendaleva` y aplica migraciones + seeder al
+# arrancar por primera vez.
+# ---------------------------------------------------------------------------
+
+x-app-base: &app-base
+    image: tiendaleva:local
+    env_file:
+        - .env
+    networks:
+        - default
+        - global_dev_network
+
+services:
+    app:
+        <<: *app-base
+        container_name: tiendaleva_app
+        build:
+            context: .
+            dockerfile: Dockerfile
+        command: php artisan serve --host=0.0.0.0 --port=8000 --no-reload
+        restart: unless-stopped
+        ports:
+            - "8000:8000"
+        healthcheck:
+            test:
+                - CMD
+                - php
+                - -r
+                - "$$h = @get_headers('http://127.0.0.1:8000/up'); exit(is_array($$h) && str_contains($$h[0] ?? '', ' 200') ? 0 : 1);"
+            interval: 10s
+            timeout: 5s
+            retries: 6
+            start_period: 60s
+
+    reverb:
+        <<: *app-base
+        container_name: tiendaleva_reverb
+        command: php artisan reverb:start --host=0.0.0.0 --port=8080
+        restart: unless-stopped
+        depends_on:
+            app:
+                condition: service_healthy
+        ports:
+            - "8080:8080"
+
+    queue:
+        <<: *app-base
+        container_name: tiendaleva_queue
+        command: php artisan queue:work --tries=1 --sleep=1 --timeout=60
+        restart: unless-stopped
+        depends_on:
+            app:
+                condition: service_healthy
+
+    scheduler:
+        <<: *app-base
+        container_name: tiendaleva_scheduler
+        command: php artisan schedule:work
+        restart: unless-stopped
+        depends_on:
+            app:
+                condition: service_healthy
+
+networks:
+    global_dev_network:
+        external: true

@@ -22,6 +22,17 @@ architecture/roadmap reference; keep it in sync when changing design.
 - Frontend format/lint: `npm run format`, `npm run format:check`, `npm run lint` (ESLint `--fix`)
 - Filament assets: `php artisan filament:assets`
 - Trial reminders: `php artisan tenants:send-trial-reminders`; check schedule with `php artisan schedule:list`
+- Docker (PHP/Composer in Docker; Node/Vite on the host for HMR): `docker compose up -d` plus
+  `npm run dev`. `docker-compose.override.yml` bind-mounts source (`app`, `config`, `database`,
+  `resources`, `routes`, `tests`, bootstrap files, `.env.testing`, `.vite`), so PHP/Blade changes need
+  no rebuild. `vendor`, `public/build` and Filament assets come from the image; rebuild only for
+  Dockerfile/composer changes (`docker compose up -d --build --force-recreate`). Vite writes
+  `.vite/hot`, read via `Vite::useHotFile()` in local; HMR runs on port 5173. `.env` changes need
+  `docker compose up -d --force-recreate` plus a Vite restart. Tests:
+  `docker compose exec app php artisan test`. All environment variables live in `.env`;
+  `docker-compose.yml` only uses `env_file` (no
+  `environment:` keys). The compose joins `global_dev_network` (`DB_HOST=mariadb`,
+  `MAIL_HOST=mailhog`, `REVERB_HOST=reverb`, `VITE_REVERB_HOST=localhost`).
 
 Pail/logs are **not** in `composer dev` because `pcntl` is unavailable on Windows. Use
 `Get-Content storage/logs/laravel.log -Wait` there.

@@ -1,0 +1,31 @@
+.git
+.github
+.agents
+.idea
+.vscode
+.DS_Store
+
+# Entorno: Vite lee `.env` al compilar assets; no se copia a la imagen final.
+.env.*
+!.env.example
+!.env.testing
+
+# Dependencias y artefactos generados en el host.
+node_modules
+vendor
+.vite
+public/build
+public/hot
+public/css/filament
+public/fonts/filament
+public/js/filament
+bootstrap/cache/*.php
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/pail
+
+# Configuración local de pruebas.
+.phpunit.result.cache
+.phpunit.cache

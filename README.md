@@ -47,6 +47,10 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - MariaDB/MySQL local (el `.env.example` asume MariaDB en `127.0.0.1:3306`, usuario `root`, contraseña `root`, base `tiendaleva`).
 - Opcional en producción: Redis, MySQL 8/PostgreSQL y un proxy con TLS.
 
+Si no tienes PHP/Composer en el host, usa Docker. Para el desarrollo del frontend con HMR necesitas
+Node 22 en el host (nvm); sin Node, la app igual funciona con los assets compilados en la imagen
+(ver [Ejecución con Docker](#ejecución-con-docker)).
+
 ## Instalación local
 
 ```bash
@@ -70,6 +74,100 @@ Para ver logs en Windows: `Get-Content storage/logs/laravel.log -Wait`.
 - Aplicación: <http://localhost:8000>
 - Tienda demo por subdominio: <http://demo.localhost:8000>
 - Panel de plataforma: <http://localhost:8000/admin>
+
+### Ejecución con Docker
+
+No hace falta PHP ni Composer en el host. Node/Vite se ejecuta en el host para tener HMR; la imagen
+incluye Node 22 solo para compilar los assets de producción. El `Dockerfile` es multi-stage y el
+compose levanta cuatro procesos: HTTP, Reverb, worker de colas y scheduler.
+
+La primera vez:
+
+```bash
+docker compose up -d --build
+```
+
+En otra terminal, para el frontend:
+
+```bash
+nvm install   # lee .nvmrc (22)
+nvm use
+npm ci
+npm run dev
+```
+
+`docker-compose.override.yml` monta el código del host dentro de `app` (PHP, rutas, migraciones,
+vistas, tests y `.vite/`). `vendor`, `public/build` y los assets de Filament vienen de la imagen.
+Vite escribe `.vite/hot` y Laravel lo lee con `Vite::useHotFile()`, así que el navegador usa el
+servidor Vite del host con HMR.
+
+La primera vez, el entrypoint:
+
+1. Espera a MariaDB y crea la base `tiendaleva` si no existe.
+2. Ejecuta `php artisan migrate --force`.
+3. Ejecuta el seeder solo si la cuenta `admin@tiendaleva.test` todavía no existe.
+
+El compose se conecta a la red externa `global_dev_network` para reutilizar los contenedores
+`global_mariadb` (alias `mariadb`) y `global_mailhog` (alias `mailhog`). Si esos contenedores no
+existen o usan otra red, ajusta la sección `networks` y las variables `DB_HOST`/`MAIL_HOST`.
+
+- Aplicación: <http://localhost:8000>
+- Tienda demo: <http://demo.localhost:8000>
+- Panel de plataforma: <http://localhost:8000/admin>
+- Vite (HMR): <http://localhost:5173>
+- Reverb (WebSocket): `ws://localhost:8080`
+- MailHog: <http://localhost:8025>
+
+El día a día:
+
+- PHP, Blade, rutas o migraciones: se reflejan al instante por el bind mount; no reconstruyas.
+- React, TypeScript o CSS: Vite recompila con HMR; no reconstruyas.
+- `.env`: `docker compose up -d --force-recreate` y reinicia `npm run dev`. No hace falta reconstruir.
+- `composer.json`/`composer.lock` o `Dockerfile`: reconstruye con
+  `docker compose up -d --build --force-recreate`, porque `vendor` viene de la imagen.
+- `package.json`/`package-lock.json`: `npm ci` y reinicia Vite.
+- `npm run build` en el host no actualiza el `public/build` del contenedor (viene de la imagen);
+  para probar assets de producción, reconstruye la imagen.
+
+Comandos útiles dentro del contenedor:
+
+```bash
+docker compose exec app php -v
+docker compose exec app php artisan test
+docker compose exec app php artisan migrate:fresh --seed
+docker compose exec app vendor/bin/pint
+docker compose exec app php artisan tinker
+```
+
+Toda la configuración vive en `.env`. `docker-compose.yml` solo lo carga con `env_file`; no contiene
+variables de entorno. El `Dockerfile` lee `.env` al compilar los assets de producción y no lo copia a
+la imagen final; en desarrollo, Vite del host lee el mismo `.env`. Si no tienes `.env`, créalo con
+`cp .env.example .env` y aplica estos valores para Docker:
+
+```dotenv
+APP_KEY=base64:...
+DB_HOST=mariadb
+MAIL_HOST=mailhog
+MAIL_USERNAME=
+MAIL_PASSWORD=
+MAIL_ENCRYPTION=
+SESSION_DOMAIN=
+REVERB_HOST=reverb
+REVERB_PORT=8080
+VITE_REVERB_HOST=localhost
+VITE_REVERB_PORT=8080
+LOG_STACK=single,stderr
+```
+
+Genera `APP_KEY` con `echo "base64:$(openssl rand -base64 32)"` (o `php artisan key:generate` si
+tienes PHP). `REVERB_HOST=reverb` es la URL interna entre contenedores; `VITE_REVERB_HOST=localhost`
+es la que usa el navegador. El `.env` local ya está configurado así. La `APP_KEY` es de desarrollo:
+cámbiala antes de usar este compose fuera de tu máquina. Este compose usa `php artisan serve` y
+está pensado para desarrollo; en producción sirve PHP-FPM detrás de Nginx (o equivalente).
+`docker-compose.override.yml` es solo para desarrollo; para usar únicamente la imagen, ejecuta
+`docker compose -f docker-compose.yml up -d`. Para detener todo: `docker compose down`. La base de
+datos queda en `global_mariadb`; si quieres borrarla, ejecuta
+`docker exec global_mariadb mariadb -uroot -proot -e 'DROP DATABASE tiendaleva;'`.
 
 ### Credenciales de desarrollo
 

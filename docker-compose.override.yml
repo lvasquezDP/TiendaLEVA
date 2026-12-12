@@ -1,0 +1,27 @@
+# Entorno de desarrollo local.
+#
+# Este archivo lo carga Compose automáticamente junto con docker-compose.yml.
+# Monta el código del host dentro del contenedor para que los cambios de PHP,
+# rutas, migraciones y vistas se vean sin reconstruir la imagen.
+#
+# El frontend corre con `npm run dev` en el host (Vite + HMR). Vite escribe
+# `.vite/hot` y el contenedor lo monta para que Laravel use el servidor Vite.
+# `vendor`, `public/build` y los assets de Filament siguen viniendo de la imagen.
+
+services:
+    app:
+        volumes:
+            - ./app:/var/www/html/app
+            - ./bootstrap/app.php:/var/www/html/bootstrap/app.php
+            - ./bootstrap/providers.php:/var/www/html/bootstrap/providers.php
+            - ./config:/var/www/html/config
+            - ./database:/var/www/html/database
+            - ./resources:/var/www/html/resources
+            - ./routes:/var/www/html/routes
+            - ./tests:/var/www/html/tests
+            - ./artisan:/var/www/html/artisan
+            - ./composer.json:/var/www/html/composer.json
+            - ./composer.lock:/var/www/html/composer.lock
+            - ./phpunit.xml:/var/www/html/phpunit.xml
+            - ./.env.testing:/var/www/html/.env.testing
+            - ./.vite:/var/www/html/.vite
