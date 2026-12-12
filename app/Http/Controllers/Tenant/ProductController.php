@@ -154,6 +154,13 @@ class ProductController extends TenantController
 
     public function destroy(Product $product): RedirectResponse
     {
+        // Los movimientos de stock son el historial del inventario: borrar el
+        // producto en cascada lo destruiría. En ese caso se desactiva.
+        if ($product->stockMovements()->exists()) {
+            return to_route('tenant.products.index')
+                ->with('error', 'Este producto tiene movimientos de inventario. Desactívalo en lugar de eliminarlo.');
+        }
+
         $product->delete();
 
         return to_route('tenant.products.index')->with('success', 'Producto eliminado.');

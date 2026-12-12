@@ -295,16 +295,38 @@ class TenantCatalogTest extends TestCase
                 ->where('products.data.0.sku', 'PEPSI-1'));
     }
 
-    public function test_deleting_a_product_removes_its_stock(): void
+    public function test_product_with_stock_movements_cannot_be_deleted(): void
     {
         $product = $this->createProductWithStock(['sku' => 'DEL-1']);
 
         $this->delete(route('tenant.products.destroy', $product))
-            ->assertRedirect(route('tenant.products.index'));
+            ->assertRedirect(route('tenant.products.index'))
+            ->assertSessionHas('error');
+
+        $this->assertDatabaseHas('products', ['id' => $product->id]);
+        $this->assertDatabaseHas('stocks', ['product_id' => $product->id]);
+        $this->assertDatabaseHas('stock_movements', ['product_id' => $product->id]);
+    }
+
+    public function test_product_without_stock_history_can_be_deleted(): void
+    {
+        $this->post(route('tenant.products.store'), [
+            'name' => 'Servicio desechable',
+            'sku' => 'SERV-DEL',
+            'unit' => 'unit',
+            'price' => '10',
+            'cost' => '0',
+            'track_stock' => false,
+            'is_active' => true,
+        ])->assertRedirect(route('tenant.products.index'));
+
+        $product = Product::query()->where('sku', 'SERV-DEL')->firstOrFail();
+
+        $this->delete(route('tenant.products.destroy', $product))
+            ->assertRedirect(route('tenant.products.index'))
+            ->assertSessionHas('success');
 
         $this->assertDatabaseMissing('products', ['id' => $product->id]);
-        $this->assertDatabaseMissing('stocks', ['product_id' => $product->id]);
-        $this->assertDatabaseMissing('stock_movements', ['product_id' => $product->id]);
     }
 
     /**
