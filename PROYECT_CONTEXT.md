@@ -1,0 +1,364 @@
+# PROYECT_CONTEXT.md — TiendaLEVA
+
+> Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
+> Última actualización: **2026-12-11**.
+>
+> Leyenda:
+> - `[x]` hecho y probado.
+> - `[~]` parcial o con limitaciones conocidas.
+> - `[ ]` pendiente.
+
+---
+
+## 1. Qué es TiendaLEVA
+
+SaaS multi-tienda para punto de venta, inventario, compras, reportes y soporte en tiempo real.
+
+Cada negocio (tenant) se registra, paga una mensualidad, tiene su propio subdominio y usa el sistema
+de forma aislada. La plataforma tiene un panel propio para administrar todas las tiendas,
+suscripciones y métricas.
+
+**Estado general:** Fase 0 completada. Fase 1 casi completa (falta cobro automático). Fase 2 en
+curso (catálogo, inventario y compras hechos; faltan importación, facturas de proveedor y contrato
+de sincronización). POS, reportes, empleados, chat y producción siguen pendientes.
+
+---
+
+## 2. Stack y entorno
+
+| Capa | Tecnología |
+|---|---|
+| Backend | Laravel 12.77, PHP 8.2 |
+| Frontend tenant/central | React 19, Inertia 2, TypeScript, Tailwind 4, shadcn/ui |
+| Panel de plataforma | Filament 4.17.1 (fijado por seguridad) |
+| Tiempo real | Laravel Reverb + Echo (configurado, sin chat aún) |
+| Base local | MariaDB 11.8 en Docker, `127.0.0.1:3306`, base `tiendaleva` |
+| Base de tests | SQLite en memoria (forzado por `tests/bootstrap.php` y `.env.testing`) |
+| Colas / scheduler | Base de datos local; `composer dev` levanta worker y scheduler |
+| Correo local | Driver `log`; los correos quedan en `storage/logs/laravel.log` |
+| CI | GitHub Actions: build, TypeScript, Pint y tests |
+
+**Comandos principales**
+
+```bash
+composer dev                         # HTTP + queue + Reverb + scheduler + Vite
+php artisan test                     # tests (SQLite en memoria)
+npx tsc --noEmit                     # typecheck
+npm run build                        # assets
+vendor/bin/pint --test               # estilo PHP
+php artisan migrate --seed           # migraciones + datos demo
+php artisan schedule:list            # recordatorios programados
+php artisan tenants:send-trial-reminders
+```
+
+---
+
+## 3. Arquitectura y modelo de dominio
+
+### Jerarquía
+
+```text
+Plataforma (SaaS)
+  └── Tenant / negocio (subdominio, suscripción, catálogo, datos aislados)
+        ├── Membership (usuario ↔ tenant + rol)
+        ├── Branch / sucursal
+        │     └── Warehouse / almacén
+        │           └── Stock
+        ├── Product / producto (SKU y código de barras únicos por tenant)
+        │     ├── Category
+        │     └── Tax
+        ├── Supplier / proveedor
+        │     └── Purchase / compra
+        │           └── PurchaseItem
+        ├── StockMovement (inicial, ajuste, transferencia, compra, futuras ventas)
+        └── Subscription → Plan
+```
+
+### Separación de superficies
+
+| URL | Qué es | Quién entra |
+|---|---|---|
+| `/` | Landing | Público |
+| `/register` | Registro de negocio + trial + dueño | Público |
+| `/dashboard` | Cuenta central: “Mis tiendas” (negocios del usuario) | Usuarios autenticados |
+| `/stores/{tenant}/settings` | Configuración inicial/tienda | Dueño/admin del tenant o platform admin |
+| `/app` | Workspace operativo de una tienda | Miembros del tenant; platform admin para soporte |
+| `/admin` | Panel de plataforma: todas las tiendas, planes, suscripciones | Solo `is_platform_admin` |
+| `/pos` | POS offline (Fase 4) | Pendiente |
+
+**Importante:** “Mis tiendas” son cuentas de negocio, no sucursales. Las sucursales viven dentro del
+tenant y se gestionan en `/app/locations`.
+
+### Multi-tenancy
+
+- Una sola base de datos, `tenant_id` en tablas de negocio.
+- `App\Models\Concerns\BelongsToTenant`: global scope + relleno/bloqueo de `tenant_id`.
+- `App\Tenancy\TenantContext`: tienda activa durante la petición.
+- `ResolveTenant`: resuelve por subdominio/dominio; `X-Tenant` solo en local/testing.
+- `tenant.required` + `tenant.member` protegen `/app`; platform admins pueden entrar.
+- Regla: toda tabla de negocio debe tener `tenant_id`, usar el trait e incluir `tenant_id` en sus
+  índices únicos. Cada módulo necesita pruebas de aislamiento.
+
+### Dinero, impuestos y stock
+
+- Precios/costos: `decimal(12,2)`; cantidades: `decimal(12,3)`.
+- Los impuestos se guardan por producto (`tax_id`) y se congelan como snapshot en las compras.
+- `stock_movements` es el historial; `stocks` es el saldo por almacén. Todo cambio pasa por
+  `App\Services\Inventory\StockManager`.
+- Movimientos firmados: `initial` y `purchase` positivos; `adjustment` puede ser positivo o negativo;
+  transferencias generan `transfer_out` y `transfer_in`.
+- Las compras nacen en `draft`; solo al **recibir** se suman al stock.
+
+---
+
+## 4. Estado por fases
+
+## Fase 0 — Fundaciones
+
+**Estado: completada.**
+
+- [x] Laravel 12 + React 19 + Inertia 2 + TypeScript.
+- [x] Vite 6 + Tailwind 4 + shadcn/ui + tema oscuro por defecto.
+- [x] Autenticación: registro, login, logout, recuperación de contraseña y perfil.
+- [~] Verificación de correo: rutas/plantillas presentes, pero no es obligatoria para usar la
+      cuenta.
+- [x] Multi-tenant base: `Tenant`, `Membership`, `TenantSetting`, contexto, middleware y trait.
+- [x] Resolución por subdominio/dominio y cabecera local.
+- [x] Panel de plataforma con Filament en `/admin`, restringido a `is_platform_admin`.
+- [x] Reverb + Echo configurados (sin funcionalidad de chat todavía).
+- [x] CI con build, TypeScript, Pint y tests.
+- [x] Tests forzados a SQLite en memoria (CI no depende de MariaDB).
+- [x] MariaDB local y seed demo.
+
+## Fase 1 — Onboarding, planes y facturación manual
+
+**Estado: casi completa. Falta cobro automático.**
+
+- [x] Registro que crea usuario + tienda + trial de 14 días + membresía `owner`.
+- [x] Slugs normalizados, reservados y únicos por tienda.
+- [x] `RegisterRequest` (validación fuera del controlador).
+- [x] Planes CRUD en `/admin/plans`.
+- [x] Suscripción por tenant con estados `trialing`, `active`, `past_due`, `suspended`, `canceled`.
+- [x] Acciones manuales en `/admin/tenants`: extender prueba, activar con plan, suspender.
+- [x] Correo de bienvenida, prueba extendida, suscripción activada y tienda suspendida.
+- [x] Recordatorio de fin de prueba (comando + scheduler diario 09:00).
+- [x] Configuración inicial de tienda: nombre, moneda, zona horaria y pie de ticket.
+- [x] Página de configuración con layout central o de tenant según contexto.
+- [x] Mensajes flash en el workspace.
+- [ ] Stripe (suscripciones/checkout).
+- [ ] MercadoPago (preapproval/checkout).
+- [ ] Webhooks idempotentes de pago.
+- [ ] Facturas/recibos de suscripción y historial de pagos.
+- [ ] Cobro automático, reintentos y `past_due` automático.
+- [ ] Precios definitivos de planes (el plan sembrado `basico` tiene precio 0 como marcador).
+- [ ] Correos de cobro fallido/cancelación y preferencias de notificación.
+
+## Fase 2 — Catálogo, inventario y compras
+
+**Estado: en curso. Núcleo operativo hecho; faltan importación, facturas de proveedor y sync.**
+
+### Workspace y ubicaciones
+
+- [x] Workspace `/app` con layout, sidebar y rutas tenant.
+- [x] `tenant.required` + `tenant.member`.
+- [x] `TenantProvisioner`: sucursal principal + almacén principal para tenants nuevos/existentes.
+- [x] Backfill de tenants existentes.
+- [x] `/app/locations`: crear/editar sucursales y almacenes; un solo almacén principal.
+- [x] Enlaces desde panel, inventario y sidebar.
+- [~] No hay eliminación de sucursales/almacenes para proteger stock e historial.
+
+### Catálogo
+
+- [x] Categorías CRUD (por tenant).
+- [x] Impuestos CRUD (tasa, incluido en precio, activo).
+- [x] Productos CRUD: nombre, SKU, código de barras, categoría, impuesto, unidad, precio, costo,
+      descripción, activo.
+- [x] SKU y código de barras únicos por tenant.
+- [x] Búsqueda por nombre/SKU/código de barras y paginación.
+- [x] Stock inicial al crear producto (almacén, cantidad y mínimo).
+- [x] Validación de categoría/impuesto/almacén contra la tienda activa.
+- [ ] Importación CSV/Excel del catálogo anterior con validación y revisión.
+- [ ] Catálogo maestro compartido opcional + enriquecimiento por EAN (Open Food Facts u otra fuente).
+- [ ] Variantes de producto (talla/color). Decisión actual: un SKU por producto.
+- [~] Eliminación de producto es física y arrastra stock/movimientos; evaluar soft delete cuando
+      existan ventas.
+
+### Inventario
+
+- [x] Stock por producto/almacén con filtros.
+- [x] Filtro y alertas de stock bajo (`quantity <= min_quantity`, mínimo > 0).
+- [x] Ajuste manual por cantidad contada, con movimiento firmado.
+- [x] Transferencias entre almacenes con dos movimientos y validación de stock suficiente.
+- [x] Historial `/app/inventory/movements` con filtros por almacén/tipo.
+- [x] Transacciones y bloqueo de fila al ajustar/transferir.
+- [x] Movimientos inmutables; el stock no se edita directamente.
+- [ ] Ajustes masivos / importación de conteo.
+- [ ] Transferencias con estados (borrador/en tránsito/recibida).
+- [ ] Costeo avanzado (promedio ponderado, PEPS) y valorización de inventario.
+
+### Proveedores y compras
+
+- [x] Proveedores CRUD; nombre/documento únicos por tienda.
+- [x] No se puede eliminar un proveedor con compras.
+- [x] Compras en `draft` con proveedor, almacén, fecha, documento y líneas.
+- [x] Totales con impuesto del producto congelado por línea.
+- [x] Snapshot de nombre/SKU/impuesto/totales en `purchase_items`.
+- [x] Recibir compra: `received`, movimientos `purchase` y entrada de stock.
+- [x] No se puede recibir dos veces ni cancelar una compra recibida.
+- [x] Cancelar borrador sin tocar stock.
+- [x] Referencia polimórfica compra → movimiento de stock.
+- [ ] Edición de compras en borrador.
+- [ ] Pagos a proveedores / cuentas por pagar.
+- [ ] Lectura de factura/ticket del proveedor (XML/QR fiscal u OCR) para cargar líneas.
+- [ ] Deduplicación por proveedor + número de documento.
+- [ ] Adjuntos de factura y conciliación.
+
+### Sincronización (contrato para el POS offline)
+
+- [ ] UUIDs en entidades sincronizables.
+- [ ] Versionado/cursor por `updated_at` y tombstones.
+- [ ] Endpoints `pull` de catálogo/stock y `push` de ventas/movimientos.
+- [ ] Idempotencia y resolución de conflictos.
+- [ ] Definición de rangos de numeración por terminal.
+
+## Fase 3 — POS online
+
+**Estado: pendiente.**
+
+- [ ] Carrito con búsqueda por nombre/código de barras.
+- [ ] Teclado numérico, atajos, lector de código de barras como teclado.
+- [ ] Ventas con snapshot de precio/costo/impuesto.
+- [ ] Descuentos con permiso y ventas en espera.
+- [ ] Pagos mixtos, cálculo de cambio y propina opcional.
+- [ ] Sesiones de caja: apertura, cierre, arqueo y movimientos de efectivo.
+- [ ] Numeración consecutiva por tienda/terminal.
+- [ ] Ticket 58/80 mm; impresión silenciosa (QZ Tray o app de escritorio) si se requiere.
+- [ ] Devoluciones/notas de crédito.
+- [ ] Roles `owner`/`admin`/`cashier`/`warehouse` con permisos reales.
+- [ ] Turnos/ventas por empleado.
+- [ ] Descuento de stock transaccional y control de sobreventa.
+- [ ] Pruebas Playwright del flujo de venta.
+
+## Fase 4 — POS offline (PWA)
+
+**Estado: pendiente.**
+
+- [ ] PWA independiente en `/pos` con service worker de scope `/pos/`.
+- [ ] Dexie/IndexedDB: catálogo, precios, clientes, empleados/PIN, caja.
+- [ ] Outbox y sincronización push/pull con reintentos.
+- [ ] UUID generado en cliente e idempotencia.
+- [ ] Emparejamiento de terminales y tokens de dispositivo.
+- [ ] Rangos de numeración reservados por terminal.
+- [ ] Inventario event-sourced y política de sobreventa.
+- [ ] Recalculo de totales en servidor y marcado de diferencias.
+- [ ] Storage persistente, actualización controlada y modo kiosco.
+- [ ] Pruebas de red intermitente/offline.
+
+## Fase 5 — Reportes, empleados, chat y configuración avanzada
+
+**Estado: parcial (solo configuración inicial).**
+
+- [x] Configuración inicial: nombre, moneda, zona horaria y pie de ticket.
+- [ ] Reportes de ventas, utilidad, top productos, ventas por empleado, cierres de caja.
+- [ ] Inventario valorizado, rotación, compras y cuentas por pagar.
+- [ ] Exportaciones Excel/CSV y reportes programados.
+- [ ] Gestión de empleados y roles con permisos por módulo.
+- [ ] Chat en tiempo real tienda ↔ plataforma (Reverb ya está configurado).
+- [ ] Bandeja de soporte, adjuntos, no leídos y presencia.
+- [ ] Configuración avanzada: logo, ticket, impresoras, impuestos por defecto, umbrales,
+      notificaciones.
+- [ ] Dashboard de plataforma con MRR, tiendas activas, churn y métricas reales.
+- [ ] Impersonation de tienda para soporte y auditoría.
+
+## Fase 6 — Producción, endurecimiento y beta
+
+**Estado: pendiente.**
+
+- [ ] Despliegue productivo: Nginx, PHP-FPM, MySQL/PostgreSQL, Redis, Reverb WSS.
+- [ ] Worker de colas y scheduler con supervisor/systemd.
+- [ ] Backups automáticos y prueba de restauración.
+- [ ] Monitoreo, logs centralizados y alertas (Sentry/Pulse).
+- [ ] 2FA para administradores de plataforma, rate limits y auditoría.
+- [ ] Migración/importación del sistema anterior.
+- [ ] Beta con 2–3 tiendas y retroalimentación.
+- [ ] Precios/planes definitivos y facturación fiscal si aplica.
+- [ ] Términos, privacidad y soporte.
+
+---
+
+## 5. Pendientes transversales
+
+- [ ] Cobros automáticos (Stripe/MercadoPago), webhooks e invoices.
+- [ ] Lectura de facturas/tickets de proveedor (XML/QR u OCR).
+- [ ] Importación y limpieza del catálogo anterior.
+- [ ] Catálogo maestro opcional y enriquecimiento por código de barras.
+- [ ] Contrato de sincronización para POS offline.
+- [ ] POS online y offline.
+- [ ] Reportes, empleados/roles y chat.
+- [ ] Despliegue, backups, monitoreo y beta.
+- [~] CI: arreglado (SQLite + eliminación de testsuite Unit vacía); validar en GitHub tras push.
+- [~] Tests: 101 tests / 588 assertions al cierre de esta actualización.
+- [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
+- [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.
+
+---
+
+## 6. Invariantes técnicos
+
+1. Toda tabla de negocio lleva `tenant_id` y su modelo usa `BelongsToTenant`.
+2. Los índices únicos incluyen `tenant_id` (o `branch_id` cuando aplica).
+3. El stock solo cambia por `StockManager`; los movimientos son el historial.
+4. Una compra solo afecta stock al pasar de `draft` a `received`; no se recibe dos veces.
+5. Las líneas de compra conservan snapshots aunque el producto cambie o se elimine.
+6. Los tests deben correr en SQLite; no cambiar el bootstrap para usar MySQL.
+7. Los assets de Filament no se versionan: en despliegue ejecutar `php artisan filament:assets`.
+8. Precios y cantidades se almacenan como decimales; el código actual usa redondeo explícito.
+   Evitar `float` para nuevas lógicas de dinero y validar siempre en servidor.
+9. Las rutas `/app` requieren tenant resuelto y membresía.
+10. “Mis tiendas” = negocios; “Sucursales” = `Branch` dentro de un negocio.
+
+---
+
+## 7. Decisiones abiertas
+
+- **Sucursales:** el esquema y la gestión mínima ya existen; falta decidir si se profundiza en
+  eliminación, horarios, direcciones y cajas por sucursal.
+- **Variantes:** se dejaron fuera en v1; decidir cuándo agregar talla/color.
+- **Catálogo maestro:** se acordó “productos por tienda + maestro compartido opcional”; falta
+  construir el maestro y el importador.
+- **Facturas de proveedor:** definir si se prioriza XML/QR fiscal o foto/OCR.
+- **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
+- **POS offline:** definir hardware (PC/tablet), impresión y política de sobreventa.
+- **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
+- **Fiscalidad:** confirmar si se requiere facturación electrónica y en qué país.
+
+---
+
+## 8. Últimos hitos de código
+
+| Commit | Contenido |
+|---|---|
+| `dcef509` | Registro con tienda, trial y dueño; MariaDB local. |
+| `417c8dc` | Planes, suscripciones, activación manual y `RegisterRequest`. |
+| `66a1621` | Correos transaccionales y configuración inicial. |
+| `eb3e725` | Workspace `/app` y sucursales/almacenes iniciales. |
+| `0014d99` | Catálogo de productos, impuestos y stock inicial. |
+| `719285d` | Tests/CI forzados a SQLite. |
+| `3437ae9` | Inventario con ajustes, transferencias y stock bajo. |
+| `36256ec` | Gestión de sucursales y almacenes. |
+| `f0fbb22` | Eliminación de testsuite Unit vacía que rompía CI. |
+| `ef7c090` | Proveedores y compras con recepción a stock. |
+
+---
+
+## 9. Próximo paso recomendado
+
+1. Validar CI en GitHub después del fix de `tests/Unit`.
+2. Decidir y construir la lectura de facturas de proveedor (XML/QR u OCR) o el contrato de
+   sincronización, según prioridad.
+3. Importar el catálogo anterior con un asistente de revisión.
+4. Cobros automáticos.
+5. POS online y luego offline.
+
+> Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay
+> una limitación. Mantener las fases y los invariantes actualizados cuando cambie el diseño.

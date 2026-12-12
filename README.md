@@ -10,7 +10,8 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 **Fase 0 completada; Fase 1 en curso (registro, planes y suscripciones).**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
-- Autenticación, verificación de correo, recuperación de contraseña y perfil.
+- Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,
+  pero no es obligatoria).
 - Registro que crea usuario, tienda, prueba de 14 días y membresía de dueño.
 - Planes y suscripciones con estados y activación manual desde `/admin`.
 - Correos de bienvenida, cambios de suscripción y recordatorio de fin de prueba.
