@@ -130,8 +130,8 @@ fail with `Vite manifest not found`.
 
 - Local DB is MariaDB in Docker at `127.0.0.1:3306` (user/password `root`, database `tiendaleva`), per
   `.env.example`. Tests use SQLite `:memory:` (`phpunit.xml`), so they do not need MariaDB.
-- Local cache/queue/sessions use the database; **do not assume Redis is running**. Mail uses the
-  `log` driver; queued mail needs the queue worker. Check `storage/logs/laravel.log` locally.
+- Local cache/queue/sessions use the database; **do not assume Redis is running**. Mail uses local
+  SMTP at `127.0.0.1:1025` (tests use the `array` driver). Queued mail needs the queue worker.
 - Seeded accounts (password `password`): `admin@tiendaleva.test` (platform admin) and
   `dueno@tiendaleva.test` (owner of the `demo` tenant). The seeder is idempotent and creates the
   `basico` plan plus the demo trial subscription.

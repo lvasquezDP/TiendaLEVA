@@ -35,7 +35,7 @@ de sincronización). POS, reportes, empleados, chat y producción siguen pendien
 | Base local | MariaDB 11.8 en Docker, `127.0.0.1:3306`, base `tiendaleva` |
 | Base de tests | SQLite en memoria (forzado por `tests/bootstrap.php` y `.env.testing`) |
 | Colas / scheduler | Base de datos local; `composer dev` levanta worker y scheduler |
-| Correo local | Driver `log`; los correos quedan en `storage/logs/laravel.log` |
+| Correo local | SMTP en `127.0.0.1:1025`; tests usan driver `array` |
 | CI | GitHub Actions: build, TypeScript, Pint y tests |
 
 **Comandos principales**
@@ -126,7 +126,8 @@ tenant y se gestionan en `/app/locations`.
 - [x] Resolución por subdominio/dominio y cabecera local.
 - [x] Panel de plataforma con Filament en `/admin`, restringido a `is_platform_admin`.
 - [x] Reverb + Echo configurados (sin funcionalidad de chat todavía).
-- [x] CI con build, TypeScript, Pint y tests.
+- [x] CI con build, TypeScript, Pint y tests. Incluye SQLite forzado, eliminación de la testsuite
+      Unit vacía y rutas de Inertia en minúsculas para Linux.
 - [x] Tests forzados a SQLite en memoria (CI no depende de MariaDB).
 - [x] MariaDB local y seed demo.
 
@@ -296,7 +297,8 @@ tenant y se gestionan en `/app/locations`.
 - [ ] POS online y offline.
 - [ ] Reportes, empleados/roles y chat.
 - [ ] Despliegue, backups, monitoreo y beta.
-- [~] CI: arreglado (SQLite + eliminación de testsuite Unit vacía); validar en GitHub tras push.
+- [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
+      tras el push.
 - [~] Tests: 101 tests / 588 assertions al cierre de esta actualización.
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.

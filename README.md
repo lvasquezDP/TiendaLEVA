@@ -144,9 +144,9 @@ php artisan tenants:send-trial-reminders
 php artisan schedule:list
 ```
 
-En local `MAIL_MAILER=log`: los correos se escriben en `storage/logs/laravel.log`. Cambia las
-variables `MAIL_*` para usar un proveedor real. Los textos y plantillas están en `app/Mail` y
-`resources/views/mail`.
+En local el correo sale por **SMTP en `127.0.0.1:1025`** (Mailpit/Mailhog u otro servidor
+local); los tests usan el driver `array`. Cambia las variables `MAIL_*` para usar un proveedor real.
+Los textos y plantillas están en `app/Mail` y `resources/views/mail`.
 
 ## Configuración inicial de la tienda
 
