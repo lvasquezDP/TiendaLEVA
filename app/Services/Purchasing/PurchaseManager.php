@@ -141,8 +141,16 @@ class PurchaseManager
                 ]);
             }
 
-            $taxRate = (float) ($product->tax?->rate ?? 0);
-            $taxIncluded = (bool) ($product->tax?->is_included ?? false);
+            // Las compras importadas de factura pueden traer la tasa de impuesto
+            // de la línea; en captura manual se usa el impuesto del producto.
+            $taxRate = array_key_exists('tax_rate', $item) && $item['tax_rate'] !== null
+                ? (float) $item['tax_rate']
+                : (float) ($product->tax?->rate ?? 0);
+
+            $taxIncluded = array_key_exists('tax_included', $item)
+                ? (bool) $item['tax_included']
+                : (bool) ($product->tax?->is_included ?? false);
+
             $lineTotal = round($quantity * $unitCost, 2);
 
             if ($taxIncluded) {

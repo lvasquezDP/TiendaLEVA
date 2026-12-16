@@ -29,6 +29,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Valores por defecto para tiendas nuevas
+    |--------------------------------------------------------------------------
+    |
+    | México: peso mexicano y zona horaria America/Mexico_City.
+    |
+    */
+
+    'default_currency' => env('TENANCY_DEFAULT_CURRENCY', 'MXN'),
+
+    'default_timezone' => env('TENANCY_DEFAULT_TIMEZONE', 'America/Mexico_City'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Subdominios reservados
     |--------------------------------------------------------------------------
     |

@@ -6,6 +6,7 @@ use App\Http\Controllers\Tenant\LocationController;
 use App\Http\Controllers\Tenant\ProductController;
 use App\Http\Controllers\Tenant\PurchaseController;
 use App\Http\Controllers\Tenant\SupplierController;
+use App\Http\Controllers\Tenant\SupplierDocumentController;
 use App\Http\Controllers\Tenant\TaxController;
 use App\Http\Controllers\Tenant\WorkspaceController;
 use Illuminate\Support\Facades\Route;
@@ -29,6 +30,13 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::resource('purchases', PurchaseController::class)->only(['index', 'create', 'store', 'show', 'edit', 'update']);
         Route::post('purchases/{purchase}/receive', [PurchaseController::class, 'receive'])->name('purchases.receive');
         Route::post('purchases/{purchase}/cancel', [PurchaseController::class, 'cancel'])->name('purchases.cancel');
+
+        Route::get('supplier-documents', [SupplierDocumentController::class, 'index'])->name('supplier-documents.index');
+        Route::get('supplier-documents/create', [SupplierDocumentController::class, 'create'])->name('supplier-documents.create');
+        Route::post('supplier-documents', [SupplierDocumentController::class, 'store'])->name('supplier-documents.store');
+        Route::get('supplier-documents/{supplierDocument}', [SupplierDocumentController::class, 'show'])->name('supplier-documents.show');
+        Route::get('supplier-documents/{supplierDocument}/file', [SupplierDocumentController::class, 'file'])->name('supplier-documents.file');
+        Route::post('supplier-documents/{supplierDocument}/confirm', [SupplierDocumentController::class, 'confirm'])->name('supplier-documents.confirm');
 
         Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');
         Route::post('inventory/adjustments', [InventoryController::class, 'adjust'])->name('inventory.adjust');

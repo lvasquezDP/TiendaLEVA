@@ -48,8 +48,8 @@ class RegisteredUserController extends Controller
                 'name' => $validated['store_name'],
                 'slug' => $validated['store_slug'],
                 'status' => 'active',
-                'timezone' => (string) config('app.timezone', 'UTC'),
-                'currency' => 'USD',
+                'timezone' => (string) config('tenancy.default_timezone', 'America/Mexico_City'),
+                'currency' => (string) config('tenancy.default_currency', 'MXN'),
             ]);
 
             $subscriptions->startTrial($tenant);

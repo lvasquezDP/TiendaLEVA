@@ -142,7 +142,7 @@ export default function SuppliersIndex({ suppliers }: SuppliersProps) {
 
                                 <div className="grid gap-4 sm:grid-cols-2">
                                     <div className="grid gap-2">
-                                        <Label htmlFor="document">Documento / NIT</Label>
+                                        <Label htmlFor="document">RFC / Documento</Label>
                                         <Input
                                             id="document"
                                             value={data.document}

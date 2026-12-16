@@ -1,7 +1,7 @@
 # PROYECT_CONTEXT.md — TiendaLEVA
 
 > Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
-> Última actualización: **2026-12-12**.
+> Última actualización: **2026-12-16**.
 >
 > Leyenda:
 > - `[x]` hecho y probado.
@@ -19,9 +19,10 @@ de forma aislada. La plataforma tiene un panel propio para administrar todas las
 suscripciones y métricas.
 
 **Estado general:** Fase 0 completada. Fase 1 casi completa (falta cobro automático). Fase 2 en
-curso: catálogo, inventario y compras operativos (incluye edición de borradores y deduplicación de
-documentos); faltan importación de catálogo, facturas de proveedor y contrato de sincronización.
-POS, reportes, empleados, chat y producción siguen pendientes.
+curso: catálogo, inventario y compras operativos (incluye edición de borradores, deduplicación de
+documentos y lectura de facturas XML CFDI de proveedor en México, Tanda 1A); faltan OCR local para
+PDF/fotos, QR, importación de catálogo y contrato de sincronización. POS, reportes, empleados, chat
+y producción siguen pendientes.
 
 ---
 
@@ -69,6 +70,9 @@ Plataforma (SaaS)
         │     ├── Category
         │     └── Tax
         ├── Supplier / proveedor
+        │     ├── SupplierDocument / factura XML CFDI
+        │     │     └── SupplierDocumentLine
+        │     ├── SupplierProductMapping / código proveedor ↔ producto
         │     └── Purchase / compra
         │           └── PurchaseItem
         ├── StockMovement (inicial, ajuste, transferencia, compra, futuras ventas)
@@ -103,7 +107,10 @@ tenant y se gestionan en `/app/locations`.
 ### Dinero, impuestos y stock
 
 - Precios/costos: `decimal(12,2)`; cantidades: `decimal(12,3)`.
-- Los impuestos se guardan por producto (`tax_id`) y se congelan como snapshot en las compras.
+- Los impuestos se guardan por producto (`tax_id`) y se congelan como snapshot en las compras. Las
+  compras importadas desde factura pueden conservar la tasa por línea del documento
+  (`PurchaseManager::syncItems` acepta `tax_rate`/`tax_included` en el ítem).
+- Las tiendas nuevas usan **MXN** y **America/Mexico_City** por defecto (`config/tenancy.php`).
 - `stock_movements` es el historial; `stocks` es el saldo por almacén. Todo cambio pasa por
   `App\Services\Inventory\StockManager`.
 - Movimientos firmados: `initial` y `purchase` positivos; `adjustment` puede ser positivo o negativo;
@@ -157,7 +164,7 @@ tenant y se gestionan en `/app/locations`.
 
 ## Fase 2 — Catálogo, inventario y compras
 
-**Estado: en curso. Núcleo operativo hecho; faltan importación, facturas de proveedor y sync.**
+**Estado: en curso. Núcleo operativo y lectura XML CFDI de facturas hecho; faltan OCR/QR, importación de catálogo y sync.**
 
 ### Workspace y ubicaciones
 
@@ -212,9 +219,30 @@ tenant y se gestionan en `/app/locations`.
 - [x] Edición de compras en borrador con recálculo de líneas y totales.
 - [x] Filtro por rango de fechas en el historial de compras.
 - [ ] Pagos a proveedores / cuentas por pagar.
-- [ ] Lectura de factura/ticket del proveedor (XML/QR fiscal u OCR) para cargar líneas.
-- [x] Deduplicación por proveedor + número de documento (una compra cancelada no bloquea).
-- [ ] Adjuntos de factura y conciliación.
+- [x] Lectura XML CFDI 4.0/3.3 (México): emisor/RFC, folio o UUID, fecha, moneda, conceptos,
+      impuestos trasladados por línea y totales (`CfdiXmlExtractor` + `config/purchasing.php`).
+      Las retenciones se guardan en metadata pero no se descuentan del costo de compra; el aviso de
+      totales de la revisión evidencia diferencias si existen.
+- [x] Subida privada de XML (límite 10 MB), job en cola `ProcessSupplierDocument` que fija y
+      restaura `TenantContext`, y estados `uploaded`/`processing`/`review`/`confirmed`/`failed`.
+- [x] Coincidencia de proveedor por RFC y de líneas por mapping proveedor → código de barras → SKU
+      → nombre aproximado, con confianza visible en la revisión.
+- [x] Pantallas `/app/supplier-documents`: listado, subida y revisión editable (cantidad, costo,
+      impuesto, ignorar líneas, seleccionar proveedor/producto/almacén), con aviso si los totales
+      calculados no cuadran con la factura.
+- [x] Confirmar crea la compra en borrador vía `PurchaseManager` (o confirma y recibe en un paso
+      usando la misma recepción a stock), enlaza el documento con la compra y guarda los mappings
+      proveedor ↔ producto para futuras facturas.
+- [x] Deduplicación por proveedor + número de documento (una compra cancelada no bloquea) también
+      al confirmar facturas; un documento confirmado no se puede confirmar dos veces.
+- [~] Lectura de PDF/fotos con Tesseract local: pendiente Tanda 1B. `TesseractOcrExtractor` y
+      configuración deshabilitada ya existen; faltará agregar `tesseract-ocr`, `tesseract-ocr-spa` y
+      `poppler-utils` al Dockerfile. Hoy la subida rechaza archivos no XML con aviso en español.
+- [ ] OCR en la nube (`CloudOcrExtractor`) e IA multimodal (`AiVisionExtractor`): stubs creados y
+      deshabilitados en `config/purchasing.php` para integrarlos uno por uno.
+- [ ] Lectura de QR desde cámara/foto y creación de producto directamente desde la revisión.
+- [ ] Adjuntos de factura y conciliación avanzada (XML/pdf original ya queda guardado y descargable
+      solo para el tenant).
 
 ### Sincronización (contrato para el POS offline)
 
@@ -292,7 +320,8 @@ tenant y se gestionan en `/app/locations`.
 ## 5. Pendientes transversales
 
 - [ ] Cobros automáticos (Stripe/MercadoPago), webhooks e invoices.
-- [ ] Lectura de facturas/tickets de proveedor (XML/QR u OCR).
+- [~] Lectura de facturas/tickets de proveedor: XML CFDI (México) hecho; faltan OCR local
+      (Tesseract), motores nube/IA y QR.
 - [ ] Importación y limpieza del catálogo anterior.
 - [ ] Catálogo maestro opcional y enriquecimiento por código de barras.
 - [ ] Contrato de sincronización para POS offline.
@@ -301,7 +330,7 @@ tenant y se gestionan en `/app/locations`.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 108 tests / 687 assertions al cierre de esta actualización.
+- [~] Tests: 118 tests / 852 assertions al cierre de esta actualización.
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.
 
@@ -320,6 +349,11 @@ tenant y se gestionan en `/app/locations`.
    Evitar `float` para nuevas lógicas de dinero y validar siempre en servidor.
 9. Las rutas `/app` requieren tenant resuelto y membresía.
 10. “Mis tiendas” = negocios; “Sucursales” = `Branch` dentro de un negocio.
+11. Los documentos de proveedor los orquesta `SupplierDocumentManager`: el archivo vive en disco
+    privado, el job restaura el `TenantContext`, y confirmar siempre crea la compra con
+    `PurchaseManager` (recibir usa el mismo `StockManager`; nunca se muta stock desde el importador).
+12. Los extractores viven detrás de `InvoiceExtractor` + `InvoiceExtractorManager`; los drivers se
+    habilitan/deshabilitan en `config/purchasing.php`.
 
 ---
 
@@ -330,11 +364,13 @@ tenant y se gestionan en `/app/locations`.
 - **Variantes:** se dejaron fuera en v1; decidir cuándo agregar talla/color.
 - **Catálogo maestro:** se acordó “productos por tienda + maestro compartido opcional”; falta
   construir el maestro y el importador.
-- **Facturas de proveedor:** definir si se prioriza XML/QR fiscal o foto/OCR.
+- **Facturas de proveedor:** decidido México con CFDI 4.0/3.3 XML primero y Tesseract local como
+  Tanda 1B; falta decidir proveedor para OCR en la nube/IA multimodal cuando se integren.
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
 - **POS offline:** definir hardware (PC/tablet), impresión y política de sobreventa.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
-- **Fiscalidad:** confirmar si se requiere facturación electrónica y en qué país.
+- **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
+  proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
 
 ---
 
@@ -360,11 +396,12 @@ tenant y se gestionan en `/app/locations`.
 
 ## 9. Próximo paso recomendado
 
-1. Importar el catálogo anterior con un asistente de revisión (CSV con validación y duplicados).
-2. Definir el contrato de sincronización (UUIDs, cursor `updated_at`, tombstones, `pull` de
+1. Completar la Tanda 1B de facturas de proveedor: Tesseract local para PDF/fotos
+   (`TesseractOcrExtractor`, parser de texto, dependencias en Dockerfile y vista previa del
+   archivo). Después seguir con QR y los drivers de nube/IA.
+2. Importar el catálogo anterior con un asistente de revisión (CSV con validación y duplicados).
+3. Definir el contrato de sincronización (UUIDs, cursor `updated_at`, tombstones, `pull` de
    catálogo/stock) antes de crear las tablas de ventas.
-3. Construir la lectura de facturas de proveedor (XML/QR fiscal u OCR) sobre la edición de compras
-   ya existente.
 4. Cobros automáticos.
 5. POS online y luego offline.
 

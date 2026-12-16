@@ -6,8 +6,10 @@ exists**: auth, tenant foundation, Filament admin, Reverb, `/register` creating 
 emails, and initial store settings. **Phase 2 has started**: branches/warehouses, automatic default
 provisioning, a tenant workspace under `/app`, a catalog (categories, taxes, products with
 SKU/barcode and initial stock), inventory (adjustments, transfers, low-stock alerts, movement
-history), and suppliers/purchases (draft, receive into stock, cancel). Remaining: sync contract,
-supplier invoice extraction, sales/POS, online payments and webhooks. `README.md` is the
+history), and suppliers/purchases (draft, receive into stock, cancel). Supplier invoice reading
+Tanda 1A is done for Mexican CFDI XML (extraction, product matching, human review, confirm as draft
+or receive); Tesseract OCR for PDF/photos, QR and cloud/AI extractors remain. Remaining: catalog
+import, sync contract, sales/POS, online payments and webhooks. `README.md` is the
 architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
@@ -82,7 +84,18 @@ fail with `Vite manifest not found`.
   movements with a polymorphic reference. Only draft purchases can be edited/received/canceled.
   `StorePurchaseRequest` rejects duplicate `document_number` per supplier unless the previous one is
   canceled. Purchase items keep product name/SKU/tax snapshots; suppliers with purchases cannot be
-  deleted.
+  deleted. Imported invoice lines can pass `tax_rate`/`tax_included` per item so the purchase matches
+  the supplier document; manual purchase items still use the product tax.
+- Supplier documents (`SupplierDocument`, `SupplierDocumentLine`, `SupplierProductMapping`) are
+  tenant-owned and orchestrated by `App\Services\Purchasing\SupplierDocumentManager` (private disk,
+  `ProcessSupplierDocument` job under `TenantContext`, review status, confirm). Extractors implement
+  `InvoiceExtractor` and are enabled in `config/purchasing.php`: `CfdiXmlExtractor` is active;
+  `TesseractOcrExtractor`, `CloudOcrExtractor` and `AiVisionExtractor` are stubs/disabled.
+  Confirming creates the purchase through `PurchaseManager` and optionally calls the same receive
+  path; never mutate stock in the importer. A confirmed document cannot be confirmed twice.
+- Supplier documents are exposed at `/app/supplier-documents` with pages under
+  `resources/js/pages/tenant/supplier-documents`; uploads currently accept XML CFDI only (10 MB
+  max), and the original file is downloadable by tenant members only.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -119,6 +132,8 @@ fail with `Vite manifest not found`.
 - Suppliers/purchases pages are under `pages/tenant/suppliers` and `pages/tenant/purchases`;
   purchases share `components/tenant/purchase-form.tsx`, are created/edited as drafts and received
   from the show page.
+- Supplier invoice pages live in `pages/tenant/supplier-documents/` (`index`, `create`, `show`);
+  the review page uses `useForm` `transform()` to submit `receive` correctly.
 - Tenant flash messages are rendered by `components/flash-messages.tsx` inside `TenantLayout`.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
 - Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
@@ -171,6 +186,9 @@ fail with `Vite manifest not found`.
 - Branch/warehouse management is covered in `TenantLocationsTest`.
 - Purchases (totals, editing drafts, document dedup, date filters, receiving into stock, double
   receive, cancel, cross-tenant refs, supplier deletion) are covered in `TenantPurchaseTest`.
+- Supplier invoice XML extraction, matching/mappings, review confirmation (draft and receive),
+  duplicate document handling, invalid XML, failed processing and tenant isolation are covered in
+  `TenantSupplierDocumentTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails

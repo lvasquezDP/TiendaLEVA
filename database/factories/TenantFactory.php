@@ -23,8 +23,8 @@ class TenantFactory extends Factory
             'slug' => Str::slug($name).'-'.Str::lower(Str::random(5)),
             'domain' => null,
             'status' => 'active',
-            'timezone' => 'UTC',
-            'currency' => 'USD',
+            'timezone' => 'America/Mexico_City',
+            'currency' => 'MXN',
             'trial_ends_at' => now()->addDays(14),
         ];
     }

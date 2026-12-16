@@ -24,7 +24,7 @@ class DatabaseSeeder extends Seeder
             [
                 'name' => 'Plan Básico',
                 'price' => 0,
-                'currency' => 'USD',
+                'currency' => 'MXN',
                 'interval' => 'monthly',
                 'description' => 'Plan inicial. Edita el precio y las condiciones desde /admin.',
                 'is_active' => true,
@@ -57,8 +57,8 @@ class DatabaseSeeder extends Seeder
                 'name' => 'Tienda Demo',
                 'domain' => 'demo.localhost',
                 'status' => 'active',
-                'timezone' => 'America/Bogota',
-                'currency' => 'COP',
+                'timezone' => 'America/Mexico_City',
+                'currency' => 'MXN',
                 'trial_ends_at' => now()->addDays(14),
             ],
         );

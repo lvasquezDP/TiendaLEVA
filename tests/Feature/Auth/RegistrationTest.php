@@ -63,7 +63,8 @@ class RegistrationTest extends TestCase
 
         $this->assertSame('Mi Tienda', $tenant->name);
         $this->assertSame('active', $tenant->status);
-        $this->assertSame('USD', $tenant->currency);
+        $this->assertSame('MXN', $tenant->currency);
+        $this->assertSame('America/Mexico_City', $tenant->timezone);
         $this->assertNotNull($tenant->trial_ends_at);
         $this->assertEqualsWithDelta(14, now()->diffInDays($tenant->trial_ends_at, false), 0.01);
 
