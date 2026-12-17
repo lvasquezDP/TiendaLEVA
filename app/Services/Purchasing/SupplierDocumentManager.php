@@ -39,8 +39,16 @@ class SupplierDocumentManager
             'pdf' => SupplierDocumentSource::Pdf,
             'jpg', 'jpeg', 'png', 'webp' => SupplierDocumentSource::Image,
             default => throw ValidationException::withMessages([
-                'file' => 'Formato no soportado. Sube un archivo XML CFDI.',
+                'file' => 'Formato no soportado. Sube un XML CFDI, un PDF o una foto (JPG, PNG o WebP).',
             ]),
+        };
+
+        $mimeType = match ($extension) {
+            'xml' => 'application/xml',
+            'pdf' => 'application/pdf',
+            'jpg', 'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
         };
 
         $disk = (string) config('purchasing.disk', 'local');
@@ -59,7 +67,7 @@ class SupplierDocumentManager
             'status' => SupplierDocumentStatus::Uploaded,
             'source' => $source,
             'original_name' => $file->getClientOriginalName(),
-            'mime_type' => $file->getClientMimeType(),
+            'mime_type' => $mimeType,
             'size' => $file->getSize(),
             'file_path' => $path,
         ]);
@@ -91,6 +99,7 @@ class SupplierDocumentManager
                     'purchased_at' => $invoice->purchasedAt,
                     'currency' => $invoice->currency,
                     'extracted_data' => $invoice->toArray(),
+                    'raw_text' => $invoice->rawText,
                     'status' => SupplierDocumentStatus::Review,
                     'error_message' => null,
                     'processed_at' => now(),

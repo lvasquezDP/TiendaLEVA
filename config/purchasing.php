@@ -13,8 +13,8 @@ return [
     |--------------------------------------------------------------------------
     |
     | El manager recorre los drivers habilitados y usa el primero que soporte
-    | el archivo. Los drivers de OCR en la nube e IA están preparados para
-    | implementarse en tandas posteriores.
+    | el archivo. CFDI XML y Tesseract local están activos. Los drivers de OCR
+    | en la nube e IA multimodal quedan para tandas posteriores.
     |
     */
 
@@ -23,7 +23,7 @@ return [
             'enabled' => true,
         ],
         'tesseract' => [
-            'enabled' => false, // Tanda 1B
+            'enabled' => true, // Tanda 1B
         ],
         'cloud_ocr' => [
             'enabled' => false, // Pendiente: Google Vision / AWS Textract
@@ -38,6 +38,18 @@ return [
         'tesseract' => TesseractOcrExtractor::class,
         'cloud_ocr' => CloudOcrExtractor::class,
         'ai_vision' => AiVisionExtractor::class,
+    ],
+
+    'ocr' => [
+        'languages' => env('PURCHASING_OCR_LANGUAGES', 'spa+eng'),
+        'pdf_dpi' => (int) env('PURCHASING_OCR_PDF_DPI', 200),
+        'psm' => (int) env('PURCHASING_OCR_PSM', 6),
+        'timeout' => (int) env('PURCHASING_OCR_TIMEOUT', 120),
+        'binaries' => [
+            'tesseract' => env('PURCHASING_TESSERACT_BINARY', 'tesseract'),
+            'pdftotext' => env('PURCHASING_PDFTOTEXT_BINARY', 'pdftotext'),
+            'pdftoppm' => env('PURCHASING_PDFTOPPM_BINARY', 'pdftoppm'),
+        ],
     ],
 
     'disk' => 'local',

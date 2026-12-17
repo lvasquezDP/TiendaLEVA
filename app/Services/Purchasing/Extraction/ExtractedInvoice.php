@@ -19,6 +19,7 @@ final readonly class ExtractedInvoice
         public float $taxTotal,
         public float $total,
         public array $meta = [],
+        public ?string $rawText = null,
     ) {}
 
     /**

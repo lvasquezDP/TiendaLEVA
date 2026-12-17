@@ -14,11 +14,14 @@ use App\Models\SupplierProductMapping;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\Purchasing\Extraction\Ocr\ProcessResult;
+use App\Services\Purchasing\Extraction\Ocr\ProcessRunner;
 use App\Services\Tenancy\TenantProvisioner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Support\FakeOcrProcessRunner;
 use Tests\TestCase;
 
 class TenantSupplierDocumentTest extends TestCase
@@ -128,6 +131,7 @@ class TenantSupplierDocumentTest extends TestCase
                 ->where('document.lines.0.match_type', 'sku'));
 
         $this->get(route('tenant.supplier-documents.file', $document))->assertOk();
+        $this->get(route('tenant.supplier-documents.preview', $document))->assertNotFound();
     }
 
     public function test_it_matches_lines_by_barcode_and_description(): void
@@ -364,10 +368,10 @@ class TenantSupplierDocumentTest extends TestCase
                 ->where('document.status', 'failed'));
     }
 
-    public function test_upload_rejects_non_xml_files(): void
+    public function test_upload_rejects_unsupported_files(): void
     {
         $this->post(route('tenant.supplier-documents.store'), [
-            'file' => UploadedFile::fake()->createWithContent('factura.pdf', '%PDF-1.4 contenido'),
+            'file' => UploadedFile::fake()->createWithContent('factura.docx', 'contenido'),
         ])->assertSessionHasErrors('file');
 
         $this->assertDatabaseCount('supplier_documents', 0);
@@ -398,6 +402,7 @@ class TenantSupplierDocumentTest extends TestCase
 
         $this->get(route('tenant.supplier-documents.show', $otherDocument))->assertNotFound();
         $this->get(route('tenant.supplier-documents.file', $otherDocument))->assertNotFound();
+        $this->get(route('tenant.supplier-documents.preview', $otherDocument))->assertNotFound();
         $this->post(route('tenant.supplier-documents.confirm', $otherDocument), [
             'supplier_id' => $this->supplier->id,
             'warehouse_id' => $this->warehouse->id,
@@ -437,13 +442,240 @@ class TenantSupplierDocumentTest extends TestCase
         $this->assertSame(0, Purchase::query()->count());
     }
 
+    public function test_uploading_image_ticket_runs_tesseract_and_loads_review_lines(): void
+    {
+        $text = implode("\n", [
+            'PROVEEDOR PRUEBA SA',
+            'RFC: AAA010101AAA',
+            'Ticket: T-9001',
+            'Fecha: 15/12/2026',
+            'Moneda: MXN',
+            '2 x Café molido 500g $100.00 $200.00',
+            'Subtotal $200.00',
+            'IVA 16% $32.00',
+            'Total $232.00',
+        ]);
+
+        $fake = $this->fakeOcr(function (array $command) use ($text): ProcessResult {
+            if (basename($command[0]) === 'tesseract') {
+                return new ProcessResult(true, 0, $text);
+            }
+
+            return new ProcessResult(false, 1, '', 'Comando inesperado');
+        });
+
+        $document = $this->uploadDocument('ticket.png', 'imagen-falsa');
+
+        $this->assertSame(SupplierDocumentStatus::Review, $document->status);
+        $this->assertSame('image', $document->source->value);
+        $this->assertStringContainsString('Café molido 500g', (string) $document->raw_text);
+        $this->assertSame($this->supplier->id, $document->supplier_id);
+        $this->assertSame('T-9001', $document->document_number);
+        $this->assertSame('2026-12-15', $document->purchased_at?->toDateString());
+        $this->assertSame('MXN', $document->currency);
+        $this->assertEquals(200, $document->extracted_data['subtotal']);
+        $this->assertEquals(32, $document->extracted_data['tax_total']);
+        $this->assertEquals(232, $document->extracted_data['total']);
+        $this->assertSame('tesseract', $document->extracted_data['meta']['extractor']);
+
+        $line = $document->lines->firstOrFail();
+
+        $this->assertSame(1, $document->lines->count());
+        $this->assertNull($line->code);
+        $this->assertSame('Café molido 500g', $line->description);
+        $this->assertEquals(2, (float) $line->quantity);
+        $this->assertEquals(100, (float) $line->unit_cost);
+        $this->assertEquals(16, (float) $line->tax_rate);
+        $this->assertFalse($line->tax_included);
+        $this->assertSame($this->product->id, $line->product_id);
+        $this->assertSame('name', $line->match_type);
+
+        $this->assertCount(1, $fake->commands);
+        $this->assertSame('tesseract', basename($fake->commands[0][0]));
+        $this->assertContains('stdout', $fake->commands[0]);
+        $this->assertContains('spa+eng', $fake->commands[0]);
+        $this->assertMatchesRegularExpression('/documento\.png$/', $fake->commands[0][1]);
+
+        $this->get(route('tenant.supplier-documents.show', $document))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('tenant/supplier-documents/show')
+                ->where('document.status', 'review')
+                ->where('document.previewable', true)
+                ->where('document.extracted.extractor', 'tesseract')
+                ->has('document.lines', 1));
+
+        $preview = $this->get(route('tenant.supplier-documents.preview', $document));
+        $preview->assertOk();
+        $this->assertStringStartsWith('image/png', (string) $preview->headers->get('Content-Type'));
+    }
+
+    public function test_pdf_with_text_uses_pdftotext_without_tesseract(): void
+    {
+        $text = implode("\n", [
+            'PROVEEDOR PRUEBA SA',
+            'RFC: AAA010101AAA',
+            'Factura: F-555',
+            'Fecha: 16/12/2026',
+            'Moneda: MXN',
+            'CAF-001 Café molido 500g 2 $100.00 $200.00',
+            'Subtotal $200.00',
+            'IVA 16% $32.00',
+            'Total $232.00',
+        ]);
+
+        $fake = $this->fakeOcr(function (array $command) use ($text): ProcessResult {
+            if (basename($command[0]) === 'pdftotext') {
+                return new ProcessResult(true, 0, $text);
+            }
+
+            return new ProcessResult(false, 1, '', 'Tesseract no debería ejecutarse');
+        });
+
+        $document = $this->uploadDocument('factura.pdf', '%PDF-1.4 falso');
+
+        $this->assertSame(SupplierDocumentStatus::Review, $document->status);
+        $this->assertSame('pdf', $document->source->value);
+        $this->assertSame($this->supplier->id, $document->supplier_id);
+        $this->assertSame('F-555', $document->document_number);
+        $this->assertSame('2026-12-16', $document->purchased_at?->toDateString());
+        $this->assertSame('MXN', $document->currency);
+        $this->assertEquals(200, $document->extracted_data['subtotal']);
+        $this->assertEquals(32, $document->extracted_data['tax_total']);
+        $this->assertEquals(232, $document->extracted_data['total']);
+
+        $line = $document->lines->firstOrFail();
+
+        $this->assertSame('CAF-001', $line->code);
+        $this->assertSame('Café molido 500g', $line->description);
+        $this->assertEquals(2, (float) $line->quantity);
+        $this->assertEquals(100, (float) $line->unit_cost);
+        $this->assertEquals(16, (float) $line->tax_rate);
+        $this->assertSame($this->product->id, $line->product_id);
+        $this->assertSame('sku', $line->match_type);
+
+        $this->assertCount(1, $fake->commands);
+        $this->assertSame('pdftotext', basename($fake->commands[0][0]));
+        $this->assertContains('-layout', $fake->commands[0]);
+
+        $this->get(route('tenant.supplier-documents.show', $document))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('tenant/supplier-documents/show')
+                ->where('document.previewable', true));
+
+        $preview = $this->get(route('tenant.supplier-documents.preview', $document));
+        $preview->assertOk();
+        $this->assertStringStartsWith('application/pdf', (string) $preview->headers->get('Content-Type'));
+    }
+
+    public function test_scanned_pdf_falls_back_to_pdftoppm_and_tesseract_pages(): void
+    {
+        $pageOne = implode("\n", [
+            'PROVEEDOR PRUEBA SA',
+            'RFC: AAA010101AAA',
+            'Ticket: T-777',
+            'Fecha: 17/12/2026',
+            '1 x Café molido 500g $50.00 $50.00',
+            'Subtotal $50.00',
+            'IVA 16% $8.00',
+            'Total $58.00',
+        ]);
+
+        $fake = $this->fakeOcr(function (array $command) use ($pageOne): ProcessResult {
+            $binary = basename($command[0]);
+
+            if ($binary === 'pdftotext') {
+                return new ProcessResult(true, 0, " \n\f \n");
+            }
+
+            if ($binary === 'pdftoppm') {
+                $prefix = $command[count($command) - 1];
+                file_put_contents($prefix.'-1.png', 'pagina-1');
+                file_put_contents($prefix.'-2.png', 'pagina-2');
+
+                return new ProcessResult(true, 0, '');
+            }
+
+            if ($binary === 'tesseract') {
+                $input = $command[1] ?? '';
+
+                return new ProcessResult(
+                    true,
+                    0,
+                    str_ends_with($input, 'pagina-1.png') ? $pageOne : 'Gracias por su compra',
+                );
+            }
+
+            return new ProcessResult(false, 1, '', 'Comando inesperado');
+        });
+
+        $document = $this->uploadDocument('escaneada.pdf', '%PDF-1.4 escaneado');
+
+        $this->assertSame(SupplierDocumentStatus::Review, $document->status);
+        $this->assertSame($this->supplier->id, $document->supplier_id);
+        $this->assertSame('T-777', $document->document_number);
+        $this->assertSame('2026-12-17', $document->purchased_at?->toDateString());
+        $this->assertEquals(50, $document->extracted_data['subtotal']);
+        $this->assertEquals(8, $document->extracted_data['tax_total']);
+        $this->assertEquals(58, $document->extracted_data['total']);
+        $this->assertStringContainsString('Gracias por su compra', (string) $document->raw_text);
+
+        $line = $document->lines->firstOrFail();
+        $this->assertEquals(1, (float) $line->quantity);
+        $this->assertEquals(50, (float) $line->unit_cost);
+        $this->assertEquals(16, (float) $line->tax_rate);
+
+        $binaries = array_map(fn (array $command): string => basename($command[0]), $fake->commands);
+        $this->assertSame(['pdftotext', 'pdftoppm', 'tesseract', 'tesseract'], $binaries);
+
+        $tesseractInputs = array_values(array_map(
+            fn (array $command): string => $command[1],
+            array_filter($fake->commands, fn (array $command): bool => basename($command[0]) === 'tesseract'),
+        ));
+
+        $this->assertStringEndsWith('pagina-1.png', $tesseractInputs[0]);
+        $this->assertStringEndsWith('pagina-2.png', $tesseractInputs[1]);
+    }
+
+    public function test_tesseract_failure_marks_image_as_failed(): void
+    {
+        $this->fakeOcr(fn (array $command): ProcessResult => new ProcessResult(false, 127, '', 'tesseract: command not found'));
+
+        $document = $this->uploadDocument('ticket.jpg', 'foto-falsa');
+
+        $this->assertSame(SupplierDocumentStatus::Failed, $document->status);
+        $this->assertStringContainsString('Tesseract', (string) $document->error_message);
+        $this->assertSame(0, $document->lines()->count());
+        $this->assertNull($document->raw_text);
+    }
+
+    public function test_ocr_text_without_detectable_lines_fails_with_clear_message(): void
+    {
+        $this->fakeOcr(fn (array $command): ProcessResult => new ProcessResult(true, 0, "SOLO ENCABEZADO\nTotal \$100.00"));
+
+        $document = $this->uploadDocument('borrosa.png', 'foto-falsa');
+
+        $this->assertSame(SupplierDocumentStatus::Failed, $document->status);
+        $this->assertStringContainsString('No se detectaron líneas', (string) $document->error_message);
+        $this->assertSame(0, $document->lines()->count());
+    }
+
     /**
-     * @param  array<string, mixed>  $overrides
+     * @param  callable(array<int, string>, int): ProcessResult  $handler
      */
-    private function uploadXml(string $xml, string $name = 'factura.xml'): SupplierDocument
+    private function fakeOcr(callable $handler): FakeOcrProcessRunner
+    {
+        $fake = new FakeOcrProcessRunner($handler);
+        $this->app->instance(ProcessRunner::class, $fake);
+
+        return $fake;
+    }
+
+    private function uploadDocument(string $name, string $contents): SupplierDocument
     {
         $response = $this->post(route('tenant.supplier-documents.store'), [
-            'file' => UploadedFile::fake()->createWithContent($name, $xml),
+            'file' => UploadedFile::fake()->createWithContent($name, $contents),
         ]);
 
         $document = SupplierDocument::query()
@@ -454,6 +686,11 @@ class TenantSupplierDocumentTest extends TestCase
         $response->assertRedirect(route('tenant.supplier-documents.show', $document));
 
         return $document->fresh(['lines']);
+    }
+
+    private function uploadXml(string $xml, string $name = 'factura.xml'): SupplierDocument
+    {
+        return $this->uploadDocument($name, $xml);
     }
 
     /**

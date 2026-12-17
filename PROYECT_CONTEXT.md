@@ -20,9 +20,9 @@ suscripciones y métricas.
 
 **Estado general:** Fase 0 completada. Fase 1 casi completa (falta cobro automático). Fase 2 en
 curso: catálogo, inventario y compras operativos (incluye edición de borradores, deduplicación de
-documentos y lectura de facturas XML CFDI de proveedor en México, Tanda 1A); faltan OCR local para
-PDF/fotos, QR, importación de catálogo y contrato de sincronización. POS, reportes, empleados, chat
-y producción siguen pendientes.
+documentos y lectura de facturas de proveedor en México: XML CFDI en Tanda 1A y PDF/fotos con
+Tesseract local en Tanda 1B); faltan QR, OCR en la nube/IA, importación de catálogo y contrato de
+sincronización. POS, reportes, empleados, chat y producción siguen pendientes.
 
 ---
 
@@ -36,7 +36,7 @@ y producción siguen pendientes.
 | Tiempo real | Laravel Reverb + Echo (configurado, sin chat aún) |
 | Base local | MariaDB 11.8 en Docker, `127.0.0.1:3306`, base `tiendaleva` |
 | Base de tests | SQLite en memoria (forzado por `tests/bootstrap.php` y `.env.testing`) |
-| Colas / scheduler | Base de datos local; `composer dev` levanta worker y scheduler |
+| Colas / scheduler | Base de datos local; `composer dev` levanta worker y scheduler. El worker de Docker usa timeout 180 para OCR |
 | Correo local | SMTP en `127.0.0.1:1025`; tests usan driver `array` |
 | CI | GitHub Actions: build, TypeScript, Pint y tests |
 
@@ -164,7 +164,7 @@ tenant y se gestionan en `/app/locations`.
 
 ## Fase 2 — Catálogo, inventario y compras
 
-**Estado: en curso. Núcleo operativo y lectura XML CFDI de facturas hecho; faltan OCR/QR, importación de catálogo y sync.**
+**Estado: en curso. Núcleo operativo y lectura de facturas (XML CFDI + OCR local Tesseract) hecho; faltan QR/OCR nube-IA, importación de catálogo y sync.**
 
 ### Workspace y ubicaciones
 
@@ -223,8 +223,9 @@ tenant y se gestionan en `/app/locations`.
       impuestos trasladados por línea y totales (`CfdiXmlExtractor` + `config/purchasing.php`).
       Las retenciones se guardan en metadata pero no se descuentan del costo de compra; el aviso de
       totales de la revisión evidencia diferencias si existen.
-- [x] Subida privada de XML (límite 10 MB), job en cola `ProcessSupplierDocument` que fija y
-      restaura `TenantContext`, y estados `uploaded`/`processing`/`review`/`confirmed`/`failed`.
+- [x] Subida privada de XML, PDF o fotos JPG/PNG/WebP (límite 10 MB), job en cola
+      `ProcessSupplierDocument` que fija y restaura `TenantContext`, y estados
+      `uploaded`/`processing`/`review`/`confirmed`/`failed`.
 - [x] Coincidencia de proveedor por RFC y de líneas por mapping proveedor → código de barras → SKU
       → nombre aproximado, con confianza visible en la revisión.
 - [x] Pantallas `/app/supplier-documents`: listado, subida y revisión editable (cantidad, costo,
@@ -235,14 +236,26 @@ tenant y se gestionan en `/app/locations`.
       proveedor ↔ producto para futuras facturas.
 - [x] Deduplicación por proveedor + número de documento (una compra cancelada no bloquea) también
       al confirmar facturas; un documento confirmado no se puede confirmar dos veces.
-- [~] Lectura de PDF/fotos con Tesseract local: pendiente Tanda 1B. `TesseractOcrExtractor` y
-      configuración deshabilitada ya existen; faltará agregar `tesseract-ocr`, `tesseract-ocr-spa` y
-      `poppler-utils` al Dockerfile. Hoy la subida rechaza archivos no XML con aviso en español.
+- [x] Lectura de PDF/fotos con Tesseract local (Tanda 1B): `TesseractOcrExtractor` usa
+      `pdftotext -layout` para PDF con texto y, si es escaneado o no tiene texto útil, `pdftoppm`
+      + Tesseract por página; las imágenes van directo a Tesseract (`spa+eng`, `--psm 6`, DPI y
+      timeout configurables en `config/purchasing.php` -> `ocr`).
+      `OcrInvoiceTextParser` heurístico extrae RFC, proveedor, folio, fecha, moneda, líneas
+      (cantidad, descripción/código, costo), impuesto y totales; el texto crudo se guarda en
+      `supplier_documents.raw_text`. Si no detecta líneas, marca el documento como `failed` con
+      mensaje en español para subir una imagen más nítida.
+- [x] Dockerfile con `poppler-utils`, `tesseract-ocr`, `tesseract-ocr-eng` y `tesseract-ocr-spa`;
+      worker de Docker con `--timeout=180`. Los tests usan `FakeOcrProcessRunner` (no requieren
+      binarios instalados).
+- [x] Vista previa del archivo original en la revisión (y en estado fallido): ruta autenticada
+      `/app/supplier-documents/{id}/preview` inline solo para PDF/imágenes, con Content-Type seguro
+      y `X-Content-Type-Options: nosniff`; el tenant no puede acceder a archivos de otro tenant.
 - [ ] OCR en la nube (`CloudOcrExtractor`) e IA multimodal (`AiVisionExtractor`): stubs creados y
       deshabilitados en `config/purchasing.php` para integrarlos uno por uno.
-- [ ] Lectura de QR desde cámara/foto y creación de producto directamente desde la revisión.
-- [ ] Adjuntos de factura y conciliación avanzada (XML/pdf original ya queda guardado y descargable
-      solo para el tenant).
+- [~] Lectura de QR desde cámara/foto y creación de producto directamente desde la revisión.
+- [~] Adjuntos de factura y conciliación avanzada (XML/PDF/imagen original queda guardado,
+      descargable y previsualizable solo para el tenant; falta conciliación automática de
+      diferencias/notas de crédito).
 
 ### Sincronización (contrato para el POS offline)
 
@@ -320,8 +333,8 @@ tenant y se gestionan en `/app/locations`.
 ## 5. Pendientes transversales
 
 - [ ] Cobros automáticos (Stripe/MercadoPago), webhooks e invoices.
-- [~] Lectura de facturas/tickets de proveedor: XML CFDI (México) hecho; faltan OCR local
-      (Tesseract), motores nube/IA y QR.
+- [~] Lectura de facturas/tickets de proveedor: XML CFDI (México) y OCR local con Tesseract
+      (PDF/fotos) hechos; faltan motores nube/IA y QR.
 - [ ] Importación y limpieza del catálogo anterior.
 - [ ] Catálogo maestro opcional y enriquecimiento por código de barras.
 - [ ] Contrato de sincronización para POS offline.
@@ -330,7 +343,7 @@ tenant y se gestionan en `/app/locations`.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 118 tests / 852 assertions al cierre de esta actualización.
+- [~] Tests: 123 tests / 963 assertions al cierre de esta actualización.
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.
 
@@ -353,7 +366,11 @@ tenant y se gestionan en `/app/locations`.
     privado, el job restaura el `TenantContext`, y confirmar siempre crea la compra con
     `PurchaseManager` (recibir usa el mismo `StockManager`; nunca se muta stock desde el importador).
 12. Los extractores viven detrás de `InvoiceExtractor` + `InvoiceExtractorManager`; los drivers se
-    habilitan/deshabilitan en `config/purchasing.php`.
+    habilitan/deshabilitan en `config/purchasing.php`. El OCR local ejecuta binarios mediante
+    `App\Services\Purchasing\Extraction\Ocr\ProcessRunner` (nunca shell con entrada del usuario) y
+    sus tests inyectan un runner falso.
+13. Las vistas previas inline de archivos de proveedor solo se sirven para PDF/imágenes con
+    extensiones permitidas, autenticadas y aisladas por tenant; el resto se descarga.
 
 ---
 
@@ -364,8 +381,9 @@ tenant y se gestionan en `/app/locations`.
 - **Variantes:** se dejaron fuera en v1; decidir cuándo agregar talla/color.
 - **Catálogo maestro:** se acordó “productos por tienda + maestro compartido opcional”; falta
   construir el maestro y el importador.
-- **Facturas de proveedor:** decidido México con CFDI 4.0/3.3 XML primero y Tesseract local como
-  Tanda 1B; falta decidir proveedor para OCR en la nube/IA multimodal cuando se integren.
+- **Facturas de proveedor:** México con CFDI 4.0/3.3 XML y Tesseract local (Tandas 1A y 1B
+  hechas); falta decidir proveedor para OCR en la nube/IA multimodal y el flujo de QR cuando se
+  integren.
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
 - **POS offline:** definir hardware (PC/tablet), impresión y política de sobreventa.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
@@ -396,9 +414,8 @@ tenant y se gestionan en `/app/locations`.
 
 ## 9. Próximo paso recomendado
 
-1. Completar la Tanda 1B de facturas de proveedor: Tesseract local para PDF/fotos
-   (`TesseractOcrExtractor`, parser de texto, dependencias en Dockerfile y vista previa del
-   archivo). Después seguir con QR y los drivers de nube/IA.
+1. Continuar facturas de proveedor con la Tanda 1C: QR desde cámara/foto, creación de producto
+   desde la revisión y drivers de OCR en la nube/IA multimodal.
 2. Importar el catálogo anterior con un asistente de revisión (CSV con validación y duplicados).
 3. Definir el contrato de sincronización (UUIDs, cursor `updated_at`, tombstones, `pull` de
    catálogo/stock) antes de crear las tablas de ventas.

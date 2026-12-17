@@ -36,6 +36,7 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::post('supplier-documents', [SupplierDocumentController::class, 'store'])->name('supplier-documents.store');
         Route::get('supplier-documents/{supplierDocument}', [SupplierDocumentController::class, 'show'])->name('supplier-documents.show');
         Route::get('supplier-documents/{supplierDocument}/file', [SupplierDocumentController::class, 'file'])->name('supplier-documents.file');
+        Route::get('supplier-documents/{supplierDocument}/preview', [SupplierDocumentController::class, 'preview'])->name('supplier-documents.preview');
         Route::post('supplier-documents/{supplierDocument}/confirm', [SupplierDocumentController::class, 'confirm'])->name('supplier-documents.confirm');
 
         Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');

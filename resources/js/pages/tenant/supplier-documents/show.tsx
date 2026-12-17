@@ -38,6 +38,7 @@ interface ExtractedData {
     total: number | null;
     uuid: string | null;
     version: string | null;
+    extractor: string | null;
 }
 
 interface SupplierDocumentData {
@@ -47,6 +48,7 @@ interface SupplierDocumentData {
     source: string;
     source_label: string;
     original_name: string;
+    previewable: boolean;
     document_number: string | null;
     purchased_at: string | null;
     currency: string | null;
@@ -364,6 +366,41 @@ export default function ShowSupplierDocument({
                     </Card>
                 )}
 
+                {document.previewable && !isProcessing && (
+                    <Card>
+                        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <CardTitle>Archivo original</CardTitle>
+                                <CardDescription>Compara la vista previa con las líneas detectadas por OCR.</CardDescription>
+                            </div>
+                            <Button asChild variant="outline" size="sm">
+                                <a
+                                    href={route('tenant.supplier-documents.preview', document.id)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                >
+                                    Abrir en nueva pestaña
+                                </a>
+                            </Button>
+                        </CardHeader>
+                        <CardContent>
+                            {document.source === 'pdf' ? (
+                                <iframe
+                                    src={route('tenant.supplier-documents.preview', document.id)}
+                                    title={`Vista previa de ${document.original_name}`}
+                                    className="h-[600px] w-full rounded-md border"
+                                />
+                            ) : (
+                                <img
+                                    src={route('tenant.supplier-documents.preview', document.id)}
+                                    alt={`Vista previa de ${document.original_name}`}
+                                    className="max-h-[600px] w-full rounded-md border object-contain"
+                                />
+                            )}
+                        </CardContent>
+                    </Card>
+                )}
+
                 {isReview && (
                     <form
                         onSubmit={(event) => {
@@ -377,8 +414,15 @@ export default function ShowSupplierDocument({
                                 <CardHeader>
                                     <CardTitle>Datos extraídos de la factura</CardTitle>
                                     <CardDescription>
-                                        {document.extracted.version ? `CFDI ${document.extracted.version}` : 'CFDI'}
+                                        {document.extracted.version
+                                            ? `CFDI ${document.extracted.version}`
+                                            : document.extracted.extractor === 'tesseract'
+                                              ? 'Lectura OCR local'
+                                              : 'Factura'}
                                         {document.extracted.uuid ? ` · UUID ${document.extracted.uuid}` : ''}
+                                        {document.extracted.extractor === 'tesseract'
+                                            ? ' · Verifica cantidades, costos e impuestos con el archivo original.'
+                                            : ''}
                                     </CardDescription>
                                 </CardHeader>
                                 <CardContent className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">

@@ -60,7 +60,8 @@ export default function CreateSupplierDocument({ maxFileSizeKb }: CreateSupplier
                     </Button>
                     <h1 className="text-2xl font-semibold tracking-tight">Importar factura de proveedor</h1>
                     <p className="text-muted-foreground text-sm">
-                        Sube el XML CFDI de tu proveedor. Después revisarás y corregirás las líneas antes de crear la compra.
+                        Sube el XML CFDI, un PDF o una foto del ticket de tu proveedor. Después revisarás y corregirás las líneas antes
+                        de crear la compra.
                     </p>
                 </div>
 
@@ -71,18 +72,18 @@ export default function CreateSupplierDocument({ maxFileSizeKb }: CreateSupplier
                             Archivo de la factura
                         </CardTitle>
                         <CardDescription>
-                            Por ahora se aceptan facturas electrónicas XML CFDI 4.0 y 3.3. La lectura de PDF y fotos con OCR llegará
-                            en una próxima actualización.
+                            El XML CFDI 4.0/3.3 es la opción más fiable. Los PDF y fotos (JPG, PNG o WebP) se leen con OCR local
+                            (Tesseract); mientras más nítida sea la imagen, mejores serán las líneas detectadas.
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
                         <form onSubmit={submit} className="grid gap-4">
                             <div className="grid gap-2">
-                                <Label htmlFor="file">XML CFDI</Label>
+                                <Label htmlFor="file">XML CFDI, PDF o foto del ticket</Label>
                                 <input
                                     id="file"
                                     type="file"
-                                    accept=".xml,application/xml,text/xml"
+                                    accept=".xml,.pdf,.jpg,.jpeg,.png,.webp,application/xml,text/xml,application/pdf,image/jpeg,image/png,image/webp"
                                     onChange={(event) => setData('file', event.target.files?.[0] ?? null)}
                                     disabled={processing}
                                     className="border-input bg-background file:bg-muted file:text-foreground flex h-10 w-full cursor-pointer rounded-md border px-3 py-1.5 text-sm file:mr-3 file:rounded file:border-0 file:px-3 file:py-1 file:text-xs file:font-medium"
@@ -97,6 +98,7 @@ export default function CreateSupplierDocument({ maxFileSizeKb }: CreateSupplier
                                 <p className="font-medium">¿Qué pasa después?</p>
                                 <ol className="text-muted-foreground mt-2 list-inside list-decimal space-y-1 text-xs">
                                     <li>Se extraen proveedor (RFC), folio, fecha, conceptos e impuestos.</li>
+                                    <li>En PDF y fotos se aplica OCR local (Tesseract) para detectar el texto y las líneas.</li>
                                     <li>Se intentan relacionar las líneas con tus productos por código o descripción.</li>
                                     <li>Revisas cantidades, costos y productos antes de guardar la compra.</li>
                                     <li>Puedes guardar la compra en borrador o confirmarla y recibirla para sumar stock.</li>

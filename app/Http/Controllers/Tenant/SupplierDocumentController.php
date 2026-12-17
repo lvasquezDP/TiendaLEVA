@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Tenant;
 
+use App\Enums\SupplierDocumentSource;
 use App\Http\Requests\Tenant\ConfirmSupplierDocumentRequest;
 use App\Http\Requests\Tenant\StoreSupplierDocumentRequest;
 use App\Jobs\ProcessSupplierDocument;
@@ -85,6 +86,7 @@ class SupplierDocumentController extends TenantController
                 'source' => $supplierDocument->source->value,
                 'source_label' => $supplierDocument->source->label(),
                 'original_name' => $supplierDocument->original_name,
+                'previewable' => in_array($supplierDocument->source, [SupplierDocumentSource::Pdf, SupplierDocumentSource::Image], true),
                 'document_number' => $supplierDocument->document_number,
                 'purchased_at' => $supplierDocument->purchased_at?->toDateString(),
                 'currency' => $supplierDocument->currency,
@@ -105,6 +107,7 @@ class SupplierDocumentController extends TenantController
                     'total' => $extracted['total'] ?? null,
                     'uuid' => $extracted['meta']['uuid'] ?? null,
                     'version' => $extracted['meta']['version'] ?? null,
+                    'extractor' => $extracted['meta']['extractor'] ?? ($supplierDocument->source === SupplierDocumentSource::Xml ? 'cfdi' : null),
                 ],
                 'lines' => $supplierDocument->lines->map(fn (SupplierDocumentLine $line): array => [
                     'id' => $line->id,
@@ -177,6 +180,36 @@ class SupplierDocumentController extends TenantController
         abort_unless($disk->exists($supplierDocument->file_path), 404);
 
         return $disk->download($supplierDocument->file_path, $supplierDocument->original_name);
+    }
+
+    public function preview(SupplierDocument $supplierDocument): StreamedResponse
+    {
+        abort_unless(in_array($supplierDocument->source, [SupplierDocumentSource::Pdf, SupplierDocumentSource::Image], true), 404);
+
+        $disk = Storage::disk((string) config('purchasing.disk', 'local'));
+
+        abort_unless($disk->exists($supplierDocument->file_path), 404);
+
+        $extension = strtolower(pathinfo($supplierDocument->original_name, PATHINFO_EXTENSION));
+        $mimeType = match ($extension) {
+            'pdf' => 'application/pdf',
+            'jpg', 'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            default => null,
+        };
+
+        abort_if($mimeType === null, 404);
+
+        return $disk->response(
+            $supplierDocument->file_path,
+            $supplierDocument->original_name,
+            [
+                'Content-Type' => $mimeType,
+                'X-Content-Type-Options' => 'nosniff',
+            ],
+            'inline',
+        );
     }
 
     /**

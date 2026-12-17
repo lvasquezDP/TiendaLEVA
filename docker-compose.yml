@@ -55,7 +55,7 @@ services:
     queue:
         <<: *app-base
         container_name: tiendaleva_queue
-        command: php artisan queue:work --tries=1 --sleep=1 --timeout=60
+        command: php artisan queue:work --tries=1 --sleep=1 --timeout=180
         restart: unless-stopped
         depends_on:
             app:

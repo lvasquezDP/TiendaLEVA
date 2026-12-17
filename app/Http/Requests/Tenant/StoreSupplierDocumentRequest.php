@@ -28,15 +28,15 @@ class StoreSupplierDocumentRequest extends FormRequest
                 'max:'.$maxKb,
                 function (string $attribute, mixed $value, Closure $fail): void {
                     if (! $value instanceof UploadedFile) {
-                        $fail('Selecciona un archivo XML CFDI.');
+                        $fail('Selecciona el archivo de la factura.');
 
                         return;
                     }
 
                     $extension = strtolower($value->getClientOriginalExtension());
 
-                    if ($extension !== 'xml') {
-                        $fail('Por ahora solo se pueden importar facturas XML CFDI. El soporte para PDF y fotos (OCR) estará disponible en una próxima actualización.');
+                    if (! in_array($extension, ['xml', 'pdf', 'jpg', 'jpeg', 'png', 'webp'], true)) {
+                        $fail('Formato no soportado. Sube un XML CFDI, un PDF o una foto (JPG, PNG o WebP).');
                     }
                 },
             ],
