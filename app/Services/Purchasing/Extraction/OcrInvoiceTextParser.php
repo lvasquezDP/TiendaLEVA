@@ -9,7 +9,7 @@ class OcrInvoiceTextParser
 {
     private const RFC_PATTERN = '/\b([A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3})\b/iu';
 
-    public function parse(string $text): ExtractedInvoice
+    public function parse(string $text, string $extractor = 'tesseract'): ExtractedInvoice
     {
         $normalized = str_replace(["\r\n", "\r", "\f"], "\n", $text);
         $lines = [];
@@ -55,7 +55,7 @@ class OcrInvoiceTextParser
             taxTotal: round($taxTotal, 2),
             total: round($total, 2),
             meta: [
-                'extractor' => 'tesseract',
+                'extractor' => $extractor,
                 'lines_detected' => count($items),
             ],
             rawText: $text,

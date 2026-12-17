@@ -12,7 +12,10 @@ use App\Models\SupplierProductMapping;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Inventory\StockManager;
+use App\Services\Purchasing\Extraction\ExtractedInvoice;
 use App\Services\Purchasing\Extraction\InvoiceExtractorManager;
+use App\Services\Purchasing\Extraction\Qr\QrInvoiceData;
+use App\Services\Purchasing\Extraction\Qr\QrInvoicePayloadParser;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -28,9 +31,10 @@ class SupplierDocumentManager
         private readonly ProductMatcher $matcher,
         private readonly PurchaseManager $purchaseManager,
         private readonly StockManager $stockManager,
+        private readonly QrInvoicePayloadParser $qrParser,
     ) {}
 
-    public function upload(Tenant $tenant, ?User $user, UploadedFile $file): SupplierDocument
+    public function upload(Tenant $tenant, ?User $user, UploadedFile $file, ?string $qrPayload = null): SupplierDocument
     {
         $extension = strtolower($file->getClientOriginalExtension());
 
@@ -70,6 +74,7 @@ class SupplierDocumentManager
             'mime_type' => $mimeType,
             'size' => $file->getSize(),
             'file_path' => $path,
+            'qr_payload' => is_string($qrPayload) && trim($qrPayload) !== '' ? trim($qrPayload) : null,
         ]);
     }
 
@@ -88,6 +93,15 @@ class SupplierDocumentManager
 
         try {
             $invoice = $this->extractors->extract($document);
+
+            if (is_string($document->qr_payload) && trim($document->qr_payload) !== '') {
+                $qr = $this->qrParser->parse($document->qr_payload);
+
+                if ($qr !== null) {
+                    $invoice = $this->applyQrData($invoice, $qr);
+                }
+            }
+
             $supplier = $this->matcher->matchSupplier($tenant, $invoice->supplierDocument);
 
             DB::transaction(function () use ($document, $tenant, $invoice, $supplier): void {
@@ -306,5 +320,75 @@ class SupplierDocumentManager
 
             return $purchase->fresh();
         });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function createProductForLine(SupplierDocument $document, SupplierDocumentLine $line, array $data): Product
+    {
+        return DB::transaction(function () use ($document, $line, $data): Product {
+            $locked = SupplierDocument::query()
+                ->whereKey($document->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->status !== SupplierDocumentStatus::Review) {
+                throw ValidationException::withMessages([
+                    'document' => 'Solo se puede crear un producto desde una factura en revisión.',
+                ]);
+            }
+
+            $lockedLine = SupplierDocumentLine::query()
+                ->whereKey($line->getKey())
+                ->where('supplier_document_id', $locked->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $tenant = Tenant::query()->findOrFail($locked->tenant_id);
+            $barcode = isset($data['barcode']) ? trim((string) $data['barcode']) : '';
+
+            $product = $tenant->products()->create([
+                'name' => $data['name'],
+                'sku' => $data['sku'],
+                'barcode' => $barcode !== '' ? $barcode : null,
+                'category_id' => $data['category_id'] ?? null,
+                'tax_id' => $data['tax_id'] ?? null,
+                'description' => $data['description'] ?? null,
+                'unit' => $data['unit'] ?? config('catalog.default_unit', 'unit'),
+                'price' => $data['price'],
+                'cost' => $data['cost'] ?? $lockedLine->unit_cost ?? 0,
+                'track_stock' => (bool) ($data['track_stock'] ?? true),
+                'is_active' => (bool) ($data['is_active'] ?? true),
+            ]);
+
+            $lockedLine->update([
+                'product_id' => $product->id,
+                'match_type' => 'manual',
+                'match_confidence' => 100,
+            ]);
+
+            return $product->fresh();
+        });
+    }
+
+    private function applyQrData(ExtractedInvoice $invoice, QrInvoiceData $qr): ExtractedInvoice
+    {
+        $meta = $invoice->meta;
+        $meta['qr'] = $qr->toArray();
+
+        return new ExtractedInvoice(
+            supplierName: $invoice->supplierName,
+            supplierDocument: $invoice->supplierDocument ?: $qr->supplierDocument,
+            documentNumber: $invoice->documentNumber ?: $qr->uuid,
+            purchasedAt: $invoice->purchasedAt,
+            currency: $invoice->currency ?: $qr->currency,
+            lines: $invoice->lines,
+            subtotal: $invoice->subtotal,
+            taxTotal: $invoice->taxTotal,
+            total: $invoice->total > 0 ? $invoice->total : ($qr->total ?? 0.0),
+            meta: $meta,
+            rawText: $invoice->rawText,
+        );
     }
 }

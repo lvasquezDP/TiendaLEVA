@@ -13,8 +13,10 @@ return [
     |--------------------------------------------------------------------------
     |
     | El manager recorre los drivers habilitados y usa el primero que soporte
-    | el archivo. CFDI XML y Tesseract local están activos. Los drivers de OCR
-    | en la nube e IA multimodal quedan para tandas posteriores.
+    | el archivo. CFDI XML y el OCR local con Tesseract están activos por
+    | defecto; pueden deshabilitarse desde .env si el entorno no tiene los
+    | binarios instalados. Los drivers en la nube/IA quedan deshabilitados hasta
+    | configurar sus credenciales.
     |
     */
 
@@ -23,13 +25,13 @@ return [
             'enabled' => true,
         ],
         'tesseract' => [
-            'enabled' => true, // Tanda 1B
+            'enabled' => (bool) env('PURCHASING_TESSERACT_ENABLED', true),
         ],
         'cloud_ocr' => [
-            'enabled' => false, // Pendiente: Google Vision / AWS Textract
+            'enabled' => (bool) env('PURCHASING_CLOUD_OCR_ENABLED', false),
         ],
         'ai_vision' => [
-            'enabled' => false, // Pendiente: OpenAI / Claude / Gemini
+            'enabled' => (bool) env('PURCHASING_AI_VISION_ENABLED', false),
         ],
     ],
 
@@ -50,6 +52,27 @@ return [
             'pdftotext' => env('PURCHASING_PDFTOTEXT_BINARY', 'pdftotext'),
             'pdftoppm' => env('PURCHASING_PDFTOPPM_BINARY', 'pdftoppm'),
         ],
+    ],
+
+    'qr' => [
+        'enabled' => (bool) env('PURCHASING_QR_ENABLED', true),
+        'binaries' => [
+            'zbarimg' => env('PURCHASING_ZBARIMG_BINARY', 'zbarimg'),
+        ],
+        'timeout' => (int) env('PURCHASING_QR_TIMEOUT', 30),
+    ],
+
+    'cloud_ocr' => [
+        'endpoint' => env('PURCHASING_CLOUD_OCR_ENDPOINT', 'https://vision.googleapis.com/v1/images:annotate'),
+        'api_key' => env('PURCHASING_CLOUD_OCR_API_KEY'),
+        'timeout' => (int) env('PURCHASING_CLOUD_OCR_TIMEOUT', 60),
+    ],
+
+    'ai_vision' => [
+        'base_url' => env('PURCHASING_AI_VISION_BASE_URL', 'https://api.openai.com/v1'),
+        'api_key' => env('PURCHASING_AI_VISION_API_KEY'),
+        'model' => env('PURCHASING_AI_VISION_MODEL', 'gpt-4o-mini'),
+        'timeout' => (int) env('PURCHASING_AI_VISION_TIMEOUT', 120),
     ],
 
     'disk' => 'local',

@@ -5,16 +5,37 @@ import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, useForm } from '@inertiajs/react';
-import { ArrowLeft, FileText, Upload } from 'lucide-react';
-import { FormEventHandler } from 'react';
+import { ArrowLeft, FileText, QrCode, Upload } from 'lucide-react';
+import { FormEventHandler, useEffect } from 'react';
 
 interface UploadForm {
-    [key: string]: File | null;
+    [key: string]: File | string | null;
     file: File | null;
+    qr_payload: string;
+}
+
+interface QrForm {
+    [key: string]: File | null;
+    qr_file: File | null;
+}
+
+interface QrData {
+    payload: string;
+    url: string | null;
+    uuid: string | null;
+    supplier_document: string | null;
+    recipient_document: string | null;
+    total: number | null;
+    currency: string | null;
+    supplier_id: number | null;
+    supplier_name: string | null;
 }
 
 interface CreateSupplierDocumentProps {
     maxFileSizeKb: number;
+    ocrEnabled: boolean;
+    qrEnabled: boolean;
+    qrData: QrData | null;
 }
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -32,10 +53,30 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-export default function CreateSupplierDocument({ maxFileSizeKb }: CreateSupplierDocumentProps) {
+const selectClassNames = 'border-input bg-background flex h-10 w-full cursor-pointer rounded-md border px-3 py-1.5 text-sm';
+
+export default function CreateSupplierDocument({ maxFileSizeKb, ocrEnabled, qrEnabled, qrData }: CreateSupplierDocumentProps) {
     const { data, setData, post, processing, errors } = useForm<UploadForm>({
         file: null,
+        qr_payload: qrData?.payload ?? '',
     });
+
+    const {
+        data: qrFormData,
+        setData: setQrFormData,
+        post: postQr,
+        processing: qrProcessing,
+        errors: qrErrors,
+        reset: resetQrForm,
+    } = useForm<QrForm>({
+        qr_file: null,
+    });
+
+    useEffect(() => {
+        if (qrData?.payload) {
+            setData('qr_payload', qrData.payload);
+        }
+    }, [qrData]);
 
     const submit: FormEventHandler = (event) => {
         event.preventDefault();
@@ -45,7 +86,19 @@ export default function CreateSupplierDocument({ maxFileSizeKb }: CreateSupplier
         });
     };
 
+    const submitQr: FormEventHandler = (event) => {
+        event.preventDefault();
+        postQr(route('tenant.supplier-documents.qr'), {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => resetQrForm(),
+        });
+    };
+
     const maxMb = Math.round((maxFileSizeKb / 1024) * 10) / 10;
+    const showQrData = qrData !== null && data.qr_payload !== '';
+    const acceptedTypes = ocrEnabled ? '.xml,.pdf,.jpg,.jpeg,.png,.webp,application/xml,text/xml,application/pdf,image/jpeg,image/png,image/webp' : '.xml,application/xml,text/xml';
+    const fileLabel = ocrEnabled ? 'XML CFDI, PDF o foto del ticket' : 'XML CFDI';
 
     return (
         <TenantLayout breadcrumbs={breadcrumbs}>
@@ -65,6 +118,87 @@ export default function CreateSupplierDocument({ maxFileSizeKb }: CreateSupplier
                     </p>
                 </div>
 
+                {qrEnabled && (
+                    <Card className="max-w-2xl">
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2">
+                                <QrCode className="size-5" />
+                                Leer QR del ticket (opcional)
+                            </CardTitle>
+                            <CardDescription>
+                                Toma una foto o elige una imagen del QR del ticket. El QR de una factura mexicana identifica el CFDI
+                                (UUID, RFC del emisor y total), pero no trae los conceptos: después sube el XML o una foto/PDF del ticket
+                                para cargar las líneas. Si el OCR no detecta RFC, folio o total, se usarán los datos del QR.
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent className="grid gap-4">
+                            <form onSubmit={submitQr} className="flex flex-wrap items-end gap-3">
+                                <div className="grid min-w-[240px] flex-1 gap-2">
+                                    <Label htmlFor="qr_file">Foto del QR (cámara o galería)</Label>
+                                    <input
+                                        id="qr_file"
+                                        type="file"
+                                        accept="image/jpeg,image/png,image/webp"
+                                        capture="environment"
+                                        onChange={(event) => setQrFormData('qr_file', event.target.files?.[0] ?? null)}
+                                        disabled={qrProcessing}
+                                        className={selectClassNames}
+                                    />
+                                    <InputError message={qrErrors.qr_file} />
+                                </div>
+                                <Button type="submit" variant="secondary" disabled={qrProcessing || qrFormData.qr_file === null}>
+                                    <QrCode className="size-4" />
+                                    {qrProcessing ? 'Leyendo...' : 'Leer QR'}
+                                </Button>
+                            </form>
+
+                            {showQrData && qrData && (
+                                <div className="grid gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <p className="font-medium">QR detectado para la próxima factura</p>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => setData('qr_payload', '')}
+                                        >
+                                            Quitar QR
+                                        </Button>
+                                    </div>
+                                    <div className="grid gap-3 sm:grid-cols-2">
+                                        <div>
+                                            <p className="text-muted-foreground text-xs">UUID / Folio fiscal</p>
+                                            <p className="font-mono text-xs">{qrData.uuid ?? '—'}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-muted-foreground text-xs">RFC emisor</p>
+                                            <p className="font-mono text-xs">{qrData.supplier_document ?? '—'}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-muted-foreground text-xs">Total</p>
+                                            <p className="font-medium">
+                                                {qrData.total !== null
+                                                    ? `${qrData.currency ?? 'MXN'} ${qrData.total.toFixed(2)}`
+                                                    : '—'}
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <p className="text-muted-foreground text-xs">Proveedor relacionado</p>
+                                            <p className="font-medium">
+                                                {qrData.supplier_name ?? 'Sin coincidencia; selecciónalo en la revisión'}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <p className="text-muted-foreground text-xs">
+                                        El QR quedó asociado a la próxima factura que subas. Para cargar las líneas necesitas subir el XML
+                                        CFDI o una foto/PDF del ticket.
+                                    </p>
+                                </div>
+                            )}
+                        </CardContent>
+                    </Card>
+                )}
+
                 <Card className="max-w-2xl">
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2">
@@ -72,18 +206,19 @@ export default function CreateSupplierDocument({ maxFileSizeKb }: CreateSupplier
                             Archivo de la factura
                         </CardTitle>
                         <CardDescription>
-                            El XML CFDI 4.0/3.3 es la opción más fiable. Los PDF y fotos (JPG, PNG o WebP) se leen con OCR local
-                            (Tesseract); mientras más nítida sea la imagen, mejores serán las líneas detectadas.
+                            {ocrEnabled
+                                ? 'El XML CFDI 4.0/3.3 es la opción más fiable. Los PDF y fotos (JPG, PNG o WebP) se leen con OCR local (Tesseract); mientras más nítida sea la imagen, mejores serán las líneas detectadas.'
+                                : 'La lectura de PDF y fotos está deshabilitada en este entorno (PURCHASING_TESSERACT_ENABLED=false). Solo se aceptan archivos XML CFDI.'}
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
                         <form onSubmit={submit} className="grid gap-4">
                             <div className="grid gap-2">
-                                <Label htmlFor="file">XML CFDI, PDF o foto del ticket</Label>
+                                <Label htmlFor="file">{fileLabel}</Label>
                                 <input
                                     id="file"
                                     type="file"
-                                    accept=".xml,.pdf,.jpg,.jpeg,.png,.webp,application/xml,text/xml,application/pdf,image/jpeg,image/png,image/webp"
+                                    accept={acceptedTypes}
                                     onChange={(event) => setData('file', event.target.files?.[0] ?? null)}
                                     disabled={processing}
                                     className="border-input bg-background file:bg-muted file:text-foreground flex h-10 w-full cursor-pointer rounded-md border px-3 py-1.5 text-sm file:mr-3 file:rounded file:border-0 file:px-3 file:py-1 file:text-xs file:font-medium"
@@ -92,16 +227,21 @@ export default function CreateSupplierDocument({ maxFileSizeKb }: CreateSupplier
                                     Tamaño máximo: {Number.isFinite(maxMb) ? maxMb : 10} MB.
                                 </p>
                                 <InputError message={errors.file} />
+                                <InputError message={errors.qr_payload} />
                             </div>
 
                             <div className="rounded-lg border border-dashed p-4 text-sm">
                                 <p className="font-medium">¿Qué pasa después?</p>
                                 <ol className="text-muted-foreground mt-2 list-inside list-decimal space-y-1 text-xs">
                                     <li>Se extraen proveedor (RFC), folio, fecha, conceptos e impuestos.</li>
-                                    <li>En PDF y fotos se aplica OCR local (Tesseract) para detectar el texto y las líneas.</li>
+                                    {ocrEnabled ? (
+                                        <li>En PDF y fotos se aplica OCR local (Tesseract) para detectar el texto y las líneas.</li>
+                                    ) : (
+                                        <li>La lectura de PDF y fotos está deshabilitada; solo se procesan XML CFDI.</li>
+                                    )}
                                     <li>Se intentan relacionar las líneas con tus productos por código o descripción.</li>
-                                    <li>Revisas cantidades, costos y productos antes de guardar la compra.</li>
-                                    <li>Puedes guardar la compra en borrador o confirmarla y recibirla para sumar stock.</li>
+                                    <li>Puedes crear productos nuevos desde la revisión antes de guardar la compra.</li>
+                                    <li>Guardas la compra en borrador o la confirmas y recibes para sumar stock.</li>
                                 </ol>
                             </div>
 

@@ -4,19 +4,28 @@ namespace App\Http\Controllers\Tenant;
 
 use App\Enums\SupplierDocumentSource;
 use App\Http\Requests\Tenant\ConfirmSupplierDocumentRequest;
+use App\Http\Requests\Tenant\CreateSupplierDocumentProductRequest;
 use App\Http\Requests\Tenant\StoreSupplierDocumentRequest;
+use App\Http\Requests\Tenant\StoreSupplierQrRequest;
 use App\Jobs\ProcessSupplierDocument;
+use App\Models\Category;
 use App\Models\Product;
 use App\Models\SupplierDocument;
 use App\Models\SupplierDocumentLine;
+use App\Models\Tax;
 use App\Models\Tenant;
 use App\Models\Warehouse;
+use App\Services\Purchasing\Extraction\Qr\QrCodeDecoder;
+use App\Services\Purchasing\Extraction\Qr\QrInvoicePayloadParser;
+use App\Services\Purchasing\ProductMatcher;
 use App\Services\Purchasing\SupplierDocumentManager;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SupplierDocumentController extends TenantController
@@ -52,17 +61,72 @@ class SupplierDocumentController extends TenantController
     {
         return Inertia::render('tenant/supplier-documents/create', [
             'maxFileSizeKb' => (int) config('purchasing.max_file_size_kb', 10_240),
+            'ocrEnabled' => $this->ocrEnabled(),
+            'qrEnabled' => (bool) config('purchasing.qr.enabled', true),
+            'qrData' => session('qr_scan'),
         ]);
     }
 
     public function store(StoreSupplierDocumentRequest $request, SupplierDocumentManager $manager): RedirectResponse
     {
-        $document = $manager->upload($this->tenant(), $request->user(), $request->file('file'));
+        $validated = $request->validated();
+
+        $document = $manager->upload(
+            $this->tenant(),
+            $request->user(),
+            $request->file('file'),
+            $validated['qr_payload'] ?? null,
+        );
 
         ProcessSupplierDocument::dispatch($document->id);
 
         return to_route('tenant.supplier-documents.show', $document)
             ->with('success', 'Factura subida. Revisa las líneas antes de confirmar.');
+    }
+
+    public function decodeQr(
+        StoreSupplierQrRequest $request,
+        QrCodeDecoder $decoder,
+        QrInvoicePayloadParser $parser,
+        ProductMatcher $matcher,
+    ): RedirectResponse {
+        try {
+            $payload = $decoder->decode($request->file('qr_file'));
+        } catch (RuntimeException $exception) {
+            throw ValidationException::withMessages([
+                'qr_file' => $exception->getMessage(),
+            ]);
+        }
+
+        $qr = $parser->parse($payload);
+
+        if ($qr === null) {
+            throw ValidationException::withMessages([
+                'qr_file' => 'El QR se leyó, pero no contiene datos reconocibles de una factura.',
+            ]);
+        }
+
+        $supplier = $matcher->matchSupplier($this->tenant(), $qr->supplierDocument);
+
+        return back()->with('qr_scan', array_merge($qr->toArray(), [
+            'payload' => $qr->raw,
+            'supplier_id' => $supplier?->id,
+            'supplier_name' => $supplier?->name,
+        ]));
+    }
+
+    public function storeProduct(
+        CreateSupplierDocumentProductRequest $request,
+        SupplierDocument $supplierDocument,
+        SupplierDocumentManager $manager,
+    ): RedirectResponse {
+        $validated = $request->validated();
+        $line = $supplierDocument->lines()->findOrFail($validated['line_id']);
+
+        $product = $manager->createProductForLine($supplierDocument, $line, $validated);
+
+        return to_route('tenant.supplier-documents.show', $supplierDocument)
+            ->with('success', "Producto {$product->name} creado y relacionado con la línea.");
     }
 
     public function show(SupplierDocument $supplierDocument): Response
@@ -150,6 +214,24 @@ class SupplierDocumentController extends TenantController
             'defaultWarehouseId' => $supplierDocument->warehouse_id
                 ?? $tenant->warehouses()->where('is_default', true)->value('id')
                 ?? $tenant->warehouses()->orderBy('name')->value('id'),
+            'categories' => $tenant->categories()
+                ->orderBy('name')
+                ->get(['id', 'name'])
+                ->map(fn (Category $category): array => [
+                    'id' => $category->id,
+                    'name' => $category->name,
+                ]),
+            'taxes' => $tenant->taxes()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(['id', 'name', 'rate', 'is_included'])
+                ->map(fn (Tax $tax): array => [
+                    'id' => $tax->id,
+                    'name' => $tax->name,
+                    'rate' => $tax->rate,
+                    'is_included' => (bool) $tax->is_included,
+                ]),
+            'units' => config('catalog.units', []),
             'today' => now()->toDateString(),
         ]);
     }
@@ -224,5 +306,16 @@ class SupplierDocumentController extends TenantController
                 'id' => $supplier->id,
                 'name' => $supplier->name,
             ]);
+    }
+
+    private function ocrEnabled(): bool
+    {
+        foreach (['tesseract', 'cloud_ocr', 'ai_vision'] as $driver) {
+            if ((bool) config("purchasing.extractors.{$driver}.enabled", false)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

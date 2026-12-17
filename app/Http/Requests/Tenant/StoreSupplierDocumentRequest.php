@@ -37,9 +37,16 @@ class StoreSupplierDocumentRequest extends FormRequest
 
                     if (! in_array($extension, ['xml', 'pdf', 'jpg', 'jpeg', 'png', 'webp'], true)) {
                         $fail('Formato no soportado. Sube un XML CFDI, un PDF o una foto (JPG, PNG o WebP).');
+
+                        return;
+                    }
+
+                    if ($extension !== 'xml' && ! $this->ocrEnabled()) {
+                        $fail('La lectura de PDF y fotos está deshabilitada en este entorno. Habilita PURCHASING_TESSERACT_ENABLED=true o sube un XML CFDI.');
                     }
                 },
             ],
+            'qr_payload' => ['nullable', 'string', 'max:4000'],
         ];
     }
 
@@ -53,5 +60,16 @@ class StoreSupplierDocumentRequest extends FormRequest
             'file.file' => 'El archivo de la factura no es válido.',
             'file.max' => 'El archivo supera el tamaño máximo permitido.',
         ];
+    }
+
+    private function ocrEnabled(): bool
+    {
+        foreach (['tesseract', 'cloud_ocr', 'ai_vision'] as $driver) {
+            if ((bool) config("purchasing.extractors.{$driver}.enabled", false)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

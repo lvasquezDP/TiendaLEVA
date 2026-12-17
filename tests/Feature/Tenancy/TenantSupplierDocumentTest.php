@@ -403,6 +403,14 @@ class TenantSupplierDocumentTest extends TestCase
         $this->get(route('tenant.supplier-documents.show', $otherDocument))->assertNotFound();
         $this->get(route('tenant.supplier-documents.file', $otherDocument))->assertNotFound();
         $this->get(route('tenant.supplier-documents.preview', $otherDocument))->assertNotFound();
+        $this->post(route('tenant.supplier-documents.products.store', $otherDocument), [
+            'line_id' => 1,
+            'name' => 'Producto ajeno',
+            'sku' => 'AJENO-QR',
+            'unit' => 'unit',
+            'price' => '10',
+            'cost' => '5',
+        ])->assertNotFound();
         $this->post(route('tenant.supplier-documents.confirm', $otherDocument), [
             'supplier_id' => $this->supplier->id,
             'warehouse_id' => $this->warehouse->id,
@@ -661,6 +669,214 @@ class TenantSupplierDocumentTest extends TestCase
         $this->assertSame(0, $document->lines()->count());
     }
 
+    public function test_qr_scan_decodes_sat_payload_and_prefills_supplier_and_header(): void
+    {
+        $payload = 'https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx'
+            .'?id=11111111-2222-3333-4444-555555555555&re=AAA010101AAA&rr=BBB010101BBB&tt=232.00&fe=abc123';
+
+        $fake = $this->fakeOcr(function (array $command) use ($payload): ProcessResult {
+            if (basename($command[0]) === 'zbarimg') {
+                return new ProcessResult(true, 0, $payload."\n");
+            }
+
+            return new ProcessResult(false, 1, '', 'Comando inesperado');
+        });
+
+        $response = $this->from(route('tenant.supplier-documents.create'))
+            ->post(route('tenant.supplier-documents.qr'), [
+                'qr_file' => UploadedFile::fake()->createWithContent('qr.png', 'imagen-qr'),
+            ]);
+
+        $response->assertRedirect(route('tenant.supplier-documents.create'));
+        $response->assertSessionHas('qr_scan');
+
+        $qrScan = session('qr_scan');
+
+        $this->assertSame($payload, $qrScan['payload']);
+        $this->assertSame('11111111-2222-3333-4444-555555555555', $qrScan['uuid']);
+        $this->assertSame('AAA010101AAA', $qrScan['supplier_document']);
+        $this->assertEquals(232, $qrScan['total']);
+        $this->assertSame($this->supplier->id, $qrScan['supplier_id']);
+        $this->assertSame($this->supplier->name, $qrScan['supplier_name']);
+        $this->assertSame('zbarimg', basename($fake->commands[0][0]));
+        $this->assertContains('--raw', $fake->commands[0]);
+
+        $this->get(route('tenant.supplier-documents.create'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('tenant/supplier-documents/create')
+                ->where('qrData.uuid', '11111111-2222-3333-4444-555555555555')
+                ->where('qrData.supplier_name', $this->supplier->name)
+                ->where('ocrEnabled', true)
+                ->where('qrEnabled', true));
+    }
+
+    public function test_qr_decode_failure_returns_validation_error(): void
+    {
+        $this->fakeOcr(fn (array $command): ProcessResult => new ProcessResult(false, 4, '', 'no QR found'));
+
+        $this->from(route('tenant.supplier-documents.create'))
+            ->post(route('tenant.supplier-documents.qr'), [
+                'qr_file' => UploadedFile::fake()->createWithContent('qr.png', 'sin-qr'),
+            ])
+            ->assertRedirect(route('tenant.supplier-documents.create'))
+            ->assertSessionHasErrors('qr_file');
+    }
+
+    public function test_uploading_image_with_qr_payload_uses_qr_header_when_ocr_does_not_detect_it(): void
+    {
+        $text = implode("\n", [
+            'PROVEEDOR PRUEBA SA',
+            '2 x Café molido 500g $100.00 $200.00',
+            'IVA 16% $32.00',
+            'Total $232.00',
+        ]);
+
+        $this->fakeOcr(fn (array $command): ProcessResult => new ProcessResult(true, 0, $text));
+
+        $payload = 'https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx'
+            .'?id=11111111-2222-3333-4444-555555555555&re=AAA010101AAA&rr=BBB010101BBB&tt=232.00&fe=abc123';
+
+        $document = $this->uploadDocument('ticket.png', 'foto-falsa', $payload);
+
+        $this->assertSame(SupplierDocumentStatus::Review, $document->status);
+        $this->assertSame($this->supplier->id, $document->supplier_id);
+        $this->assertSame('11111111-2222-3333-4444-555555555555', $document->document_number);
+        $this->assertSame('MXN', $document->currency);
+        $this->assertNull($document->purchased_at);
+        $this->assertEquals(232, $document->extracted_data['total']);
+        $this->assertSame('11111111-2222-3333-4444-555555555555', $document->extracted_data['meta']['qr']['uuid']);
+        $this->assertSame('AAA010101AAA', $document->extracted_data['meta']['qr']['supplier_document']);
+        $this->assertSame(1, $document->lines->count());
+    }
+
+    public function test_tesseract_integration_can_be_disabled_from_config(): void
+    {
+        config(['purchasing.extractors.tesseract.enabled' => false]);
+
+        $this->post(route('tenant.supplier-documents.store'), [
+            'file' => UploadedFile::fake()->createWithContent('ticket.png', 'foto-falsa'),
+        ])->assertSessionHasErrors('file');
+
+        $this->assertDatabaseCount('supplier_documents', 0);
+
+        $this->get(route('tenant.supplier-documents.create'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('tenant/supplier-documents/create')
+                ->where('ocrEnabled', false)
+                ->where('qrEnabled', true));
+
+        $document = $this->uploadXml($this->cfdi());
+
+        $this->assertSame(SupplierDocumentStatus::Review, $document->status);
+    }
+
+    public function test_creating_product_from_review_line_relates_it_without_moving_stock(): void
+    {
+        $category = $this->tenant->categories()->create([
+            'name' => 'Bebidas',
+            'is_active' => true,
+        ]);
+        $tax = $this->tenant->taxes()->firstOrFail();
+        $document = $this->uploadXml($this->cfdi());
+        $line = $document->lines->firstOrFail();
+
+        $this->post(route('tenant.supplier-documents.products.store', $document), [
+            'line_id' => $line->id,
+            'name' => 'Café nuevo',
+            'sku' => 'CAF-NEW',
+            'barcode' => '7509999999999',
+            'category_id' => $category->id,
+            'tax_id' => $tax->id,
+            'description' => 'Producto creado desde factura',
+            'unit' => 'unit',
+            'price' => '120',
+            'cost' => '90',
+            'track_stock' => true,
+            'is_active' => true,
+        ])->assertRedirect(route('tenant.supplier-documents.show', $document))
+            ->assertSessionHas('success');
+
+        $product = $this->tenant->products()->where('sku', 'CAF-NEW')->firstOrFail();
+
+        $this->assertSame('Café nuevo', $product->name);
+        $this->assertSame('7509999999999', $product->barcode);
+        $this->assertSame($category->id, $product->category_id);
+        $this->assertSame($tax->id, $product->tax_id);
+        $this->assertTrue($product->track_stock);
+        $this->assertEquals(120, (float) $product->price);
+        $this->assertEquals(90, (float) $product->cost);
+
+        $line->refresh();
+
+        $this->assertSame($product->id, $line->product_id);
+        $this->assertSame('manual', $line->match_type);
+        $this->assertEquals(100, (float) $line->match_confidence);
+
+        $this->assertSame(0, Stock::query()->count());
+        $this->assertSame(0, StockMovement::query()->count());
+
+        $this->get(route('tenant.supplier-documents.show', $document))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('tenant/supplier-documents/show')
+                ->has('categories', 1)
+                ->has('taxes', 1)
+                ->where('document.lines.0.product_id', $product->id));
+    }
+
+    public function test_creating_product_from_review_rejects_duplicate_sku_and_cross_tenant_references(): void
+    {
+        $other = Tenant::factory()->create();
+        app(TenantProvisioner::class)->provision($other);
+        $otherCategory = $other->categories()->create(['name' => 'Categoría ajena', 'is_active' => true]);
+        $otherTax = $other->taxes()->create([
+            'name' => 'IVA ajeno',
+            'rate' => 16,
+            'is_included' => false,
+            'is_active' => true,
+        ]);
+
+        $document = $this->uploadXml($this->cfdi());
+        $line = $document->lines->firstOrFail();
+
+        $this->post(route('tenant.supplier-documents.products.store', $document), [
+            'line_id' => $line->id,
+            'name' => 'Producto duplicado',
+            'sku' => 'CAF-001',
+            'barcode' => '7501234567890',
+            'category_id' => $otherCategory->id,
+            'tax_id' => $otherTax->id,
+            'unit' => 'unit',
+            'price' => '10',
+            'cost' => '5',
+        ])->assertSessionHasErrors(['sku', 'barcode', 'category_id', 'tax_id']);
+
+        $this->assertSame(1, $this->tenant->products()->count());
+        $this->assertSame($this->product->id, $line->fresh()->product_id);
+    }
+
+    public function test_creating_product_from_review_requires_document_in_review(): void
+    {
+        $document = $this->uploadXml($this->cfdi());
+        $line = $document->lines->firstOrFail();
+
+        $this->post(route('tenant.supplier-documents.confirm', $document), $this->confirmPayload($document))
+            ->assertRedirect();
+
+        $this->post(route('tenant.supplier-documents.products.store', $document), [
+            'line_id' => $line->id,
+            'name' => 'Producto tarde',
+            'sku' => 'TARDE-1',
+            'unit' => 'unit',
+            'price' => '10',
+            'cost' => '5',
+        ])->assertSessionHasErrors('document');
+
+        $this->assertFalse($this->tenant->products()->where('sku', 'TARDE-1')->exists());
+    }
+
     /**
      * @param  callable(array<int, string>, int): ProcessResult  $handler
      */
@@ -672,11 +888,17 @@ class TenantSupplierDocumentTest extends TestCase
         return $fake;
     }
 
-    private function uploadDocument(string $name, string $contents): SupplierDocument
+    private function uploadDocument(string $name, string $contents, ?string $qrPayload = null): SupplierDocument
     {
-        $response = $this->post(route('tenant.supplier-documents.store'), [
+        $payload = [
             'file' => UploadedFile::fake()->createWithContent($name, $contents),
-        ]);
+        ];
+
+        if ($qrPayload !== null) {
+            $payload['qr_payload'] = $qrPayload;
+        }
+
+        $response = $this->post(route('tenant.supplier-documents.store'), $payload);
 
         $document = SupplierDocument::query()
             ->withoutGlobalScope('tenant')

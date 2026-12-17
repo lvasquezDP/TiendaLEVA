@@ -34,10 +34,12 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::get('supplier-documents', [SupplierDocumentController::class, 'index'])->name('supplier-documents.index');
         Route::get('supplier-documents/create', [SupplierDocumentController::class, 'create'])->name('supplier-documents.create');
         Route::post('supplier-documents', [SupplierDocumentController::class, 'store'])->name('supplier-documents.store');
+        Route::post('supplier-documents/qr', [SupplierDocumentController::class, 'decodeQr'])->name('supplier-documents.qr');
         Route::get('supplier-documents/{supplierDocument}', [SupplierDocumentController::class, 'show'])->name('supplier-documents.show');
         Route::get('supplier-documents/{supplierDocument}/file', [SupplierDocumentController::class, 'file'])->name('supplier-documents.file');
         Route::get('supplier-documents/{supplierDocument}/preview', [SupplierDocumentController::class, 'preview'])->name('supplier-documents.preview');
         Route::post('supplier-documents/{supplierDocument}/confirm', [SupplierDocumentController::class, 'confirm'])->name('supplier-documents.confirm');
+        Route::post('supplier-documents/{supplierDocument}/products', [SupplierDocumentController::class, 'storeProduct'])->name('supplier-documents.products.store');
 
         Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');
         Route::post('inventory/adjustments', [InventoryController::class, 'adjust'])->name('inventory.adjust');

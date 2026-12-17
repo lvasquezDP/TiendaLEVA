@@ -2,13 +2,14 @@ import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileText, Loader2, Save, Upload } from 'lucide-react';
-import { useEffect } from 'react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileText, Loader2, Plus, Save, Upload } from 'lucide-react';
+import { FormEventHandler, useEffect, useState } from 'react';
 
 interface DocumentLine {
     id: number;
@@ -82,12 +83,27 @@ interface ProductOption {
     tax_included: boolean;
 }
 
+interface CategoryOption {
+    id: number;
+    name: string;
+}
+
+interface TaxOption {
+    id: number;
+    name: string;
+    rate: string;
+    is_included: boolean;
+}
+
 interface ShowSupplierDocumentProps {
     document: SupplierDocumentData;
     suppliers: SupplierOption[];
     warehouses: WarehouseOption[];
     products: ProductOption[];
     defaultWarehouseId: number | null;
+    categories: CategoryOption[];
+    taxes: TaxOption[];
+    units: Record<string, string>;
     today: string;
 }
 
@@ -111,6 +127,21 @@ interface ConfirmForm {
     notes: string;
     receive: boolean;
     items: LineForm[];
+}
+
+interface CreateProductForm {
+    [key: string]: string | boolean;
+    line_id: string;
+    name: string;
+    sku: string;
+    barcode: string;
+    category_id: string;
+    tax_id: string;
+    unit: string;
+    price: string;
+    cost: string;
+    track_stock: boolean;
+    is_active: boolean;
 }
 
 interface TenantSharedData {
@@ -174,17 +205,34 @@ function matchLabel(line: DocumentLine, selectedProductId: string): { label: str
     }
 }
 
+function extractorLabel(extractor: string | null): string {
+    switch (extractor) {
+        case 'tesseract':
+            return 'Lectura OCR local';
+        case 'cloud_ocr':
+            return 'Lectura OCR en la nube';
+        case 'ai_vision':
+            return 'Lectura con IA multimodal';
+        default:
+            return 'Factura';
+    }
+}
+
 export default function ShowSupplierDocument({
     document,
     suppliers,
     warehouses,
     products,
     defaultWarehouseId,
+    categories,
+    taxes,
+    units,
     today,
 }: ShowSupplierDocumentProps) {
     const { tenant } = usePage<TenantSharedData>().props;
     const isProcessing = document.status === 'uploaded' || document.status === 'processing';
     const isReview = document.status === 'review';
+    const [creatingLine, setCreatingLine] = useState<DocumentLine | null>(null);
 
     const money = new Intl.NumberFormat('es', {
         style: 'currency',
@@ -416,11 +464,9 @@ export default function ShowSupplierDocument({
                                     <CardDescription>
                                         {document.extracted.version
                                             ? `CFDI ${document.extracted.version}`
-                                            : document.extracted.extractor === 'tesseract'
-                                              ? 'Lectura OCR local'
-                                              : 'Factura'}
+                                            : extractorLabel(document.extracted.extractor)}
                                         {document.extracted.uuid ? ` · UUID ${document.extracted.uuid}` : ''}
-                                        {document.extracted.extractor === 'tesseract'
+                                        {document.extracted.extractor !== null && document.extracted.extractor !== 'cfdi'
                                             ? ' · Verifica cantidades, costos e impuestos con el archivo original.'
                                             : ''}
                                     </CardDescription>
@@ -605,6 +651,17 @@ export default function ShowSupplierDocument({
                                                                 ))}
                                                             </select>
                                                             {productError && <p className="text-destructive mt-1 text-xs">{productError}</p>}
+                                                            <Button
+                                                                type="button"
+                                                                variant="link"
+                                                                size="sm"
+                                                                className="mt-1 h-auto px-0 text-xs"
+                                                                disabled={processing || item.ignored || !original}
+                                                                onClick={() => original && setCreatingLine(original)}
+                                                            >
+                                                                <Plus className="size-3" />
+                                                                Crear producto nuevo
+                                                            </Button>
                                                         </td>
                                                         <td className="w-28 px-2 py-3">
                                                             <Input
@@ -710,7 +767,239 @@ export default function ShowSupplierDocument({
                         </div>
                     </form>
                 )}
+
+                {creatingLine && (
+                    <CreateProductDialog
+                        documentId={document.id}
+                        line={creatingLine}
+                        products={products}
+                        categories={categories}
+                        taxes={taxes}
+                        units={units}
+                        onClose={() => setCreatingLine(null)}
+                    />
+                )}
             </div>
         </TenantLayout>
+    );
+}
+
+interface CreateProductDialogProps {
+    documentId: number;
+    line: DocumentLine;
+    products: ProductOption[];
+    categories: CategoryOption[];
+    taxes: TaxOption[];
+    units: Record<string, string>;
+    onClose: () => void;
+}
+
+function CreateProductDialog({ documentId, line, products, categories, taxes, units, onClose }: CreateProductDialogProps) {
+    const code = line.code?.trim() ?? '';
+    const looksLikeBarcode = /^\d{8,14}$/.test(code);
+    const codeAlreadyUsedAsSku = code !== '' && products.some((product) => product.sku.toLowerCase() === code.toLowerCase());
+    const matchingTax = taxes.find(
+        (tax) => Math.abs(Number(tax.rate) - Number(line.tax_rate ?? 0)) < 0.01 && Boolean(tax.is_included) === Boolean(line.tax_included),
+    );
+    const unitKeys = Object.keys(units ?? {});
+    const defaultUnit = unitKeys.includes('unit') ? 'unit' : (unitKeys[0] ?? 'unit');
+
+    const { data, setData, post, processing, errors } = useForm<CreateProductForm>({
+        line_id: String(line.id),
+        name: line.description ?? '',
+        sku: !looksLikeBarcode && !codeAlreadyUsedAsSku ? code : '',
+        barcode: looksLikeBarcode ? code : '',
+        category_id: '',
+        tax_id: matchingTax ? String(matchingTax.id) : '',
+        unit: defaultUnit,
+        price: line.unit_cost ?? '0',
+        cost: line.unit_cost ?? '0',
+        track_stock: true,
+        is_active: true,
+    });
+
+    const submit: FormEventHandler = (event) => {
+        event.preventDefault();
+        post(route('tenant.supplier-documents.products.store', documentId), {
+            preserveScroll: true,
+            onSuccess: () => onClose(),
+        });
+    };
+
+    return (
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!open) {
+                    onClose();
+                }
+            }}
+        >
+            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+                <DialogHeader>
+                    <DialogTitle>Crear producto para la línea #{line.line_number}</DialogTitle>
+                    <DialogDescription>
+                        Se creará en tu catálogo sin stock inicial; al recibir la compra se sumará al almacén seleccionado.
+                    </DialogDescription>
+                </DialogHeader>
+
+                <form onSubmit={submit} className="grid gap-4">
+                    <InputError message={errors.line_id} />
+                    <InputError message={errors.document} />
+
+                    <div className="grid gap-2">
+                        <Label htmlFor="new_product_name">Nombre</Label>
+                        <Input
+                            id="new_product_name"
+                            value={data.name}
+                            onChange={(event) => setData('name', event.target.value)}
+                            disabled={processing}
+                            maxLength={255}
+                        />
+                        <InputError message={errors.name} />
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="grid gap-2">
+                            <Label htmlFor="new_product_sku">SKU</Label>
+                            <Input
+                                id="new_product_sku"
+                                value={data.sku}
+                                onChange={(event) => setData('sku', event.target.value)}
+                                disabled={processing}
+                                maxLength={80}
+                            />
+                            <InputError message={errors.sku} />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="new_product_barcode">Código de barras</Label>
+                            <Input
+                                id="new_product_barcode"
+                                value={data.barcode}
+                                onChange={(event) => setData('barcode', event.target.value)}
+                                disabled={processing}
+                                maxLength={80}
+                            />
+                            <InputError message={errors.barcode} />
+                        </div>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-3">
+                        <div className="grid gap-2">
+                            <Label htmlFor="new_product_category">Categoría</Label>
+                            <select
+                                id="new_product_category"
+                                value={data.category_id}
+                                onChange={(event) => setData('category_id', event.target.value)}
+                                disabled={processing}
+                                className={selectClassName}
+                            >
+                                <option value="">Sin categoría</option>
+                                {categories.map((category) => (
+                                    <option key={category.id} value={String(category.id)}>
+                                        {category.name}
+                                    </option>
+                                ))}
+                            </select>
+                            <InputError message={errors.category_id} />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="new_product_tax">Impuesto</Label>
+                            <select
+                                id="new_product_tax"
+                                value={data.tax_id}
+                                onChange={(event) => setData('tax_id', event.target.value)}
+                                disabled={processing}
+                                className={selectClassName}
+                            >
+                                <option value="">Sin impuesto</option>
+                                {taxes.map((tax) => (
+                                    <option key={tax.id} value={String(tax.id)}>
+                                        {tax.name}
+                                    </option>
+                                ))}
+                            </select>
+                            <InputError message={errors.tax_id} />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="new_product_unit">Unidad</Label>
+                            <select
+                                id="new_product_unit"
+                                value={data.unit}
+                                onChange={(event) => setData('unit', event.target.value)}
+                                disabled={processing}
+                                className={selectClassName}
+                            >
+                                {Object.entries(units ?? {}).map(([value, label]) => (
+                                    <option key={value} value={value}>
+                                        {label}
+                                    </option>
+                                ))}
+                            </select>
+                            <InputError message={errors.unit} />
+                        </div>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="grid gap-2">
+                            <Label htmlFor="new_product_price">Precio de venta</Label>
+                            <Input
+                                id="new_product_price"
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={data.price}
+                                onChange={(event) => setData('price', event.target.value)}
+                                disabled={processing}
+                            />
+                            <InputError message={errors.price} />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="new_product_cost">Costo</Label>
+                            <Input
+                                id="new_product_cost"
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={data.cost}
+                                onChange={(event) => setData('cost', event.target.value)}
+                                disabled={processing}
+                            />
+                            <InputError message={errors.cost} />
+                        </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-4">
+                        <label className="flex items-center gap-2 text-sm">
+                            <input
+                                type="checkbox"
+                                checked={data.track_stock}
+                                onChange={(event) => setData('track_stock', event.target.checked)}
+                                disabled={processing}
+                            />
+                            Controlar stock
+                        </label>
+                        <label className="flex items-center gap-2 text-sm">
+                            <input
+                                type="checkbox"
+                                checked={data.is_active}
+                                onChange={(event) => setData('is_active', event.target.checked)}
+                                disabled={processing}
+                            />
+                            Producto activo
+                        </label>
+                    </div>
+
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={onClose} disabled={processing}>
+                            Cancelar
+                        </Button>
+                        <Button type="submit" disabled={processing}>
+                            {processing ? 'Creando...' : 'Crear y relacionar'}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
     );
 }

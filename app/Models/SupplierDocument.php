@@ -33,6 +33,7 @@ class SupplierDocument extends Model
         'currency',
         'extracted_data',
         'raw_text',
+        'qr_payload',
         'error_message',
         'processed_at',
     ];

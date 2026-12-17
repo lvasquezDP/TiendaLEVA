@@ -20,9 +20,10 @@ suscripciones y métricas.
 
 **Estado general:** Fase 0 completada. Fase 1 casi completa (falta cobro automático). Fase 2 en
 curso: catálogo, inventario y compras operativos (incluye edición de borradores, deduplicación de
-documentos y lectura de facturas de proveedor en México: XML CFDI en Tanda 1A y PDF/fotos con
-Tesseract local en Tanda 1B); faltan QR, OCR en la nube/IA, importación de catálogo y contrato de
-sincronización. POS, reportes, empleados, chat y producción siguen pendientes.
+documentos y lectura de facturas de proveedor en México: XML CFDI en Tanda 1A, PDF/fotos con
+Tesseract local en Tanda 1B y QR + creación de producto en revisión + drivers nube/IA configurables
+en Tanda 1C); faltan validación con documentos reales/credenciales externas, importación de
+catálogo y contrato de sincronización. POS, reportes, empleados, chat y producción siguen pendientes.
 
 ---
 
@@ -244,15 +245,35 @@ tenant y se gestionan en `/app/locations`.
       (cantidad, descripción/código, costo), impuesto y totales; el texto crudo se guarda en
       `supplier_documents.raw_text`. Si no detecta líneas, marca el documento como `failed` con
       mensaje en español para subir una imagen más nítida.
-- [x] Dockerfile con `poppler-utils`, `tesseract-ocr`, `tesseract-ocr-eng` y `tesseract-ocr-spa`;
-      worker de Docker con `--timeout=180`. Los tests usan `FakeOcrProcessRunner` (no requieren
-      binarios instalados).
+- [x] Dockerfile con `poppler-utils`, `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-spa` y
+      `zbar-tools`; worker de Docker con `--timeout=180`. Los tests usan `FakeOcrProcessRunner`
+      (no requieren binarios instalados).
+- [x] La integración local se controla desde `.env`: `PURCHASING_TESSERACT_ENABLED=true|false` y
+      `PURCHASING_QR_ENABLED=true|false`. Si todos los motores OCR están apagados, la subida de
+      PDF/fotos se rechaza con mensaje claro y solo se aceptan XML CFDI; la página de subida oculta
+      PDF/fotos y el QR según corresponda. Valores documentados en `.env.example` (también en `.env`).
 - [x] Vista previa del archivo original en la revisión (y en estado fallido): ruta autenticada
       `/app/supplier-documents/{id}/preview` inline solo para PDF/imágenes, con Content-Type seguro
       y `X-Content-Type-Options: nosniff`; el tenant no puede acceder a archivos de otro tenant.
-- [ ] OCR en la nube (`CloudOcrExtractor`) e IA multimodal (`AiVisionExtractor`): stubs creados y
-      deshabilitados en `config/purchasing.php` para integrarlos uno por uno.
-- [~] Lectura de QR desde cámara/foto y creación de producto directamente desde la revisión.
+- [x] Lectura de QR desde cámara/foto (Tanda 1C): `/app/supplier-documents/qr` recibe una foto del QR,
+      la decodifica con `zbarimg` vía `ProcessRunner` (`QrCodeDecoder`) y
+      `QrInvoicePayloadParser` extrae UUID, RFC emisor/receptor, total y moneda de la URL SAT;
+      relaciona el proveedor por RFC y la muestra en la pantalla de subida. El `qr_payload` se
+      adjunta a la próxima factura (`supplier_documents.qr_payload`) y completa RFC proveedor,
+      número de documento, moneda o total cuando el extractor no los detectó. El QR estándar
+      mexicano no trae conceptos, así que las líneas siguen requiriendo XML/PDF/foto.
+- [~] Descarga automática de XML desde una URL del QR: no implementada para evitar SSRF; el flujo
+      actual usa el QR para cabecera y pide subir el XML o una foto/PDF del ticket.
+- [x] Creación de producto desde la revisión: diálogo por línea que crea el producto tenant con
+      validación de SKU/código de barras/categoría/impuesto, relaciones contra la tienda activa y lo
+      vincula a la línea como match manual (`SupplierDocumentManager::createProductForLine`). No
+      crea stock inicial ni movimientos; el stock entra solo al recibir la compra.
+- [x] Drivers en la nube/IA implementados y deshabilitados por defecto: `CloudOcrExtractor` llama a
+      Google Cloud Vision (`DOCUMENT_TEXT_DETECTION`, `PURCHASING_CLOUD_OCR_*`) y
+      `AiVisionExtractor` llama a un endpoint compatible con OpenAI Chat Completions con imagen o
+      archivo PDF (`PURCHASING_AI_VISION_*`, modelo y URL base configurables). Ambos reutilizan
+      `OcrInvoiceTextParser` y se prueban con `Http::fake`; requieren credenciales y validación con
+      un proveedor real.
 - [~] Adjuntos de factura y conciliación avanzada (XML/PDF/imagen original queda guardado,
       descargable y previsualizable solo para el tenant; falta conciliación automática de
       diferencias/notas de crédito).
@@ -333,8 +354,10 @@ tenant y se gestionan en `/app/locations`.
 ## 5. Pendientes transversales
 
 - [ ] Cobros automáticos (Stripe/MercadoPago), webhooks e invoices.
-- [~] Lectura de facturas/tickets de proveedor: XML CFDI (México) y OCR local con Tesseract
-      (PDF/fotos) hechos; faltan motores nube/IA y QR.
+- [~] Lectura de facturas/tickets de proveedor: XML CFDI (México), OCR local con Tesseract
+      (PDF/fotos), QR + prellenado de cabecera, creación de producto en revisión y drivers nube/IA
+      (deshabilitados por defecto) hechos; faltan credenciales/pruebas reales de proveedores
+      externos y descarga automática de XML desde QR.
 - [ ] Importación y limpieza del catálogo anterior.
 - [ ] Catálogo maestro opcional y enriquecimiento por código de barras.
 - [ ] Contrato de sincronización para POS offline.
@@ -343,7 +366,7 @@ tenant y se gestionan en `/app/locations`.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 123 tests / 963 assertions al cierre de esta actualización.
+- [~] Tests: 134 tests / 1107 assertions al cierre de esta actualización.
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.
 
@@ -371,6 +394,12 @@ tenant y se gestionan en `/app/locations`.
     sus tests inyectan un runner falso.
 13. Las vistas previas inline de archivos de proveedor solo se sirven para PDF/imágenes con
     extensiones permitidas, autenticadas y aisladas por tenant; el resto se descarga.
+14. Las herramientas locales de OCR/QR se controlan con `PURCHASING_TESSERACT_ENABLED` y
+    `PURCHASING_QR_ENABLED`; los drivers en la nube/IA (`PURCHASING_CLOUD_OCR_ENABLED`,
+    `PURCHASING_AI_VISION_ENABLED`) están deshabilitados por defecto y sus credenciales viven en
+    `.env`. El QR también se ejecuta por `ProcessRunner` y nunca se descarga una URL arbitraria.
+15. Crear producto desde la revisión solo crea la ficha del catálogo (sin stock ni movimientos);
+    la entrada de inventario sigue ocurriendo únicamente al recibir la compra.
 
 ---
 
@@ -381,9 +410,11 @@ tenant y se gestionan en `/app/locations`.
 - **Variantes:** se dejaron fuera en v1; decidir cuándo agregar talla/color.
 - **Catálogo maestro:** se acordó “productos por tienda + maestro compartido opcional”; falta
   construir el maestro y el importador.
-- **Facturas de proveedor:** México con CFDI 4.0/3.3 XML y Tesseract local (Tandas 1A y 1B
-  hechas); falta decidir proveedor para OCR en la nube/IA multimodal y el flujo de QR cuando se
-  integren.
+- **Facturas de proveedor:** México con CFDI 4.0/3.3 XML, Tesseract local, QR/de cabecera y
+  creación de producto en revisión (Tandas 1A, 1B y 1C hechas). Los drivers nube/IA están
+  implementados pero deshabilitados por defecto: falta decidir proveedor/credenciales definitivos y
+  validarlos con documentos reales; la descarga automática de XML desde el QR queda descartada por
+  ahora por seguridad (SSRF).
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
 - **POS offline:** definir hardware (PC/tablet), impresión y política de sobreventa.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
@@ -414,8 +445,9 @@ tenant y se gestionan en `/app/locations`.
 
 ## 9. Próximo paso recomendado
 
-1. Continuar facturas de proveedor con la Tanda 1C: QR desde cámara/foto, creación de producto
-   desde la revisión y drivers de OCR en la nube/IA multimodal.
+1. Validar el flujo de facturas de proveedor con XML, PDF, fotos y QR reales de México (OCR local,
+   QR y, si se van a usar, drivers nube/IA con credenciales) y ajustar las heurísticas del parser o
+   la UI si hace falta.
 2. Importar el catálogo anterior con un asistente de revisión (CSV con validación y duplicados).
 3. Definir el contrato de sincronización (UUIDs, cursor `updated_at`, tombstones, `pull` de
    catálogo/stock) antes de crear las tablas de ventas.

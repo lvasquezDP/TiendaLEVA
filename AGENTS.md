@@ -7,10 +7,11 @@ emails, and initial store settings. **Phase 2 has started**: branches/warehouses
 provisioning, a tenant workspace under `/app`, a catalog (categories, taxes, products with
 SKU/barcode and initial stock), inventory (adjustments, transfers, low-stock alerts, movement
 history), and suppliers/purchases (draft, receive into stock, cancel). Supplier invoice reading
-Tandas 1A and 1B are done for Mexican CFDI XML plus PDF/photos via local Tesseract OCR (extraction,
-product matching, original preview, human review, confirm as draft or receive); QR and cloud/AI
-extractors remain. Remaining: catalog import, sync contract, sales/POS, online payments and
-webhooks. `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
+Tandas 1A, 1B and 1C are done for Mexican CFDI XML, PDF/photos via local Tesseract OCR, QR header
+prefill/preview/review, product creation from review, and optional cloud/AI drivers (disabled by
+default). Remaining: real-document validation/credentials, catalog import, sync contract, sales/POS,
+online payments and webhooks. `README.md` is the architecture/roadmap reference; keep it in sync when
+changing design.
 
 ## Commands
 
@@ -90,18 +91,28 @@ fail with `Vite manifest not found`.
   tenant-owned and orchestrated by `App\Services\Purchasing\SupplierDocumentManager` (private disk,
   `ProcessSupplierDocument` job under `TenantContext`, review status, confirm). Extractors implement
   `InvoiceExtractor` and are enabled in `config/purchasing.php`: `CfdiXmlExtractor` and
-  `TesseractOcrExtractor` are active; `CloudOcrExtractor` and `AiVisionExtractor` are
-  stubs/disabled. Local OCR runs `pdftotext`/`pdftoppm`/`tesseract` through
+  `TesseractOcrExtractor` are active by default; `TesseractOcrExtractor` is toggled from `.env` with
+  `PURCHASING_TESSERACT_ENABLED=false` (alongside `PURCHASING_QR_ENABLED` for local QR) so a machine
+  without Tesseract/poppler/zbarimg rejects PDF/photos/QR clearly and still accepts XML CFDI.
+  `CloudOcrExtractor` (Google Vision, `PURCHASING_CLOUD_OCR_*`) and `AiVisionExtractor`
+  (OpenAI-compatible chat completions, `PURCHASING_AI_VISION_*`) are implemented but disabled by
+  default; they parse text with `OcrInvoiceTextParser` and are tested with `Http::fake`.
+  Local OCR runs `pdftotext`/`pdftoppm`/`tesseract` through
   `Extraction\Ocr\ProcessRunner` with array arguments (never a shell string), stores raw text in
   `supplier_documents.raw_text`, and tests swap in `Tests\Support\FakeOcrProcessRunner`. The
-  Dockerfile installs poppler + Tesseract (`spa+eng`), and the compose queue timeout is 180.
-  Confirming creates the purchase through `PurchaseManager` and optionally calls the same receive
-  path; never mutate stock in the importer. A confirmed document cannot be confirmed twice.
+  Dockerfile installs poppler + Tesseract (`spa+eng`) + `zbar-tools`, and the compose queue timeout is
+  180. QR photos are decoded by `QrCodeDecoder` (`zbarimg`) and parsed by `QrInvoicePayloadParser`;
+  their `qr_payload` is stored on the next upload and fills supplier RFC/document number/currency/
+  total when the extractor misses them. Confirming creates the purchase through `PurchaseManager`
+  and optionally calls the same receive path; never mutate stock in the importer. A confirmed
+  document cannot be confirmed twice.
 - Supplier documents are exposed at `/app/supplier-documents` with pages under
   `resources/js/pages/tenant/supplier-documents`; uploads accept XML CFDI, PDF or JPG/PNG/WebP
-  (10 MB max). The original file is downloadable by tenant members only; inline preview
-  (`/app/supplier-documents/{id}/preview`) is restricted to PDF/images with safe Content-Type and
-  `nosniff`.
+  (10 MB max) plus optional QR photo. The review page can create a tenant product from a line via
+  `SupplierDocumentManager::createProductForLine` (validates tenant refs/SKU/barcode, sets the line
+  match manual, creates no stock/movements; no `StockManager` call). The original file is
+  downloadable by tenant members only; inline preview (`/app/supplier-documents/{id}/preview`) is
+  restricted to PDF/images with safe Content-Type and `nosniff`.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -139,7 +150,8 @@ fail with `Vite manifest not found`.
   purchases share `components/tenant/purchase-form.tsx`, are created/edited as drafts and received
   from the show page.
 - Supplier invoice pages live in `pages/tenant/supplier-documents/` (`index`, `create`, `show`);
-  the review page shows an inline PDF/image preview of the original and uses `useForm`
+  the create page has optional QR scan (uses `ocrEnabled`/`qrEnabled` props) and the review page
+  shows an inline PDF/image preview, a create-product dialog per line, and uses `useForm`
   `transform()` to submit `receive` correctly.
 - Tenant flash messages are rendered by `components/flash-messages.tsx` inside `TenantLayout`.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
@@ -193,10 +205,12 @@ fail with `Vite manifest not found`.
 - Branch/warehouse management is covered in `TenantLocationsTest`.
 - Purchases (totals, editing drafts, document dedup, date filters, receiving into stock, double
   receive, cancel, cross-tenant refs, supplier deletion) are covered in `TenantPurchaseTest`.
-- Supplier invoice XML extraction, OCR for image/PDF with text/scanned PDF fallback, matching/
-  mappings, review confirmation (draft and receive), duplicate document handling, failures, preview
-  and tenant isolation are covered in `TenantSupplierDocumentTest`; OCR tests use
-  `FakeOcrProcessRunner` so CI does not need Tesseract/poppler binaries.
+- Supplier invoice XML extraction, OCR for image/PDF with text/scanned PDF fallback, QR prefill/
+  fallback, Tesseract config toggle, product creation from review, matching/mappings, review
+  confirmation (draft and receive), duplicate document handling, failures, preview and tenant
+  isolation are covered in `TenantSupplierDocumentTest`; cloud/AI drivers are covered with
+  `Http::fake` in `TenantSupplierDocumentCloudOcrTest`. OCR/QR tests use `FakeOcrProcessRunner` so CI
+  does not need Tesseract/poppler/zbarimg binaries or API keys.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
@@ -207,8 +221,11 @@ fail with `Vite manifest not found`.
   by `StockManager`. Never mutate stock directly.
 - Purchase receiving is idempotent only by status check (`draft` -> `received`); do not add a second
   path that increments stock for a received purchase.
-- Supplier invoice OCR must stay behind `InvoiceExtractor`/`ProcessRunner`; never interpolate user
-  input into shell commands and do not make tests depend on real Tesseract/poppler binaries.
+- Supplier invoice OCR/QR must stay behind `InvoiceExtractor`/`ProcessRunner`; never interpolate user
+  input into shell commands and do not make tests depend on real Tesseract/poppler/zbarimg binaries
+  or external credentials. Cloud/AI drivers stay disabled by default unless env toggles and keys are
+  set; QR never downloads arbitrary URLs. Creating a product from a review line must not create stock
+  or movements.
 - Product delete is a hard delete, but it is blocked when the product has stock movements (the
   inventory history is append-only); deactivate it instead. Without stock history it cascades its
   stock row; purchase items keep snapshots. Consider soft deletes once sales exist.
