@@ -1,8 +1,9 @@
 # Contrato de sincronización POS — v1
 
-> Estado: **Tanda 2A implementada** (UUIDs, tombstones, emparejamiento y autenticación de
-> terminales). Los endpoints de `pull`/`push` descritos en la sección 5 son el contrato objetivo
-> para las Tandas 2B y 2C; todavía no están implementados.
+> Estado: **Tandas 2A y 2B implementadas** (UUIDs, tombstones, emparejamiento/autenticación de
+> terminales y `GET /api/pos/sync/pull` incremental para catálogo/stock/tombstones). El `push` de
+> ventas y movimientos de la sección 5.2 es el contrato objetivo de la Tanda 2C; todavía no está
+> implementado.
 
 ## 1. Principios
 
@@ -113,11 +114,16 @@ La migración de metadatos rellena UUIDs de registros existentes.
 
 - Cada tabla sincronizable tiene índice compuesto `(tenant_id, updated_at)`.
 - El cursor de sincronización es `updated_at` en UTC; para desempatar registros con el mismo
-  timestamp los endpoints de pull usarán `(updated_at, id)` de forma opaca en el cursor devuelto
-  al cliente.
+  timestamp los endpoints de pull usan `(updated_at, id)` de forma opaca en el cursor devuelto al
+  cliente. El cursor es un JSON base64url con un estado por recurso y un estado para los
+  tombstones.
 - Los cambios de stock actualizan `updated_at` porque `StockManager` usa `update`/`increment`
   de Eloquent; los cambios de catálogo también.
 - Las desactivaciones (`is_active = false`) viajan como actualizaciones normales de la entidad.
+- La paginación usa `POS_SYNC_PAGE_SIZE` (200 registros por recurso/tombstones por defecto). Si un
+  recurso o los tombstones tienen más cambios pendientes que el límite, la respuesta marca
+  `has_more: true` y devuelve un cursor nuevo para continuar; el cliente debe seguir llamando con
+  ese cursor hasta que `has_more` sea `false`.
 
 ### 4.3 Tombstones
 
@@ -133,21 +139,25 @@ Los borrados físicos de entidades `Syncable` registran una fila en `sync_tombst
 eliminar un producto sin movimientos), el tombstone del producto es la fuente de verdad para que
 el POS elimine el producto y su stock asociado. Los movimientos de stock son append-only.
 
-## 5. Contrato objetivo de `pull` y `push` (Tandas 2B y 2C)
+## 5. Endpoints de sincronización
 
-> Aún no implementado. Esta sección fija el formato que consumirán los endpoints de las
-> siguientes tandas.
+### 5.1 `GET /api/pos/sync/pull` — catálogo y stock (implementado en Tanda 2B)
 
-### 5.1 `GET /api/pos/sync/pull` — catálogo y stock
+Requiere `Authorization: Bearer <token>` de una terminal emparejada (`tenant.required` +
+`pos.device`). Responde `401` si el token falta, es inválido, está revocado o pertenece a otra
+tienda.
 
-Parámetros propuestos:
+Parámetros:
 
-- `cursor` opcional: cursor opaco devuelto por la llamada anterior; si se omite, hace snapshot
-  completo.
+- `cursor` opcional: cursor opaco base64url devuelto por la llamada anterior; si se omite, hace
+  snapshot completo de los recursos solicitados. Un cursor malformado responde `422` con error en
+  `cursor`.
 - `resources` opcional: lista separada por comas (`products,categories,taxes,branches,warehouses,stocks`).
-  Por defecto todas las necesarias para operar el POS.
+  Por defecto todas las necesarias para operar el POS. Un recurso desconocido responde `422` con
+  error en `resources`.
 
-Respuesta propuesta:
+Respuesta (sólo incluye en `changes` los recursos solicitados; `deleted` incluye los tombstones de
+esos recursos):
 
 ```json
 {
@@ -169,16 +179,32 @@ Respuesta propuesta:
 }
 ```
 
+Campos serializados por recurso (todos usan `uuid` para referencias; los relacionados se exponen
+como `*_uuid`):
+
+- `products`: `uuid`, `category_uuid`, `tax_uuid`, `name`, `sku`, `barcode`, `description`, `unit`,
+  `price`, `cost`, `track_stock`, `is_active`, `updated_at`.
+- `categories`: `uuid`, `name`, `description`, `is_active`, `updated_at`.
+- `taxes`: `uuid`, `name`, `rate`, `is_included`, `is_active`, `updated_at`.
+- `branches`: `uuid`, `name`, `address`, `phone`, `is_active`, `updated_at`.
+- `warehouses`: `uuid`, `branch_uuid`, `name`, `code`, `is_default`, `updated_at`.
+- `stocks`: `uuid`, `product_uuid`, `warehouse_uuid`, `quantity`, `min_quantity`, `updated_at`.
+
 Reglas:
 
 - El POS aplica los cambios dentro de una transacción local (IndexedDB) y avanza su cursor solo
-  cuando `has_more` es `false`.
-- Los precios, costos, impuestos y cantidades se envían como string decimal para evitar errores
-  de punto flotante; el POS conserva la precisión acordada (precio/costo 2 decimales, cantidad 3).
-- Los recursos se consultan siempre con el `tenant_id` de la terminal autenticada. La respuesta
-  no mezcla datos de otras tiendas.
+  cuando `has_more` es `false`. Debe repetir la llamada con el cursor devuelto mientras
+  `has_more` sea `true`.
+- En cada página, cada recurso devuelve como máximo `POS_SYNC_PAGE_SIZE` registros y los
+  tombstones hasta el mismo límite; `has_more` es `true` si cualquiera de ellos quedó con cambios
+  pendientes.
+- Los precios, costos, tasas y cantidades se envían como string decimal para evitar errores de
+  punto flotante; el POS conserva la precisión acordada (precio/costo/tasa 2 decimales, cantidad 3).
+- Los recursos se consultan siempre con el `tenant_id` de la terminal autenticada. La respuesta no
+  mezcla datos de otras tiendas y los tombstones de otros tenants no se incluyen.
+- `server_time` se expone en ISO 8601 UTC; los `updated_at` y `deleted_at` también.
 
-### 5.2 `POST /api/pos/sync/push` — ventas y movimientos (Tanda 2C)
+### 5.2 `POST /api/pos/sync/push` — ventas y movimientos (Tanda 2C, pendiente)
 
 - Cada venta lleva `uuid` generada en el cliente, sucursal/almacén (de la terminal), líneas con
   `product_uuid`, cantidades, precios/impuestos snapshot, pagos y `created_at` local.

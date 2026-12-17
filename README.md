@@ -31,6 +31,9 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - Base de sincronización Fase 2A: UUIDs y tombstones para entidades de catálogo/inventario,
   contrato documentado en `docs/sync-contract.md` y emparejamiento/autenticación de terminales POS
   con Bearer token desde `/app/pos-devices` (`POST /api/pos/pair`, `GET /api/pos/me`).
+- Pull incremental Fase 2B: `GET /api/pos/sync/pull` devuelve catálogo, precios, impuestos,
+  sucursales, almacenes, stock y tombstones por cursor opaco, con filtro `resources` y paginación
+  `has_more` (`POS_SYNC_PAGE_SIZE`).
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -294,10 +297,10 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - La configuración de la tienda se abre en `/stores/{tenant}/settings`; si hay un tenant resuelto,
   la página usa el layout del workspace y vuelve a `/app`.
 
-## Sincronización y terminales POS (Fase 2A)
+## Sincronización y terminales POS (Tandas 2A y 2B)
 
 La base técnica para el POS offline quedó documentada en
-[`docs/sync-contract.md`](docs/sync-contract.md). Lo implementado en esta fase es:
+[`docs/sync-contract.md`](docs/sync-contract.md). Lo implementado es:
 
 - **UUIDs y cursores**: `branches`, `warehouses`, `categories`, `taxes`, `products`, `stocks` y
   `stock_movements` generan un `uuid` automáticamente mediante el trait
@@ -322,9 +325,17 @@ La base técnica para el POS offline quedó documentada en
   (`AuthenticatePosDevice`), que busca el token dentro del tenant resuelto por subdominio/dominio
   (o `X-Tenant` en local/testing), actualiza `last_seen_at`, expone la terminal en
   `PosDeviceContext` y limpia el contexto al terminar la petición.
-- **Pendiente para Tandas 2B/2C**: endpoints `pull` de catálogo/stock y `push` de ventas y
-  movimientos con idempotencia, resolución de conflictos y rangos de numeración por terminal. El
-  formato objetivo está descrito en el contrato.
+- **Pull incremental (`GET /api/pos/sync/pull`)**: requiere Bearer token y acepta `cursor`
+  opcional y `resources` opcional (`products,categories,taxes,branches,warehouses,stocks`).
+  Devuelve `changes` con registros serializados por UUID (precios/costos/tasas/cantidades como
+  string decimal, fechas ISO 8601 UTC), `deleted` con tombstones desde el cursor, `cursor` opaco
+  base64url con estado por recurso y `has_more`. El tamaño de página por recurso/tombstones se
+  configura con `POS_SYNC_PAGE_SIZE` (200 por defecto). Un cursor o recurso inválido responde
+  `422`; los tokens inválidos/revocados/ajenos responden `401`. Sólo se devuelven datos y
+  tombstones del tenant autenticado.
+- **Pendiente para Tanda 2C**: `push` de ventas y movimientos con idempotencia, resolución de
+  conflictos y rangos de numeración por terminal. El formato objetivo está descrito en el
+  contrato.
 
 ## Catálogo
 
@@ -432,7 +443,7 @@ app/
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
-  Services/Pos/             PosDeviceManager
+  Services/Pos/             PosDeviceManager, PosSyncService
   Services/Purchasing/      PurchaseManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
   Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult
@@ -453,7 +464,7 @@ resources/js/
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales
-  api.php                   API POS (/api/pos/pair, /api/pos/me)
+  api.php                   API POS (/api/pos/pair, /api/pos/me, /api/pos/sync/pull)
   tenant.php                Workspace /app del tenant
   channels.php              Canales de broadcasting
   auth.php / settings.php   Autenticación y ajustes
@@ -490,7 +501,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
-| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras (con edición en borrador y deduplicación por documento); lectura de facturas de proveedor hecha (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A, 1B y 1C) con drivers nube/IA configurables deshabilitados por defecto; base de sincronización 2A hecha (UUIDs, tombstones, emparejamiento/auth de terminales POS y `docs/sync-contract.md`); faltan endpoints pull/push, validación real de facturas/credenciales e importación de catálogo |
+| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras (con edición en borrador y deduplicación por documento); lectura de facturas de proveedor hecha (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A, 1B y 1C) con drivers nube/IA configurables deshabilitados por defecto; sincronización 2A y 2B hecha (UUIDs, tombstones, emparejamiento/auth de terminales POS, `docs/sync-contract.md` y `GET /api/pos/sync/pull` incremental con paginación); faltan push/rangos 2C, validación real de facturas/credenciales e importación de catálogo |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |

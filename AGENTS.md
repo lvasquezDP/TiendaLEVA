@@ -9,11 +9,11 @@ SKU/barcode and initial stock), inventory (adjustments, transfers, low-stock ale
 history), and suppliers/purchases (draft, receive into stock, cancel). Supplier invoice reading
 Tandas 1A, 1B and 1C are done for Mexican CFDI XML, PDF/photos via local Tesseract OCR, QR header
 prefill/preview/review, product creation from review, and optional cloud/AI drivers (disabled by
-default). Sync Tanda 2A is done: UUIDs/tombstones for catalog and inventory, sync contract in
-`docs/sync-contract.md`, and POS terminal pairing/Bearer auth (`/app/pos-devices`, `/api/pos/pair`,
-`/api/pos/me`). Remaining: sync pull/push endpoints (2B/2C), real-document validation/credentials,
-catalog import, sales/POS, online payments and webhooks. `README.md` is the architecture/roadmap
-reference; keep it in sync when changing design.
+default). Sync Tandas 2A/2B are done: UUIDs/tombstones for catalog and inventory, sync contract in
+`docs/sync-contract.md`, POS terminal pairing/Bearer auth (`/app/pos-devices`, `/api/pos/pair`,
+`/api/pos/me`) and incremental pull (`GET /api/pos/sync/pull`). Remaining: sync push/numbering
+(2C), real-document validation/credentials, catalog import, sales/POS, online payments and webhooks.
+`README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -131,6 +131,13 @@ fail with `Vite manifest not found`.
   the device via `PosDeviceContext` and the `pos_device` request attribute, and returns 401 on
   invalid/revoked/foreign tokens. Pairing route is throttled `10,1`. Delete tombstones are
   created via Eloquent model events; don't mass-delete syncable models bypassing Eloquent.
+- Incremental POS pull is `GET /api/pos/sync/pull` (`tenant.required` + `pos.device`) handled by
+  `PosSyncService`: optional `cursor` (opaque base64url with per-resource `(updated_at, id)` and
+  tombstone `(deleted_at, id)` states) and `resources` (`products,categories,taxes,branches,warehouses,stocks`);
+  response has `changes`, `deleted`, `has_more`, `cursor`, `server_time`; page size is
+  `POS_SYNC_PAGE_SIZE` (200 default). Payloads use UUIDs/related `*_uuid`, decimals as strings and
+  ISO 8601 UTC dates; invalid cursor/resource -> 422, invalid token -> 401. Keep
+  `PosSyncService`, `docs/sync-contract.md` and tests aligned when adding syncable resources.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -232,15 +239,17 @@ fail with `Vite manifest not found`.
   `Http::fake` in `TenantSupplierDocumentCloudOcrTest`. OCR/QR tests use `FakeOcrProcessRunner` so CI
   does not need Tesseract/poppler/zbarimg binaries or API keys.
 - Sync UUID/tombstone/cursor behavior is covered in `SyncMetadataTest`; POS pairing UI/API, bearer
-  auth, expiry, revoke/regenerate and tenant isolation are covered in `PosDevicePairingTest`.
+  auth, expiry, revoke/regenerate and tenant isolation are covered in `PosDevicePairingTest`;
+  incremental pull, tombstones, resource filtering, pagination/has_more, cursor validation and
+  tenant isolation are covered in `PosSyncPullTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 
 - The planned POS is a **standalone PWA at `/pos`** with its own service worker and IndexedDB, not an
   Inertia page. Don't entangle the backoffice with offline storage. Read `docs/sync-contract.md`
-  before adding pull/push endpoints, sales tables or offline sync logic; sync payloads use UUIDs,
-  not numeric IDs.
+  before adding push endpoints, sales tables or offline sync logic; pull is implemented in
+  `PosSyncService` and sync payloads use UUIDs, not numeric IDs.
 - POS terminals authenticate with per-device Bearer tokens issued by one-time pairing codes; never
   trust tenant/device IDs from request bodies and never return token/code values in API responses
   except the `pair` response. Keep HMAC hashing via `PosDeviceManager::hashSecret`.

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Pos\PosAuthController;
+use App\Http\Controllers\Api\Pos\SyncController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('pos')->group(function (): void {
@@ -11,4 +12,8 @@ Route::prefix('pos')->group(function (): void {
     Route::get('me', [PosAuthController::class, 'me'])
         ->middleware(['tenant.required', 'pos.device'])
         ->name('api.pos.me');
+
+    Route::get('sync/pull', [SyncController::class, 'pull'])
+        ->middleware(['tenant.required', 'pos.device'])
+        ->name('api.pos.sync.pull');
 });
