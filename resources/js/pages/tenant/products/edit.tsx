@@ -112,7 +112,7 @@ export default function EditProduct({ product, stocks, categories, taxes, wareho
                         )}
 
                         <div className="mt-4">
-                            <Badge variant="outline">Los ajustes de stock llegan con el módulo de Inventario.</Badge>
+                            <Badge variant="outline">Los ajustes y transferencias se gestionan desde Inventario.</Badge>
                         </div>
                     </CardContent>
                 </Card>

@@ -240,7 +240,7 @@ export default function ShowSupplierDocument({
         minimumFractionDigits: 2,
     });
 
-    const { data, setData, post, processing, errors, transform } = useForm<ConfirmForm>({
+    const buildConfirmForm = (): ConfirmForm => ({
         supplier_id: document.supplier_id ? String(document.supplier_id) : '',
         warehouse_id: defaultWarehouseId ? String(defaultWarehouseId) : '',
         document_number: document.document_number ?? '',
@@ -258,6 +258,8 @@ export default function ShowSupplierDocument({
         })),
     });
 
+    const { data, setData, post, processing, errors, transform } = useForm<ConfirmForm>(buildConfirmForm());
+
     useEffect(() => {
         if (!isProcessing) {
             return;
@@ -269,6 +271,18 @@ export default function ShowSupplierDocument({
 
         return () => window.clearInterval(interval);
     }, [isProcessing]);
+
+    // El job de extracción puede terminar después del primer render y, al crear un producto
+    // desde una línea, la página vuelve a montarse con las líneas actualizadas. En ambos casos
+    // hay que reinicializar el formulario con los datos del documento.
+    useEffect(() => {
+        if (document.status !== 'review') {
+            return;
+        }
+
+        setData(buildConfirmForm());
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [document.id, document.status, document.supplier_id, document.lines]);
 
     const updateLine = (index: number, key: keyof LineForm, value: string | boolean) => {
         setData(
