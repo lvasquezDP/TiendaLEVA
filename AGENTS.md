@@ -9,9 +9,11 @@ SKU/barcode and initial stock), inventory (adjustments, transfers, low-stock ale
 history), and suppliers/purchases (draft, receive into stock, cancel). Supplier invoice reading
 Tandas 1A, 1B and 1C are done for Mexican CFDI XML, PDF/photos via local Tesseract OCR, QR header
 prefill/preview/review, product creation from review, and optional cloud/AI drivers (disabled by
-default). Remaining: real-document validation/credentials, catalog import, sync contract, sales/POS,
-online payments and webhooks. `README.md` is the architecture/roadmap reference; keep it in sync when
-changing design.
+default). Sync Tanda 2A is done: UUIDs/tombstones for catalog and inventory, sync contract in
+`docs/sync-contract.md`, and POS terminal pairing/Bearer auth (`/app/pos-devices`, `/api/pos/pair`,
+`/api/pos/me`). Remaining: sync pull/push endpoints (2B/2C), real-document validation/credentials,
+catalog import, sales/POS, online payments and webhooks. `README.md` is the architecture/roadmap
+reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -113,6 +115,22 @@ fail with `Vite manifest not found`.
   match manual, creates no stock/movements; no `StockManager` call). The original file is
   downloadable by tenant members only; inline preview (`/app/supplier-documents/{id}/preview`) is
   restricted to PDF/images with safe Content-Type and `nosniff`.
+- Sync metadata: `Branch`, `Warehouse`, `Category`, `Tax`, `Product`, `Stock` and `StockMovement`
+  use `App\Models\Concerns\Syncable`, which fills a UUID v4 on create and records a `SyncTombstone`
+  on delete (`sync_tombstones`: resource, entity_uuid, deleted_at). Each table has a unique
+  `(tenant_id, uuid)` index and a `(tenant_id, updated_at)` cursor index. Use UUIDs (never numeric
+  internal IDs) in sync/API payloads; new syncable entities need the trait/columns/backfill and the
+  contract in `docs/sync-contract.md` updated.
+- POS terminal auth lives in `routes/api.php` under `/api/pos` (loaded via `bootstrap/app.php`) and
+  requires `tenant.required` plus `pos.device` (`AuthenticatePosDevice`). Terminals (`PosDevice`,
+  tenant-owned, tied to branch + warehouse) are managed at `/app/pos-devices`; a one-time 8-char
+  pairing code (TTL `POS_PAIRING_CODE_TTL_MINUTES`, default 15) is shown once and exchanged at
+  `POST /api/pos/pair` for a Bearer token. Codes/tokens are stored as HMAC-SHA256 using `app.key`
+  (`PosDeviceManager::hashSecret`), never plaintext; regenerate/revoke invalidates the token.
+  `AuthenticatePosDevice` scopes the token to the resolved tenant, updates `last_seen_at`, exposes
+  the device via `PosDeviceContext` and the `pos_device` request attribute, and returns 401 on
+  invalid/revoked/foreign tokens. Pairing route is throttled `10,1`. Delete tombstones are
+  created via Eloquent model events; don't mass-delete syncable models bypassing Eloquent.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -153,6 +171,8 @@ fail with `Vite manifest not found`.
   the create page has optional QR scan (uses `ocrEnabled`/`qrEnabled` props) and the review page
   shows an inline PDF/image preview, a create-product dialog per line, and uses `useForm`
   `transform()` to submit `receive` correctly.
+- POS terminal management lives in `pages/tenant/pos-devices/index.tsx` (linked from the sidebar);
+  it creates devices, shows the one-time pairing code, and exposes regenerate-code/revoke actions.
 - Tenant flash messages are rendered by `components/flash-messages.tsx` inside `TenantLayout`.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
 - Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
@@ -211,12 +231,19 @@ fail with `Vite manifest not found`.
   isolation are covered in `TenantSupplierDocumentTest`; cloud/AI drivers are covered with
   `Http::fake` in `TenantSupplierDocumentCloudOcrTest`. OCR/QR tests use `FakeOcrProcessRunner` so CI
   does not need Tesseract/poppler/zbarimg binaries or API keys.
+- Sync UUID/tombstone/cursor behavior is covered in `SyncMetadataTest`; POS pairing UI/API, bearer
+  auth, expiry, revoke/regenerate and tenant isolation are covered in `PosDevicePairingTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 
 - The planned POS is a **standalone PWA at `/pos`** with its own service worker and IndexedDB, not an
-  Inertia page. Don't entangle the backoffice with offline storage.
+  Inertia page. Don't entangle the backoffice with offline storage. Read `docs/sync-contract.md`
+  before adding pull/push endpoints, sales tables or offline sync logic; sync payloads use UUIDs,
+  not numeric IDs.
+- POS terminals authenticate with per-device Bearer tokens issued by one-time pairing codes; never
+  trust tenant/device IDs from request bodies and never return token/code values in API responses
+  except the `pair` response. Keep HMAC hashing via `PosDeviceManager::hashSecret`.
 - Stock movements are append-only; initial stock, adjustments, transfers and purchases are created
   by `StockManager`. Never mutate stock directly.
 - Purchase receiving is idempotent only by status check (`draft` -> `received`); do not add a second

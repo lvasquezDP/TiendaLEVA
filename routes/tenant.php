@@ -3,6 +3,7 @@
 use App\Http\Controllers\Tenant\CategoryController;
 use App\Http\Controllers\Tenant\InventoryController;
 use App\Http\Controllers\Tenant\LocationController;
+use App\Http\Controllers\Tenant\PosDeviceController;
 use App\Http\Controllers\Tenant\ProductController;
 use App\Http\Controllers\Tenant\PurchaseController;
 use App\Http\Controllers\Tenant\SupplierController;
@@ -30,6 +31,11 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::resource('purchases', PurchaseController::class)->only(['index', 'create', 'store', 'show', 'edit', 'update']);
         Route::post('purchases/{purchase}/receive', [PurchaseController::class, 'receive'])->name('purchases.receive');
         Route::post('purchases/{purchase}/cancel', [PurchaseController::class, 'cancel'])->name('purchases.cancel');
+
+        Route::get('pos-devices', [PosDeviceController::class, 'index'])->name('pos-devices.index');
+        Route::post('pos-devices', [PosDeviceController::class, 'store'])->name('pos-devices.store');
+        Route::post('pos-devices/{posDevice}/pairing-code', [PosDeviceController::class, 'refreshPairing'])->name('pos-devices.pairing-code');
+        Route::post('pos-devices/{posDevice}/revoke', [PosDeviceController::class, 'revoke'])->name('pos-devices.revoke');
 
         Route::get('supplier-documents', [SupplierDocumentController::class, 'index'])->name('supplier-documents.index');
         Route::get('supplier-documents/create', [SupplierDocumentController::class, 'create'])->name('supplier-documents.create');

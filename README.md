@@ -28,6 +28,9 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
   proveedor y líneas, coincidencia con productos, creación de productos desde la revisión, vista
   previa del original, revisión humana y confirmación como borrador o como compra recibida. Los
   drivers de OCR en la nube/IA están disponibles pero deshabilitados por defecto.
+- Base de sincronización Fase 2A: UUIDs y tombstones para entidades de catálogo/inventario,
+  contrato documentado en `docs/sync-contract.md` y emparejamiento/autenticación de terminales POS
+  con Bearer token desde `/app/pos-devices` (`POST /api/pos/pair`, `GET /api/pos/me`).
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -282,6 +285,7 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - `/app/inventory`, `/app/inventory/movements`: inventario real.
 - `/app/suppliers`, `/app/purchases`: proveedores y compras reales.
 - `/app/supplier-documents`: importación y revisión de facturas de proveedor.
+- `/app/pos-devices`: alta, emparejamiento, regeneración de código y revocación de terminales POS.
 - Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
   tienda; los administradores de plataforma también pueden entrar para soporte.
 - Cada tenant recibe una **Sucursal principal** y un **Almacén principal** al registrarse o al
@@ -289,6 +293,38 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - `App\Services\Tenancy\TenantProvisioner` es idempotente y centraliza esa creación.
 - La configuración de la tienda se abre en `/stores/{tenant}/settings`; si hay un tenant resuelto,
   la página usa el layout del workspace y vuelve a `/app`.
+
+## Sincronización y terminales POS (Fase 2A)
+
+La base técnica para el POS offline quedó documentada en
+[`docs/sync-contract.md`](docs/sync-contract.md). Lo implementado en esta fase es:
+
+- **UUIDs y cursores**: `branches`, `warehouses`, `categories`, `taxes`, `products`, `stocks` y
+  `stock_movements` generan un `uuid` automáticamente mediante el trait
+  `App\Models\Concerns\Syncable`, con índice único `(tenant_id, uuid)` y cursor
+  `(tenant_id, updated_at)`. La migración rellena UUIDs de registros existentes.
+- **Tombstones**: al borrar físicamente una entidad sincronizable se registra una fila en
+  `sync_tombstones` (`tenant_id`, `resource`, `entity_uuid`, `deleted_at`) para que el POS pueda
+  eliminar registros locales. Las desactivaciones (`is_active`) viajan como actualizaciones
+  normales.
+- **Terminales POS** en `/app/pos-devices`: el dueño/admin crea una terminal con nombre, sucursal y
+  almacén. Se muestra una sola vez un **código de emparejamiento** de 8 caracteres, de un solo uso
+  y con vigencia configurable (`POS_PAIRING_CODE_TTL_MINUTES`, 15 minutos por defecto). También
+  puede generar un código nuevo (invalida el token anterior) o revocar la terminal.
+- **API de emparejamiento** (`routes/api.php`, sin Sanctum):
+  - `POST /api/pos/pair` {`code`} → `201` con `token`, `device` (UUID, sucursal, almacén, tenant) y
+    `server_time`. El código y el token se guardan como HMAC-SHA256 con `app.key`, nunca en claro;
+    la ruta está limitada con `throttle:10,1` y responde `422` si el código es inválido, expiró o
+    la terminal fue revocada.
+  - `GET /api/pos/me` con `Authorization: Bearer <token>` → datos de la terminal autenticada;
+    `401` si el token falta, es inválido, está revocado o pertenece a otra tienda.
+- **Aislamiento y contexto**: las rutas `/api/pos` pasan por `tenant.required` y `pos.device`
+  (`AuthenticatePosDevice`), que busca el token dentro del tenant resuelto por subdominio/dominio
+  (o `X-Tenant` en local/testing), actualiza `last_seen_at`, expone la terminal en
+  `PosDeviceContext` y limpia el contexto al terminar la petición.
+- **Pendiente para Tandas 2B/2C**: endpoints `pull` de catálogo/stock y `push` de ventas y
+  movimientos con idempotencia, resolución de conflictos y rangos de numeración por terminal. El
+  formato objetivo está descrito en el contrato.
 
 ## Catálogo
 
@@ -385,34 +421,39 @@ app/
   Console/Commands/         SendTrialEndingReminders
   Enums/                    SubscriptionStatus, SupplierDocumentStatus, SupplierDocumentSource
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, Supplier, SupplierDocument, Purchase controllers
-  Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, Inertia
-  Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase controllers
+  Http/Controllers/Api/Pos/ PosAuthController (emparejamiento y /me)
+  Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, AuthenticatePosDevice, Inertia
+  Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request, Api/Pos/*
   Jobs/                     ProcessSupplierDocument
   Mail/                     Correos transaccionales
-  Models/Concerns/          BelongsToTenant
-  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem
+  Models/Concerns/          BelongsToTenant, Syncable
+  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, SyncTombstone
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
+  Services/Pos/             PosDeviceManager
   Services/Purchasing/      PurchaseManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
   Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult
   Services/Purchasing/Extraction/Qr/ QrCodeDecoder, QrInvoicePayloadParser, QrInvoiceData
   Services/Tenancy/         TenantProvisioner
-  Tenancy/                  TenantContext
+  Tenancy/                  TenantContext, PosDeviceContext
 config/billing.php
 config/catalog.php
+config/pos.php
 config/purchasing.php
 config/tenancy.php
-database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items, supplier_documents, supplier_document_lines, supplier_product_mappings
+docs/sync-contract.md       Contrato v1 de sincronización POS
+database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items, supplier_documents, supplier_document_lines, supplier_product_mappings, pos_devices, sync_tombstones; uuid de sincronización y qr_payload
 resources/js/
   components/               UI compartida + tenant-sidebar + tenant/product-form + tenant/purchase-form + flash-messages
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras y supplier-documents)
+  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents y pos-devices)
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales
+  api.php                   API POS (/api/pos/pair, /api/pos/me)
   tenant.php                Workspace /app del tenant
   channels.php              Canales de broadcasting
   auth.php / settings.php   Autenticación y ajustes
@@ -449,7 +490,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
-| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras (con edición en borrador y deduplicación por documento); lectura de facturas de proveedor hecha (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A, 1B y 1C) con drivers nube/IA configurables deshabilitados por defecto; faltan validación con documentos/credenciales reales, importación de catálogo y contrato de sincronización |
+| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras (con edición en borrador y deduplicación por documento); lectura de facturas de proveedor hecha (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A, 1B y 1C) con drivers nube/IA configurables deshabilitados por defecto; base de sincronización 2A hecha (UUIDs, tombstones, emparejamiento/auth de terminales POS y `docs/sync-contract.md`); faltan endpoints pull/push, validación real de facturas/credenciales e importación de catálogo |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |

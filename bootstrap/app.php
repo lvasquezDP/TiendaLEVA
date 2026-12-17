@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\AuthenticatePosDevice;
 use App\Http\Middleware\EnsureTenant;
 use App\Http\Middleware\EnsureTenantMembership;
 use App\Http\Middleware\HandleInertiaRequests;
@@ -12,6 +13,7 @@ use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
@@ -27,6 +29,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'tenant.required' => EnsureTenant::class,
             'tenant.member' => EnsureTenantMembership::class,
+            'pos.device' => AuthenticatePosDevice::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

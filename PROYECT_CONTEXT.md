@@ -22,8 +22,11 @@ suscripciones y métricas.
 curso: catálogo, inventario y compras operativos (incluye edición de borradores, deduplicación de
 documentos y lectura de facturas de proveedor en México: XML CFDI en Tanda 1A, PDF/fotos con
 Tesseract local en Tanda 1B y QR + creación de producto en revisión + drivers nube/IA configurables
-en Tanda 1C); faltan validación con documentos reales/credenciales externas, importación de
-catálogo y contrato de sincronización. POS, reportes, empleados, chat y producción siguen pendientes.
+en Tanda 1C). La base de sincronización 2A está hecha: UUIDs y tombstones en entidades
+sincronizables, contrato en `docs/sync-contract.md` y emparejamiento/autenticación de terminales POS
+(`/app/pos-devices`, `/api/pos/pair`, `/api/pos/me`); faltan endpoints `pull`/`push`, validación con
+documentos reales/credenciales externas e importación de catálogo. POS, reportes, empleados, chat y
+producción siguen pendientes.
 
 ---
 
@@ -40,6 +43,7 @@ catálogo y contrato de sincronización. POS, reportes, empleados, chat y produc
 | Colas / scheduler | Base de datos local; `composer dev` levanta worker y scheduler. El worker de Docker usa timeout 180 para OCR |
 | Correo local | SMTP en `127.0.0.1:1025`; tests usan driver `array` |
 | CI | GitHub Actions: build, TypeScript, Pint y tests |
+| API POS | `routes/api.php` bajo `/api/pos`; emparejamiento por código y Bearer token hasheado (sin Sanctum) |
 
 **Comandos principales**
 
@@ -280,11 +284,26 @@ tenant y se gestionan en `/app/locations`.
 
 ### Sincronización (contrato para el POS offline)
 
-- [ ] UUIDs en entidades sincronizables.
-- [ ] Versionado/cursor por `updated_at` y tombstones.
-- [ ] Endpoints `pull` de catálogo/stock y `push` de ventas/movimientos.
-- [ ] Idempotencia y resolución de conflictos.
-- [ ] Definición de rangos de numeración por terminal.
+- [x] Tanda 2A: UUIDs en entidades sincronizables (`Branch`, `Warehouse`, `Category`, `Tax`,
+      `Product`, `Stock`, `StockMovement`) con trait `Syncable`, índice único por tenant y backfill
+      de registros existentes.
+- [x] Índices de cursor `(tenant_id, updated_at)` y tabla `sync_tombstones` con registro automático
+      al borrar entidades `Syncable` (`tenant_id`, `resource`, `entity_uuid`, `deleted_at`).
+- [x] Contrato v1 documentado en `docs/sync-contract.md` (identidad UUID, cursores, tombstones,
+      auth de terminales y formato objetivo de pull/push).
+- [x] Terminal POS (`PosDevice`) y pantalla `/app/pos-devices`: alta con sucursal/almacén, código de
+      emparejamiento de 8 caracteres de un solo uso con HMAC y TTL configurable
+      (`POS_PAIRING_CODE_TTL_MINUTES`, default 15), regeneración que invalida el token anterior y
+      revocación. Códigos y tokens se guardan hasheados, nunca en claro.
+- [x] Autenticación API de terminales sin Sanctum: `POST /api/pos/pair` (throttle 10/min) y
+      `GET /api/pos/me`; middleware `pos.device` valida Bearer token dentro del tenant resuelto,
+      actualiza `last_seen_at`, expone la terminal en `PosDeviceContext` y responde 401 si es
+      inválido/revocado/ajeno. Payloads usan UUIDs y datos del tenant/terminal, no IDs internos.
+- [ ] Endpoints `pull` de catálogo/precios/impuestos/stock y `pull` incremental de tombstones
+      (Tanda 2B; formato objetivo en `docs/sync-contract.md`).
+- [ ] Endpoints `push` de ventas/movimientos con idempotencia por UUID y resolución de conflictos
+      (Tanda 2C).
+- [ ] Definición de rangos de numeración por terminal junto con las tablas de ventas (2C).
 
 ## Fase 3 — POS online
 
@@ -360,13 +379,14 @@ tenant y se gestionan en `/app/locations`.
       externos y descarga automática de XML desde QR.
 - [ ] Importación y limpieza del catálogo anterior.
 - [ ] Catálogo maestro opcional y enriquecimiento por código de barras.
-- [ ] Contrato de sincronización para POS offline.
+- [~] Sincronización POS offline: base 2A hecha (UUIDs, tombstones, contrato y auth de terminales);
+      faltan endpoints `pull` (2B) y `push`/rangos de numeración (2C).
 - [ ] POS online y offline.
 - [ ] Reportes, empleados/roles y chat.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 134 tests / 1107 assertions al cierre de esta actualización.
+- [~] Tests: 142 tests / 1213 assertions al cierre de esta actualización.
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.
 
@@ -400,6 +420,13 @@ tenant y se gestionan en `/app/locations`.
     `.env`. El QR también se ejecuta por `ProcessRunner` y nunca se descarga una URL arbitraria.
 15. Crear producto desde la revisión solo crea la ficha del catálogo (sin stock ni movimientos);
     la entrada de inventario sigue ocurriendo únicamente al recibir la compra.
+16. Las entidades sincronizables usan el trait `Syncable`: UUID v4 único por tenant, actualización
+    de `updated_at` para el cursor y tombstone en `sync_tombstones` al borrar. Los payloads de
+    sincronización y la API POS usan UUID, nunca IDs numéricos internos.
+17. Las terminales POS son `PosDevice` tenant-owned ligadas a una sucursal y almacén; los códigos
+    de emparejamiento y tokens se guardan como HMAC-SHA256 con `app.key`, son de un solo uso o
+    revocables, y las rutas `/api/pos/*` exigen `tenant.required` + `pos.device`. El tenant y la
+    terminal salen del contexto autenticado, nunca del cuerpo de la petición.
 
 ---
 
@@ -445,14 +472,15 @@ tenant y se gestionan en `/app/locations`.
 
 ## 9. Próximo paso recomendado
 
-1. Validar el flujo de facturas de proveedor con XML, PDF, fotos y QR reales de México (OCR local,
+1. Continuar la sincronización con la Tanda 2B: endpoints `pull` de catálogo, precios, impuestos,
+   sucursales, almacenes y stock por cursor/tombstones, según `docs/sync-contract.md`.
+2. Tanda 2C: `push` idempotente de ventas/movimientos, conflictos de stock y rangos de numeración
+   por terminal junto con las tablas de ventas.
+3. Validar el flujo de facturas de proveedor con XML, PDF, fotos y QR reales de México (OCR local,
    QR y, si se van a usar, drivers nube/IA con credenciales) y ajustar las heurísticas del parser o
    la UI si hace falta.
-2. Importar el catálogo anterior con un asistente de revisión (CSV con validación y duplicados).
-3. Definir el contrato de sincronización (UUIDs, cursor `updated_at`, tombstones, `pull` de
-   catálogo/stock) antes de crear las tablas de ventas.
-4. Cobros automáticos.
-5. POS online y luego offline.
+4. Importar el catálogo anterior con un asistente de revisión (CSV con validación y duplicados).
+5. Cobros automáticos de Fase 1 y después POS online/offline.
 
 > Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay
 > una limitación. Mantener las fases y los invariantes actualizados cuando cambie el diseño.

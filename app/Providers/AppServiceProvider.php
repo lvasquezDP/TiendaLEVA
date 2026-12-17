@@ -6,6 +6,7 @@ use App\Models\Tenant;
 use App\Policies\TenantPolicy;
 use App\Services\Purchasing\Extraction\Ocr\ProcessRunner;
 use App\Services\Purchasing\Extraction\Ocr\SymfonyProcessRunner;
+use App\Tenancy\PosDeviceContext;
 use App\Tenancy\TenantContext;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Vite;
@@ -19,6 +20,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(TenantContext::class);
+        $this->app->singleton(PosDeviceContext::class);
         $this->app->bind(ProcessRunner::class, SymfonyProcessRunner::class);
     }
 

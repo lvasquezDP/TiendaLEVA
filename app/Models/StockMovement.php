@@ -3,13 +3,14 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
+use App\Models\Concerns\Syncable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 class StockMovement extends Model
 {
-    use BelongsToTenant;
+    use BelongsToTenant, Syncable;
 
     public const TYPE_INITIAL = 'initial';
 
@@ -84,7 +85,7 @@ class StockMovement extends Model
             self::TYPE_TRANSFER_IN => 'Transferencia entrada',
             self::TYPE_TRANSFER_OUT => 'Transferencia salida',
             self::TYPE_SALE => 'Venta',
-            self::TYPE_RETURN => 'Devolución',
+            self::TYPE_RETURN => 'DevoluciÃ³n',
         ];
     }
 
