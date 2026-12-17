@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Api\Pos;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Pos\PullPosSyncRequest;
+use App\Http\Requests\Api\Pos\PushSalesRequest;
+use App\Models\PosDevice;
 use App\Services\Pos\PosSyncService;
+use App\Services\Pos\SaleSyncService;
 use Illuminate\Http\JsonResponse;
 
 class SyncController extends Controller
@@ -17,5 +20,16 @@ class SyncController extends Controller
             $validated['resources'] ?? null,
             $validated['cursor'] ?? null,
         ));
+    }
+
+    public function push(PushSalesRequest $request, SaleSyncService $sales): JsonResponse
+    {
+        $device = $request->attributes->get('pos_device');
+
+        abort_unless($device instanceof PosDevice, 401);
+
+        $validated = $request->validated();
+
+        return response()->json($sales->push($device, $validated['sales']));
     }
 }

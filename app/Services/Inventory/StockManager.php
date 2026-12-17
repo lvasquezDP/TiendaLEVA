@@ -4,6 +4,7 @@ namespace App\Services\Inventory;
 
 use App\Models\Product;
 use App\Models\Purchase;
+use App\Models\Sale;
 use App\Models\Stock;
 use App\Models\StockMovement;
 use App\Models\User;
@@ -267,5 +268,81 @@ class StockManager
                 ]);
             }
         });
+    }
+
+    /**
+     * Descuenta el stock de una venta aceptada. Si no hay existencia suficiente
+     * la venta se registra igual (política de sobreventa offline) y se devuelven
+     * los conflictos para que la venta quede marcada como needs_review.
+     *
+     * @return array<int, array<string, string>>
+     */
+    public function recordSale(Sale $sale, ?User $user = null): array
+    {
+        $sale->loadMissing('items.product');
+        $conflicts = [];
+
+        DB::transaction(function () use ($sale, $user, &$conflicts): void {
+            foreach ($sale->items as $item) {
+                $product = $item->product;
+
+                if ($product === null || (int) $product->tenant_id !== (int) $sale->tenant_id) {
+                    throw ValidationException::withMessages([
+                        'items' => 'Uno de los productos de la venta ya no existe.',
+                    ]);
+                }
+
+                if (! $product->track_stock) {
+                    continue;
+                }
+
+                $stock = Stock::query()
+                    ->where('tenant_id', $sale->tenant_id)
+                    ->where('warehouse_id', $sale->warehouse_id)
+                    ->where('product_id', $product->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($stock === null) {
+                    $stock = Stock::query()->create([
+                        'tenant_id' => $sale->tenant_id,
+                        'warehouse_id' => $sale->warehouse_id,
+                        'product_id' => $product->id,
+                        'quantity' => 0,
+                        'min_quantity' => 0,
+                    ]);
+                }
+
+                $available = (float) $stock->quantity;
+                $quantity = round((float) $item->quantity, 3);
+
+                if ($available < $quantity) {
+                    $conflicts[] = [
+                        'type' => 'insufficient_stock',
+                        'product_uuid' => $product->uuid,
+                        'product_name' => $product->name,
+                        'requested' => number_format($quantity, 3, '.', ''),
+                        'available' => number_format(max(0, $available), 3, '.', ''),
+                    ];
+                }
+
+                $stock->decrement('quantity', $quantity);
+
+                StockMovement::query()->create([
+                    'tenant_id' => $sale->tenant_id,
+                    'warehouse_id' => $sale->warehouse_id,
+                    'product_id' => $product->id,
+                    'user_id' => $user?->id,
+                    'type' => StockMovement::TYPE_SALE,
+                    'quantity' => -$quantity,
+                    'unit_cost' => $product->cost,
+                    'notes' => 'Venta '.$sale->folio(),
+                    'reference_type' => Sale::class,
+                    'reference_id' => $sale->id,
+                ]);
+            }
+        });
+
+        return $conflicts;
     }
 }

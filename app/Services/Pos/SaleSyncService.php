@@ -1,0 +1,404 @@
+<?php
+
+namespace App\Services\Pos;
+
+use App\Enums\SaleStatus;
+use App\Models\PosDevice;
+use App\Models\PosNumberRange;
+use App\Models\Product;
+use App\Models\Sale;
+use App\Services\Inventory\StockManager;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Throwable;
+
+class SaleSyncService
+{
+    public function __construct(private readonly StockManager $stockManager) {}
+
+    /**
+     * @param  array<int, array<string, mixed>>  $sales
+     * @return array<string, mixed>
+     */
+    public function push(PosDevice $device, array $sales): array
+    {
+        $results = [];
+
+        foreach ($sales as $saleData) {
+            $results[] = $this->pushSale($device, $saleData);
+        }
+
+        return [
+            'api_version' => '1',
+            'server_time' => now()->toIso8601String(),
+            'results' => $results,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $saleData
+     * @return array<string, mixed>
+     */
+    private function pushSale(PosDevice $device, array $saleData): array
+    {
+        $uuid = Str::lower(trim((string) ($saleData['uuid'] ?? '')));
+        $series = Str::upper(trim((string) ($saleData['series'] ?? '')));
+        $number = (int) ($saleData['number'] ?? 0);
+
+        $existing = Sale::query()->where('uuid', $uuid)->first();
+
+        if ($existing !== null) {
+            return $this->saleResult($existing, 'duplicate');
+        }
+
+        $errors = [];
+
+        if ($series === '' || preg_match('/^[A-Z0-9-]{1,10}$/', $series) !== 1) {
+            $errors[] = 'La serie del folio no es válida.';
+        }
+
+        if ($number < 1) {
+            $errors[] = 'El número de folio no es válido.';
+        }
+
+        if ($errors !== []) {
+            return $this->rejectedResult($uuid, $errors, $series !== '' ? $series : null, $number > 0 ? $number : null);
+        }
+
+        $range = PosNumberRange::query()
+            ->where('pos_device_id', $device->id)
+            ->where('series', $series)
+            ->where('start_number', '<=', $number)
+            ->where('end_number', '>=', $number)
+            ->first();
+
+        if ($range === null) {
+            return $this->rejectedResult(
+                $uuid,
+                ["El folio {$series}-{$number} no pertenece a un rango asignado a esta terminal."],
+                $series,
+                $number,
+            );
+        }
+
+        if (Sale::query()->where('series', $series)->where('number', $number)->exists()) {
+            return $this->rejectedResult(
+                $uuid,
+                ["El folio {$series}-{$number} ya fue utilizado por otra venta."],
+                $series,
+                $number,
+            );
+        }
+
+        $itemsInput = is_array($saleData['items'] ?? null) ? $saleData['items'] : [];
+        $paymentsInput = is_array($saleData['payments'] ?? null) ? $saleData['payments'] : [];
+
+        if ($itemsInput === []) {
+            return $this->rejectedResult($uuid, ['La venta debe incluir al menos una línea.'], $series, $number);
+        }
+
+        if ($paymentsInput === []) {
+            return $this->rejectedResult($uuid, ['La venta debe incluir al menos un pago.'], $series, $number);
+        }
+
+        $productUuids = [];
+
+        foreach ($itemsInput as $itemData) {
+            $productUuid = Str::lower(trim((string) ($itemData['product_uuid'] ?? '')));
+
+            if ($productUuid === '') {
+                $errors[] = 'Una de las líneas no tiene producto.';
+            } else {
+                $productUuids[$productUuid] = true;
+            }
+        }
+
+        if ($errors !== []) {
+            return $this->rejectedResult($uuid, $errors, $series, $number);
+        }
+
+        $products = Product::query()
+            ->whereIn('uuid', array_keys($productUuids))
+            ->with('tax')
+            ->get()
+            ->keyBy(fn (Product $product): string => Str::lower($product->uuid));
+
+        $missing = array_values(array_diff(array_keys($productUuids), $products->keys()->all()));
+
+        if ($missing !== []) {
+            foreach ($missing as $productUuid) {
+                $errors[] = "El producto {$productUuid} no existe en esta tienda.";
+            }
+
+            return $this->rejectedResult($uuid, $errors, $series, $number);
+        }
+
+        $items = [];
+        $subtotal = 0.0;
+        $taxTotal = 0.0;
+        $total = 0.0;
+
+        foreach ($itemsInput as $index => $itemData) {
+            $productUuid = Str::lower(trim((string) ($itemData['product_uuid'] ?? '')));
+            $product = $products->get($productUuid);
+            $quantity = round((float) ($itemData['quantity'] ?? 0), 3);
+            $unitPrice = round((float) ($itemData['unit_price'] ?? 0), 2);
+
+            if ($quantity <= 0) {
+                $errors[] = 'La cantidad de la línea '.($index + 1).' debe ser mayor que cero.';
+
+                continue;
+            }
+
+            if ($unitPrice < 0) {
+                $errors[] = 'El precio unitario de la línea '.($index + 1).' no puede ser negativo.';
+
+                continue;
+            }
+
+            $taxRate = array_key_exists('tax_rate', $itemData) && $itemData['tax_rate'] !== null
+                ? (float) $itemData['tax_rate']
+                : (float) ($product->tax?->rate ?? 0);
+
+            $taxRate = max(0.0, min(100.0, $taxRate));
+
+            $taxIncluded = array_key_exists('tax_included', $itemData) && $itemData['tax_included'] !== null
+                ? (bool) $itemData['tax_included']
+                : (bool) ($product->tax?->is_included ?? false);
+
+            $lineBase = round($quantity * $unitPrice, 2);
+
+            if ($taxIncluded) {
+                $lineSubtotal = round($lineBase / (1 + ($taxRate / 100)), 2);
+                $lineTax = round($lineBase - $lineSubtotal, 2);
+                $lineTotal = round($lineSubtotal + $lineTax, 2);
+            } else {
+                $lineSubtotal = $lineBase;
+                $lineTax = round($lineSubtotal * ($taxRate / 100), 2);
+                $lineTotal = round($lineSubtotal + $lineTax, 2);
+            }
+
+            $subtotal += $lineSubtotal;
+            $taxTotal += $lineTax;
+            $total += $lineTotal;
+
+            $items[] = [
+                'tenant_id' => $device->tenant_id,
+                'product_id' => $product->id,
+                'product_uuid' => $product->uuid,
+                'product_name' => $product->name,
+                'sku' => $product->sku,
+                'quantity' => number_format($quantity, 3, '.', ''),
+                'unit_price' => number_format($unitPrice, 2, '.', ''),
+                'tax_rate' => number_format($taxRate, 2, '.', ''),
+                'tax_included' => $taxIncluded,
+                'line_subtotal' => number_format($lineSubtotal, 2, '.', ''),
+                'line_tax' => number_format($lineTax, 2, '.', ''),
+                'line_total' => number_format($lineTotal, 2, '.', ''),
+            ];
+        }
+
+        if ($errors !== []) {
+            return $this->rejectedResult($uuid, $errors, $series, $number);
+        }
+
+        $subtotal = round($subtotal, 2);
+        $taxTotal = round($taxTotal, 2);
+        $total = round($total, 2);
+
+        $reviewReasons = [];
+        $clientTotals = $saleData['totals'] ?? null;
+
+        if (is_array($clientTotals)) {
+            foreach (['subtotal' => $subtotal, 'tax_total' => $taxTotal, 'total' => $total] as $field => $serverValue) {
+                if (array_key_exists($field, $clientTotals) && $clientTotals[$field] !== null && is_numeric($clientTotals[$field])) {
+                    $clientValue = round((float) $clientTotals[$field], 2);
+
+                    if (abs($clientValue - $serverValue) > 0.01) {
+                        $reviewReasons[] = [
+                            'type' => 'totals_mismatch',
+                            'field' => $field,
+                            'client' => number_format($clientValue, 2, '.', ''),
+                            'server' => number_format($serverValue, 2, '.', ''),
+                        ];
+                    }
+                }
+            }
+        }
+
+        $payments = [];
+        $paymentSum = 0.0;
+
+        foreach ($paymentsInput as $index => $paymentData) {
+            $method = trim((string) ($paymentData['method'] ?? ''));
+            $amount = round((float) ($paymentData['amount'] ?? 0), 2);
+
+            if ($method === '') {
+                $errors[] = 'El método de pago de la fila '.($index + 1).' es obligatorio.';
+
+                continue;
+            }
+
+            if ($amount < 0) {
+                $errors[] = 'El monto de pago de la fila '.($index + 1).' no puede ser negativo.';
+
+                continue;
+            }
+
+            $paymentSum += $amount;
+            $reference = isset($paymentData['reference']) ? trim((string) $paymentData['reference']) : '';
+
+            $payments[] = [
+                'tenant_id' => $device->tenant_id,
+                'method' => mb_substr($method, 0, 30),
+                'amount' => number_format($amount, 2, '.', ''),
+                'reference' => $reference !== '' ? mb_substr($reference, 0, 120) : null,
+            ];
+        }
+
+        if ($errors !== []) {
+            return $this->rejectedResult($uuid, $errors, $series, $number);
+        }
+
+        $paymentSum = round($paymentSum, 2);
+
+        if (abs($paymentSum - $total) > 0.01) {
+            $reviewReasons[] = [
+                'type' => 'payments_mismatch',
+                'client' => number_format($paymentSum, 2, '.', ''),
+                'server' => number_format($total, 2, '.', ''),
+            ];
+        }
+
+        try {
+            $soldAtInput = $saleData['sold_at'] ?? $saleData['created_at'] ?? null;
+            $soldAt = $soldAtInput !== null
+                ? Carbon::parse((string) $soldAtInput)->setTimezone((string) config('app.timezone', 'UTC'))
+                : now();
+        } catch (Throwable) {
+            return $this->rejectedResult($uuid, ['La fecha de venta no es válida.'], $series, $number);
+        }
+
+        $notes = isset($saleData['notes']) && trim((string) $saleData['notes']) !== ''
+            ? mb_substr(trim((string) $saleData['notes']), 0, 1000)
+            : null;
+
+        try {
+            /** @var Sale $sale */
+            $sale = DB::transaction(function () use (
+                $device,
+                $uuid,
+                $range,
+                $series,
+                $number,
+                $subtotal,
+                $taxTotal,
+                $total,
+                $soldAt,
+                $notes,
+                $items,
+                $payments,
+                $reviewReasons,
+            ): Sale {
+                $sale = Sale::query()->create([
+                    'tenant_id' => $device->tenant_id,
+                    'uuid' => $uuid,
+                    'branch_id' => $device->branch_id,
+                    'warehouse_id' => $device->warehouse_id,
+                    'pos_device_id' => $device->id,
+                    'pos_number_range_id' => $range->id,
+                    'series' => $series,
+                    'number' => $number,
+                    'status' => SaleStatus::Accepted,
+                    'subtotal' => number_format($subtotal, 2, '.', ''),
+                    'tax_total' => number_format($taxTotal, 2, '.', ''),
+                    'total' => number_format($total, 2, '.', ''),
+                    'sold_at' => $soldAt,
+                    'synced_at' => now(),
+                    'review_reasons' => null,
+                    'notes' => $notes,
+                ]);
+
+                foreach ($items as $item) {
+                    $sale->items()->create($item);
+                }
+
+                foreach ($payments as $payment) {
+                    $sale->payments()->create($payment);
+                }
+
+                $stockConflicts = $this->stockManager->recordSale($sale, null);
+                $reasons = array_merge($reviewReasons, $stockConflicts);
+
+                if ($reasons !== []) {
+                    $sale->update([
+                        'status' => SaleStatus::NeedsReview,
+                        'review_reasons' => $reasons,
+                    ]);
+                }
+
+                return $sale->fresh(['items', 'payments']);
+            });
+        } catch (ValidationException $exception) {
+            $messages = collect($exception->errors())->flatten()->values()->all();
+
+            return $this->rejectedResult($uuid, $messages, $series, $number);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return $this->rejectedResult(
+                $uuid,
+                ['No se pudo registrar la venta en el servidor.'],
+                $series,
+                $number,
+            );
+        }
+
+        $status = $sale->status === SaleStatus::NeedsReview ? 'needs_review' : 'accepted';
+
+        return $this->saleResult($sale, $status);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function saleResult(Sale $sale, string $status): array
+    {
+        return [
+            'uuid' => $sale->uuid,
+            'status' => $status,
+            'series' => $sale->series,
+            'number' => (int) $sale->number,
+            'folio' => $sale->folio(),
+            'sale_status' => $sale->status->value,
+            'totals' => [
+                'subtotal' => (string) $sale->subtotal,
+                'tax_total' => (string) $sale->tax_total,
+                'total' => (string) $sale->total,
+            ],
+            'review_reasons' => $sale->review_reasons ?? [],
+            'errors' => [],
+        ];
+    }
+
+    /**
+     * @param  array<int, string>  $errors
+     * @return array<string, mixed>
+     */
+    private function rejectedResult(string $uuid, array $errors, ?string $series = null, ?int $number = null): array
+    {
+        return [
+            'uuid' => $uuid,
+            'status' => 'rejected',
+            'series' => $series,
+            'number' => $number,
+            'folio' => $series !== null && $number !== null ? $series.'-'.$number : null,
+            'sale_status' => null,
+            'totals' => null,
+            'review_reasons' => [],
+            'errors' => $errors,
+        ];
+    }
+}

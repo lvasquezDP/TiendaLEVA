@@ -34,6 +34,9 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 - Pull incremental Fase 2B: `GET /api/pos/sync/pull` devuelve catálogo, precios, impuestos,
   sucursales, almacenes, stock y tombstones por cursor opaco, con filtro `resources` y paginación
   `has_more` (`POS_SYNC_PAGE_SIZE`).
+- Push y numeración Fase 2C: `POST /api/pos/sync/push` registra ventas offline idempotentes por
+  UUID (líneas, pagos y stock vía `StockManager`), marca `needs_review` sobreventa/diferencias y
+  `POST /api/pos/sync/numbering/claim` asigna rangos de folios disjuntos por terminal.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -297,7 +300,7 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - La configuración de la tienda se abre en `/stores/{tenant}/settings`; si hay un tenant resuelto,
   la página usa el layout del workspace y vuelve a `/app`.
 
-## Sincronización y terminales POS (Tandas 2A y 2B)
+## Sincronización y terminales POS (Tandas 2A, 2B y 2C)
 
 La base técnica para el POS offline quedó documentada en
 [`docs/sync-contract.md`](docs/sync-contract.md). Lo implementado es:
@@ -333,9 +336,21 @@ La base técnica para el POS offline quedó documentada en
   configura con `POS_SYNC_PAGE_SIZE` (200 por defecto). Un cursor o recurso inválido responde
   `422`; los tokens inválidos/revocados/ajenos responden `401`. Sólo se devuelven datos y
   tombstones del tenant autenticado.
-- **Pendiente para Tanda 2C**: `push` de ventas y movimientos con idempotencia, resolución de
-  conflictos y rangos de numeración por terminal. El formato objetivo está descrito en el
-  contrato.
+- **Push de ventas (`POST /api/pos/sync/push`)**: recibe lotes de hasta 200 ventas offline con
+  `uuid` generado por el cliente (clave de idempotencia), `series`/`number` de un rango asignado a
+  la terminal, `items` por `product_uuid` con snapshot de precio/impuesto, `payments` y `totals`.
+  El servidor recalcula totales y pagos, guarda `sales`/`sale_items`/`sale_payments` y descuenta
+  stock con `StockManager::recordSale` creando movimientos `sale` con referencia a la venta.
+  Respuesta por venta: `accepted`, `duplicate` (mismo UUID sin efectos), `needs_review` (sobreventa
+  con stock negativo o diferencias de totales/pagos, indicadas en `review_reasons`) o `rejected`
+  (folio fuera de rango/duplicado, producto ajeno/inexistente o datos inválidos; no guarda nada).
+- **Rangos de numeración por terminal (`POST /api/pos/sync/numbering/claim`)**: asigna un rango
+  consecutivo y disjunto por terminal y serie (`POS_NUMBERING_SERIES`, `POS_NUMBERING_RANGE_SIZE`,
+  `POS_NUMBERING_MAX_RANGE_SIZE`). `GET /api/pos/me` y `POST /api/pos/pair` exponen la
+  configuración y los últimos rangos en `numbering`.
+- **Pendiente para Fases 3/4**: PWA POS offline, UI de ventas/backoffice, carrito, caja, tickets y
+  devoluciones. El backend de sincronización y el contrato v1 están listos en
+  `docs/sync-contract.md`.
 
 ## Catálogo
 
@@ -430,20 +445,20 @@ La base técnica para el POS offline quedó documentada en
 ```
 app/
   Console/Commands/         SendTrialEndingReminders
-  Enums/                    SubscriptionStatus, SupplierDocumentStatus, SupplierDocumentSource
+  Enums/                    SubscriptionStatus, SaleStatus, SupplierDocumentStatus, SupplierDocumentSource
   Filament/                 Panel de plataforma
   Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase controllers
-  Http/Controllers/Api/Pos/ PosAuthController (emparejamiento y /me)
+  Http/Controllers/Api/Pos/ PosAuthController (emparejamiento/me), SyncController (pull/push), NumberingController (rangos)
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, AuthenticatePosDevice, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request, Api/Pos/*
   Jobs/                     ProcessSupplierDocument
   Mail/                     Correos transaccionales
   Models/Concerns/          BelongsToTenant, Syncable
-  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, SyncTombstone
+  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, SyncTombstone
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
-  Services/Pos/             PosDeviceManager, PosSyncService
+  Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService
   Services/Purchasing/      PurchaseManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
   Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult
@@ -456,7 +471,7 @@ config/pos.php
 config/purchasing.php
 config/tenancy.php
 docs/sync-contract.md       Contrato v1 de sincronización POS
-database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items, supplier_documents, supplier_document_lines, supplier_product_mappings, pos_devices, sync_tombstones; uuid de sincronización y qr_payload
+database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items, supplier_documents, supplier_document_lines, supplier_product_mappings, pos_devices, pos_number_sequences, pos_number_ranges, sales, sale_items, sale_payments, sync_tombstones; uuid de sincronización y qr_payload
 resources/js/
   components/               UI compartida + tenant-sidebar + tenant/product-form + tenant/purchase-form + flash-messages
   layouts/                  Layouts central y tenant
@@ -464,7 +479,7 @@ resources/js/
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales
-  api.php                   API POS (/api/pos/pair, /api/pos/me, /api/pos/sync/pull)
+  api.php                   API POS (/api/pos/pair, /api/pos/me, /api/pos/sync/pull, /api/pos/sync/push, /api/pos/sync/numbering/claim)
   tenant.php                Workspace /app del tenant
   channels.php              Canales de broadcasting
   auth.php / settings.php   Autenticación y ajustes
@@ -501,7 +516,7 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
-| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras (con edición en borrador y deduplicación por documento); lectura de facturas de proveedor hecha (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A, 1B y 1C) con drivers nube/IA configurables deshabilitados por defecto; sincronización 2A y 2B hecha (UUIDs, tombstones, emparejamiento/auth de terminales POS, `docs/sync-contract.md` y `GET /api/pos/sync/pull` incremental con paginación); faltan push/rangos 2C, validación real de facturas/credenciales e importación de catálogo |
+| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras (con edición en borrador y deduplicación por documento); lectura de facturas de proveedor hecha (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A, 1B y 1C) con drivers nube/IA configurables deshabilitados por defecto; sincronización 2A, 2B y 2C hecha (UUIDs, tombstones, emparejamiento/auth de terminales POS, `docs/sync-contract.md`, pull incremental con paginación, push idempotente de ventas con stock vía `StockManager` y rangos de numeración por terminal); faltan UI/PWA POS, validación real de facturas/credenciales e importación de catálogo |
 | 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
 | 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |

@@ -1,9 +1,10 @@
 # Contrato de sincronización POS — v1
 
-> Estado: **Tandas 2A y 2B implementadas** (UUIDs, tombstones, emparejamiento/autenticación de
-> terminales y `GET /api/pos/sync/pull` incremental para catálogo/stock/tombstones). El `push` de
-> ventas y movimientos de la sección 5.2 es el contrato objetivo de la Tanda 2C; todavía no está
-> implementado.
+> Estado: **Tandas 2A, 2B y 2C implementadas** (UUIDs, tombstones, emparejamiento/
+> autenticación de terminales, `GET /api/pos/sync/pull` incremental, `POST /api/pos/sync/push`
+> idempotente de ventas con stock vía `StockManager`, y rangos de numeración por terminal con
+> `POST /api/pos/sync/numbering/claim`). La PWA POS offline y la UI de ventas/backoffice quedan
+> para las Fases 3 y 4.
 
 ## 1. Principios
 
@@ -66,6 +67,13 @@ Respuesta `201`:
     "warehouse": { "uuid": "…", "name": "Almacén principal" },
     "tenant": { "slug": "demo", "name": "Tienda Demo", "currency": "MXN", "timezone": "America/Mexico_City" }
   },
+  "numbering": {
+    "default_series": "POS",
+    "default_range_size": 100,
+    "max_range_size": 1000,
+    "claim_endpoint": "/api/pos/sync/numbering/claim",
+    "ranges": []
+  },
   "server_time": "2026-12-17T10:00:00+00:00"
 }
 ```
@@ -81,6 +89,13 @@ Respuesta `200`:
 {
   "api_version": "1",
   "device": { "...": "mismo formato que en pair" },
+  "numbering": {
+    "default_series": "POS",
+    "default_range_size": 100,
+    "max_range_size": 1000,
+    "claim_endpoint": "/api/pos/sync/numbering/claim",
+    "ranges": [{ "series": "POS", "start": 1, "end": 100 }]
+  },
   "server_time": "2026-12-17T10:00:00+00:00"
 }
 ```
@@ -91,7 +106,7 @@ Respuesta `200`:
 - Errores: `401` si falta el token o es inválido/revocado o pertenece a otra tienda.
 - La PWA guarda el token en almacenamiento local; no debe incluirlo en logs ni en URLs.
 
-## 4. Identidad y cursores (implementado en Tanda 2A)
+## 4. Identidad y cursores
 
 ### 4.1 UUID
 
@@ -106,6 +121,7 @@ Las siguientes tablas tienen columna `uuid` (UUID v4, único por `tenant_id`, í
 - `products`
 - `stocks`
 - `stock_movements`
+- `sales` (el UUID lo genera el cliente para idempotencia)
 
 Las terminales POS (`pos_devices`) también tienen `uuid` y se exponen por ese identificador.
 La migración de metadatos rellena UUIDs de registros existentes.
@@ -204,24 +220,150 @@ Reglas:
   mezcla datos de otras tiendas y los tombstones de otros tenants no se incluyen.
 - `server_time` se expone en ISO 8601 UTC; los `updated_at` y `deleted_at` también.
 
-### 5.2 `POST /api/pos/sync/push` — ventas y movimientos (Tanda 2C, pendiente)
+### 5.2 `POST /api/pos/sync/push` — ventas y movimientos (implementado en Tanda 2C)
 
-- Cada venta lleva `uuid` generada en el cliente, sucursal/almacén (de la terminal), líneas con
-  `product_uuid`, cantidades, precios/impuestos snapshot, pagos y `created_at` local.
-- Idempotencia: si llega un `uuid` ya procesado, el servidor responde con el resultado previo y
-  no duplica venta, pagos, movimientos de stock ni tickets.
-- El servidor recalcula totales y valida stock; las diferencias se marcan para revisión o se
-  resuelven según la política de sobreventa que se defina en 2C.
-- Los movimientos de stock de venta se crean exclusivamente vía `StockManager`, con referencia
-  polimórfica a la venta y `uuid` generado/aceptado de forma idempotente.
-- La respuesta incluye por venta `status` (`accepted`, `duplicate`, `needs_review`, `rejected`),
-  folio asignado, detalles de diferencias y el nuevo `server_time`.
+Requiere `Authorization: Bearer <token>` de una terminal emparejada (`tenant.required` +
+`pos.device`). Acepta hasta 200 ventas por lote y responde `200` con un resultado por venta; los
+errores estructurales del request (por ejemplo `sales` vacío o un campo con tipo inválido)
+responden `422`.
 
-### 5.3 Rangos de numeración por terminal
+Request:
 
-- Cada terminal tendrá rangos reservados de folios para vender sin conexión; el servidor
-  garantizará unicidad por tenant/serie y expondrá los rangos disponibles en el handshake/pull.
-- El diseño de series/rangos se cerrará junto con las tablas de ventas en 2C.
+```json
+{
+  "sales": [
+    {
+      "uuid": "550e8400-e29b-41d4-a716-446655440000",
+      "series": "POS",
+      "number": 1,
+      "sold_at": "2026-12-17T10:30:00-06:00",
+      "notes": "Venta mostrador",
+      "items": [
+        {
+          "product_uuid": "…",
+          "quantity": "2",
+          "unit_price": "150.00",
+          "tax_rate": "16.00",
+          "tax_included": false
+        }
+      ],
+      "payments": [
+        { "method": "cash", "amount": "348.00", "reference": null }
+      ],
+      "totals": { "subtotal": "300.00", "tax_total": "48.00", "total": "348.00" }
+    }
+  ]
+}
+```
+
+- `uuid` es generado por el cliente y es la clave de idempotencia por tenant.
+- `series` y `number` deben caer dentro de un rango de folios reclamado por la terminal
+  (sección 5.3) y el folio `(series, number)` es único por tenant. `series` se normaliza a
+  mayúsculas.
+- `sold_at` es la fecha/hora local de la venta (se acepta `created_at` como alias si no viene
+  `sold_at`; si faltan ambos se usa la hora del servidor).
+- La sucursal y el almacén de la venta son los de la terminal autenticada (`PosDevice`); no se
+  aceptan IDs de sucursal/almacén en el payload.
+- Cada línea referencia el producto por `product_uuid` del tenant. `tax_rate` y `tax_included` son
+  snapshots del POS; si se omiten se usan el impuesto configurado en el producto.
+- El servidor ignora el precio/total declarado para calcular: recalcula `line_subtotal`,
+  `line_tax`, `line_total` y los totales de la venta a partir de `quantity`, `unit_price`,
+  `tax_rate` y `tax_included` (misma convención que compras: si `tax_included` es true, el precio
+  incluye impuesto). Los totales del servidor son los que quedan guardados.
+- Los pagos se guardan tal cual (`method`, `amount`, `reference`) y su suma se compara contra el
+  total calculado.
+
+Respuesta `200`:
+
+```json
+{
+  "api_version": "1",
+  "server_time": "2026-12-17T10:35:00+00:00",
+  "results": [
+    {
+      "uuid": "550e8400-e29b-41d4-a716-446655440000",
+      "status": "accepted",
+      "series": "POS",
+      "number": 1,
+      "folio": "POS-1",
+      "sale_status": "accepted",
+      "totals": { "subtotal": "300.00", "tax_total": "48.00", "total": "348.00" },
+      "review_reasons": [],
+      "errors": []
+    }
+  ]
+}
+```
+
+Estados por venta:
+
+- `accepted`: venta guardada con `sale_status: "accepted"`, líneas, pagos y movimientos de stock.
+- `duplicate`: ya existía una venta con el mismo `uuid` en el tenant; no se duplican venta,
+  pagos, folios ni movimientos, y se devuelven los datos guardados (`sale_status` real).
+- `needs_review`: la venta se guardó con `sale_status: "needs_review"` usando los totales del
+  servidor; `review_reasons` detalla los motivos:
+  - `insufficient_stock`: `{type, product_uuid, product_name, requested, available}`. Política
+    de sobreventa offline: la venta no se rechaza; el stock se descuenta igual y puede quedar
+    negativo para que el inventario refleje la realidad y el backoffice lo revise.
+  - `totals_mismatch`: `{type, field, client, server}` por cada campo de `totals` enviado que no
+    coincida (tolerancia 0.01).
+  - `payments_mismatch`: `{type, client, server}` si la suma de pagos difiere del total calculado.
+- `rejected`: la venta no se guarda ni mueve stock; `sale_status` y `totals` son `null` y
+  `errors` contiene la lista de motivos. Motivos: folio fuera de un rango asignado a la terminal,
+  folio ya usado por otra venta del tenant, producto inexistente en el tenant, o datos de línea/
+  pago inválidos.
+
+Stock y referencias:
+
+- Los movimientos se crean únicamente mediante `StockManager::recordSale` (transacción con
+  `lockForUpdate` por producto/almacén), con `type: "sale"`, cantidad negativa, `unit_cost` del
+  costo del producto, `notes: "Venta SERIE-NUMERO"` y referencia polimórfica a `Sale`.
+- Los productos con `track_stock = false` no generan stock ni movimiento; sí se guardan en la
+  venta.
+- Las ventas se guardan en `sales`, las líneas snapshot en `sale_items` (nombre, SKU,
+  `product_uuid`, precio, impuesto y totales) y los pagos en `sale_payments`.
+- Si la terminal reintenta un lote, las ventas ya aceptadas vuelven como `duplicate` y las
+  rechazadas pueden reenviarse corregidas con el mismo `uuid` (no se persistieron).
+
+### 5.3 Rangos de numeración por terminal (implementado en Tanda 2C)
+
+`POST /api/pos/sync/numbering/claim` (requiere Bearer token de terminal)
+
+Request opcional:
+
+```json
+{ "series": "POS", "size": 100 }
+```
+
+- `series`: 1-10 caracteres `[A-Z0-9-]` (se normaliza a mayúsculas). Default
+  `POS_NUMBERING_SERIES` (`POS`).
+- `size`: entero positivo. Default `POS_NUMBERING_RANGE_SIZE` (`100`), máximo
+  `POS_NUMBERING_MAX_RANGE_SIZE` (`1000`).
+
+Respuesta `201`:
+
+```json
+{
+  "api_version": "1",
+  "device_uuid": "…",
+  "series": "POS",
+  "start": 1,
+  "end": 100,
+  "size": 100,
+  "server_time": "2026-12-17T10:00:00+00:00"
+}
+```
+
+Reglas:
+
+- Los rangos de una misma serie son **disjuntos por tenant y terminal**: el servidor lleva
+  `pos_number_sequences` por `(tenant_id, series)` y crea un rango consecutivo en
+  `pos_number_ranges` ligado a la terminal, por lo que dos terminales nunca reciben folios
+  solapados.
+- La terminal usa los números de su rango para vender sin conexión y los envía en cada venta
+  (`series`, `number`). El push rechaza folios fuera de sus rangos o ya usados por otra venta.
+- `GET /api/pos/me` y `POST /api/pos/pair` incluyen la configuración de numeración y los últimos 20
+  rangos de la terminal en el objeto `numbering` del handshake.
 
 ## 6. Seguridad y operación
 
@@ -231,3 +373,5 @@ Reglas:
 - Cada respuesta API expone solo UUIDs y datos del tenant/terminal autenticados, nunca IDs
   internos ni información de otras tiendas.
 - Los endpoints `tenant.required` y `pos.device` son obligatorios en toda ruta POS.
+- Las ventas no se pueden modificar por la API de push; el reintento con el mismo UUID es
+  idempotente. Cancelaciones, devoluciones y notas de crédito se definirán en fases posteriores.

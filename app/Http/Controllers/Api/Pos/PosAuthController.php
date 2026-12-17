@@ -6,13 +6,14 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Pos\StorePosPairingRequest;
 use App\Models\PosDevice;
 use App\Services\Pos\PosDeviceManager;
+use App\Services\Pos\PosNumberingService;
 use App\Tenancy\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class PosAuthController extends Controller
 {
-    public function pair(StorePosPairingRequest $request, PosDeviceManager $manager): JsonResponse
+    public function pair(StorePosPairingRequest $request, PosDeviceManager $manager, PosNumberingService $numbering): JsonResponse
     {
         $tenant = app(TenantContext::class)->get();
         abort_if($tenant === null, 404);
@@ -25,11 +26,12 @@ class PosAuthController extends Controller
             'token_type' => 'Bearer',
             'token' => $result['token'],
             'device' => $this->devicePayload($result['device']),
+            'numbering' => $numbering->deviceInfo($result['device']),
             'server_time' => now()->toIso8601String(),
         ], 201);
     }
 
-    public function me(Request $request): JsonResponse
+    public function me(Request $request, PosNumberingService $numbering): JsonResponse
     {
         $device = $request->attributes->get('pos_device');
 
@@ -40,6 +42,7 @@ class PosAuthController extends Controller
         return response()->json([
             'api_version' => '1',
             'device' => $this->devicePayload($device),
+            'numbering' => $numbering->deviceInfo($device),
             'server_time' => now()->toIso8601String(),
         ]);
     }

@@ -9,11 +9,13 @@ SKU/barcode and initial stock), inventory (adjustments, transfers, low-stock ale
 history), and suppliers/purchases (draft, receive into stock, cancel). Supplier invoice reading
 Tandas 1A, 1B and 1C are done for Mexican CFDI XML, PDF/photos via local Tesseract OCR, QR header
 prefill/preview/review, product creation from review, and optional cloud/AI drivers (disabled by
-default). Sync Tandas 2A/2B are done: UUIDs/tombstones for catalog and inventory, sync contract in
+default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and inventory, sync contract in
 `docs/sync-contract.md`, POS terminal pairing/Bearer auth (`/app/pos-devices`, `/api/pos/pair`,
-`/api/pos/me`) and incremental pull (`GET /api/pos/sync/pull`). Remaining: sync push/numbering
-(2C), real-document validation/credentials, catalog import, sales/POS, online payments and webhooks.
-`README.md` is the architecture/roadmap reference; keep it in sync when changing design.
+`/api/pos/me`), incremental pull (`GET /api/pos/sync/pull`), idempotent sales push
+(`POST /api/pos/sync/push`) with stock via `StockManager`, and per-device number ranges
+(`POST /api/pos/sync/numbering/claim`). Remaining: POS online/offline UI/PWA, real-document
+validation/credentials, catalog import, online payments and webhooks. `README.md` is the
+architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -138,6 +140,22 @@ fail with `Vite manifest not found`.
   `POS_SYNC_PAGE_SIZE` (200 default). Payloads use UUIDs/related `*_uuid`, decimals as strings and
   ISO 8601 UTC dates; invalid cursor/resource -> 422, invalid token -> 401. Keep
   `PosSyncService`, `docs/sync-contract.md` and tests aligned when adding syncable resources.
+- Sales push is `POST /api/pos/sync/push` (`tenant.required` + `pos.device`) orchestrated by
+  `SaleSyncService`: batches up to 200 sales, idempotent by client `uuid` (returns `duplicate` with
+  no side effects), requires `series`/`number` inside a range of the authenticated device, resolves
+  products by UUID of the tenant, stores snapshots in `sales`/`sale_items`/`sale_payments`, and
+  recomputes totals/payments from line snapshots (server totals authoritative; `totals`/payments
+  mismatches become `needs_review`). `rejected` saves nothing (unknown product, duplicate/outside
+  folio, invalid data); structural errors are 422. Stock is deducted only by
+  `StockManager::recordSale` (type `sale`, negative quantity, reference `Sale`), skipping
+  `track_stock=false`; oversell policy is allowed, can go negative and marks `needs_review` with
+  `review_reasons` (`insufficient_stock`, `totals_mismatch`, `payments_mismatch`).
+- Numbering ranges are managed by `PosNumberingService`: `POST /api/pos/sync/numbering/claim`
+  allocates consecutive, disjoint ranges per tenant/series/device using `pos_number_sequences` and
+  `pos_number_ranges` (`lockForUpdate`), config `POS_NUMBERING_SERIES` (POS),
+  `POS_NUMBERING_RANGE_SIZE` (100), `POS_NUMBERING_MAX_RANGE_SIZE` (1000). `/api/pos/pair` and
+  `/api/pos/me` include `numbering` defaults/endpoint/latest ranges for the device; `sales` has
+  unique `(tenant_id, uuid)` and `(tenant_id, series, number)` constraints.
 - Every new tenant-owned feature needs a two-tenant isolation test under `tests/Feature/Tenancy/`
   (or its feature folder).
 - Registration uses `App\Http\Requests\Auth\RegisterRequest`; the controller transaction creates the
@@ -241,20 +259,26 @@ fail with `Vite manifest not found`.
 - Sync UUID/tombstone/cursor behavior is covered in `SyncMetadataTest`; POS pairing UI/API, bearer
   auth, expiry, revoke/regenerate and tenant isolation are covered in `PosDevicePairingTest`;
   incremental pull, tombstones, resource filtering, pagination/has_more, cursor validation and
-  tenant isolation are covered in `PosSyncPullTest`.
+  tenant isolation are covered in `PosSyncPullTest`; numbering ranges, sale push/idempotency,
+  server totals, oversell/`needs_review` policy, rejections and tenant isolation are covered in
+  `PosSaleSyncTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 
 - The planned POS is a **standalone PWA at `/pos`** with its own service worker and IndexedDB, not an
   Inertia page. Don't entangle the backoffice with offline storage. Read `docs/sync-contract.md`
-  before adding push endpoints, sales tables or offline sync logic; pull is implemented in
-  `PosSyncService` and sync payloads use UUIDs, not numeric IDs.
+  before adding sales UI/PWA sync logic or changing sync payloads; pull is in `PosSyncService`,
+  push/numbering in `SaleSyncService`/`PosNumberingService`, and sync payloads use UUIDs, not
+  numeric IDs.
 - POS terminals authenticate with per-device Bearer tokens issued by one-time pairing codes; never
   trust tenant/device IDs from request bodies and never return token/code values in API responses
   except the `pair` response. Keep HMAC hashing via `PosDeviceManager::hashSecret`.
-- Stock movements are append-only; initial stock, adjustments, transfers and purchases are created
-  by `StockManager`. Never mutate stock directly.
+- Stock movements are append-only; initial stock, adjustments, transfers, purchases and sales
+  (`StockManager::recordSale`, type `sale`, negative quantity, reference `Sale`) are created by
+  `StockManager`. Never mutate stock directly. Sale push is idempotent by client `uuid`; retries
+  return `duplicate` without creating another sale or movement, and oversold sales are recorded
+  with negative stock plus `needs_review` per the documented offline policy.
 - Purchase receiving is idempotent only by status check (`draft` -> `received`); do not add a second
   path that increments stock for a received purchase.
 - Supplier invoice OCR/QR must stay behind `InvoiceExtractor`/`ProcessRunner`; never interpolate user

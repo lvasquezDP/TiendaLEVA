@@ -22,12 +22,14 @@ suscripciones y métricas.
 curso: catálogo, inventario y compras operativos (incluye edición de borradores, deduplicación de
 documentos y lectura de facturas de proveedor en México: XML CFDI en Tanda 1A, PDF/fotos con
 Tesseract local en Tanda 1B y QR + creación de producto en revisión + drivers nube/IA configurables
-en Tanda 1C). La sincronización 2A y 2B está hecha: UUIDs y tombstones en entidades
+en Tanda 1C). La sincronización 2A, 2B y 2C está hecha: UUIDs y tombstones en entidades
 sincronizables, contrato en `docs/sync-contract.md`, emparejamiento/autenticación de terminales POS
-(`/app/pos-devices`, `/api/pos/pair`, `/api/pos/me`) y `GET /api/pos/sync/pull` incremental de
-catálogo/stock/tombstones con cursor opaco, filtro de recursos y paginación `has_more`; falta el
-`push`/rangos de numeración (2C), validación con documentos reales/credenciales externas e
-importación de catálogo. POS, reportes, empleados, chat y producción siguen pendientes.
+(`/app/pos-devices`, `/api/pos/pair`, `/api/pos/me`), `GET /api/pos/sync/pull` incremental de
+catálogo/stock/tombstones con cursor opaco/filtro/paginación, `POST /api/pos/sync/push` idempotente
+de ventas/líneas/pagos con descuento de stock vía `StockManager` y `POST /api/pos/sync/numbering/claim`
+para rangos de folios por terminal. Faltan la PWA/UI POS de las Fases 3/4, validación con documentos
+reales/credenciales externas e importación de catálogo; reportes, empleados, chat y producción siguen
+pendientes.
 
 ---
 
@@ -44,7 +46,7 @@ importación de catálogo. POS, reportes, empleados, chat y producción siguen p
 | Colas / scheduler | Base de datos local; `composer dev` levanta worker y scheduler. El worker de Docker usa timeout 180 para OCR |
 | Correo local | SMTP en `127.0.0.1:1025`; tests usan driver `array` |
 | CI | GitHub Actions: build, TypeScript, Pint y tests |
-| API POS | `routes/api.php` bajo `/api/pos`; emparejamiento por código, Bearer token hasheado (sin Sanctum) y pull incremental |
+| API POS | `routes/api.php` bajo `/api/pos`; emparejamiento por código, Bearer token hasheado (sin Sanctum), pull incremental, push de ventas y numeración |
 
 **Comandos principales**
 
@@ -307,9 +309,26 @@ tenant y se gestionan en `/app/locations`.
       `deleted` (tombstones), pagina con `POS_SYNC_PAGE_SIZE` (default 200) y marca `has_more`.
       Cursor/recurso inválido responden 422; datos y tombstones se filtran por tenant; el contrato
       está actualizado en `docs/sync-contract.md`.
-- [ ] Endpoints `push` de ventas/movimientos con idempotencia por UUID y resolución de conflictos
-      (Tanda 2C).
-- [ ] Definición de rangos de numeración por terminal junto con las tablas de ventas (2C).
+- [x] Tanda 2C: tablas `sales`, `sale_items`, `sale_payments`, `pos_number_sequences` y
+      `pos_number_ranges`; modelos `Sale` (con `SaleStatus` accepted/needs_review, `Syncable`),
+      `SaleItem`, `SalePayment`, `PosNumberSequence`, `PosNumberRange`.
+- [x] `POST /api/pos/sync/push` (tenant.required + pos.device) procesa lotes de hasta 200 ventas:
+      idempotencia por `uuid` (`duplicate` sin efectos), folio dentro de rango de la terminal y
+      único por tenant/serie (`rejected` si no), productos por `product_uuid` del tenant
+      (`rejected` si falta), líneas y pagos snapshot, totales recalculados por el servidor
+      (desde cantidad/precio/tasa/impuesto incluido; `totals`/pagos del cliente sólo se comparan),
+      stock descontado únicamente vía `StockManager::recordSale` con movimientos `sale` negativos
+      y referencia a `Sale`. Respuesta por venta `accepted`/`duplicate`/`needs_review`/`rejected`;
+      `needs_review` cubre `totals_mismatch`, `payments_mismatch` e `insufficient_stock` (política
+      de sobreventa offline: permite stock negativo y marca la venta con `review_reasons`).
+- [x] Numeración por terminal: `POST /api/pos/sync/numbering/claim` (`series`/`size` opcionales)
+      asigna rangos consecutivos y disjuntos por tenant/serie/terminal; configuración
+      `POS_NUMBERING_SERIES` (POS), `POS_NUMBERING_RANGE_SIZE` (100) y
+      `POS_NUMBERING_MAX_RANGE_SIZE` (1000). `/api/pos/pair` y `/api/pos/me` exponen `numbering`
+      con defaults, endpoint de reclamo y últimos 20 rangos de la terminal.
+- [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): backend de sincronización listo;
+      falta construir el cliente IndexedDB/outbox, carrito, caja, tickets, devoluciones y pantallas
+      de ventas.
 
 ## Fase 3 — POS online
 
@@ -385,14 +404,15 @@ tenant y se gestionan en `/app/locations`.
       externos y descarga automática de XML desde QR.
 - [ ] Importación y limpieza del catálogo anterior.
 - [ ] Catálogo maestro opcional y enriquecimiento por código de barras.
-- [~] Sincronización POS offline: Tandas 2A y 2B hechas (UUIDs, tombstones, contrato, auth de
-      terminales y `pull` incremental con paginación); faltan `push` y rangos de numeración (2C).
+- [~] Sincronización POS offline: Tandas 2A, 2B y 2C hechas (UUIDs, tombstones, contrato, auth,
+      `pull` incremental, `push` idempotente de ventas y rangos de numeración); falta la PWA/UI POS
+      que consuma el backend y validar con terminales reales.
 - [ ] POS online y offline.
 - [ ] Reportes, empleados/roles y chat.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 148 tests / 1314 assertions al cierre de esta actualización.
+- [~] Tests: 154 tests / 1455 assertions al cierre de esta actualización.
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.
 
@@ -438,6 +458,17 @@ tenant y se gestionan en `/app/locations`.
     autenticado; el cursor es opaco con estado `(updated_at, id)` por recurso y de tombstones, y la
     paginación usa `POS_SYNC_PAGE_SIZE` con `has_more`. Al añadir un recurso sincronizable hay que
     actualizar `PosSyncService`, el contrato y las pruebas.
+19. El push de ventas lo orquesta `SaleSyncService`: es idempotente por `uuid` de venta, usa la
+    sucursal/almacén de la terminal autenticada, guarda snapshots en `sale_items`/`sale_payments`,
+    recalcula totales en servidor desde las líneas (nunca confía en `totals` del cliente) y valida
+    folio dentro de `pos_number_ranges` de esa terminal y único por tenant/serie. Los únicos
+    movimientos de stock de venta los crea `StockManager::recordSale` (cantidad negativa, tipo
+    `sale`, referencia `Sale`); la política de sobreventa offline permite stock negativo y marca
+    `needs_review` con `review_reasons`, nunca otra ruta de mutación de stock.
+20. Los rangos de numeración los asigna `PosNumberingService`: secuencia por tenant/serie con
+    `lockForUpdate`, rangos consecutivos y disjuntos por terminal en `pos_number_ranges`; la
+    configuración vive en `config/pos.php`/`.env` (`POS_NUMBERING_*`) y `/api/pos/me` expone los
+    rangos de la terminal. Un push con folio fuera de rango o duplicado se rechaza sin persistir.
 
 ---
 
@@ -454,7 +485,9 @@ tenant y se gestionan en `/app/locations`.
   validarlos con documentos reales; la descarga automática de XML desde el QR queda descartada por
   ahora por seguridad (SSRF).
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
-- **POS offline:** definir hardware (PC/tablet), impresión y política de sobreventa.
+- **POS offline:** backend de sincronización 2A-2C y política de sobreventa offline (permite stock
+  negativo marcando `needs_review`) listos; falta definir hardware (PC/tablet), impresión, UI/PWA,
+  devoluciones/cancelaciones y revisión de ventas con `needs_review`.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
@@ -483,13 +516,14 @@ tenant y se gestionan en `/app/locations`.
 
 ## 9. Próximo paso recomendado
 
-1. Tanda 2C: `push` idempotente de ventas/movimientos, conflictos de stock y rangos de numeración
-   por terminal junto con las tablas de ventas, creando los movimientos solo vía `StockManager`.
+1. Arrancar Fase 3/4 POS online/offline sobre los endpoints `pair`/`me`/`pull`/`push`/numeración:
+   UI de ventas/backoffice, carrito, caja, tickets, PWA `/pos` con IndexedDB/outbox y revisión de
+   ventas `needs_review`.
 2. Validar el flujo de facturas de proveedor con XML, PDF, fotos y QR reales de México (OCR local,
    QR y, si se van a usar, drivers nube/IA con credenciales) y ajustar las heurísticas del parser o
    la UI si hace falta.
 3. Importar el catálogo anterior con un asistente de revisión (CSV con validación y duplicados).
-4. Cobros automáticos de Fase 1 y después POS online/offline.
+4. Cobros automáticos de Fase 1.
 
 > Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay
 > una limitación. Mantener las fases y los invariantes actualizados cuando cambie el diseño.

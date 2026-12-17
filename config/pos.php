@@ -27,4 +27,18 @@ return [
 
     'sync_page_size' => max(1, (int) env('POS_SYNC_PAGE_SIZE', 200)),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Numeración de ventas POS
+    |--------------------------------------------------------------------------
+    |
+    | Cada terminal reclama rangos de folios para vender sin conexión. Los
+    | rangos de una misma serie son disjuntos por tenant y terminal.
+    |
+    */
+
+    'numbering_series' => env('POS_NUMBERING_SERIES', 'POS'),
+    'numbering_range_size' => max(1, (int) env('POS_NUMBERING_RANGE_SIZE', 100)),
+    'numbering_max_range_size' => max(1, (int) env('POS_NUMBERING_MAX_RANGE_SIZE', 1000)),
+
 ];
