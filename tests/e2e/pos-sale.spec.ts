@@ -1,0 +1,70 @@
+import { expect, test } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+
+interface E2EState {
+    tenantSlug: string;
+    tenantName: string;
+    pairingCode: string;
+    productSku: string;
+    productName: string;
+    deviceName: string;
+}
+
+function loadState(): E2EState {
+    const file = path.join(currentDir, '.state.json');
+
+    if (!fs.existsSync(file)) {
+        throw new Error(
+            'Falta tests/e2e/.state.json. Ejecuta `php tests/e2e/prepare.php > tests/e2e/.state.json` (o el equivalente en Docker) antes de las pruebas E2E.',
+        );
+    }
+
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as E2EState;
+}
+
+const state = loadState();
+const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8000';
+
+test.use({
+    baseURL,
+    // En local/testing ResolveTenant acepta el header X-Tenant, así evitamos
+    // depender de resolución DNS de subdominios en el navegador de pruebas.
+    extraHTTPHeaders: {
+        'X-Tenant': state.tenantSlug,
+    },
+});
+
+test('empareja una terminal y registra una venta en efectivo con ticket', async ({ page }) => {
+    await page.goto('/pos');
+
+    await expect(page.getByTestId('pos-pairing-input')).toBeVisible();
+    await page.getByTestId('pos-pairing-input').fill(state.pairingCode);
+    await page.getByTestId('pos-pair-submit').click();
+
+    await expect(page.getByRole('heading', { name: new RegExp(state.deviceName) })).toBeVisible();
+
+    const product = page.getByTestId(`pos-product-${state.productSku}`);
+    await expect(product).toBeVisible({ timeout: 15_000 });
+    await product.click();
+
+    await expect(page.getByTestId('pos-pay-open')).toBeEnabled();
+    await page.getByTestId('pos-pay-open').click();
+
+    await page.getByTestId('pos-received-input').fill('500');
+    await expect(page.getByTestId('pos-change')).toContainText(/384[.,]00/);
+
+    await page.getByTestId('pos-payment-submit').click();
+
+    await expect(page.getByRole('heading', { name: 'Venta registrada' })).toBeVisible();
+    const receipt = page.getByTestId('pos-receipt');
+    await expect(receipt).toBeVisible();
+    await expect(receipt).toContainText(state.productName);
+    await expect(receipt).toContainText(/116[.,]00/);
+
+    await page.getByTestId('pos-receipt-close').click();
+    await expect(receipt).toBeHidden();
+});

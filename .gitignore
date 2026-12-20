@@ -27,3 +27,7 @@ Homestead.json
 Homestead.yaml
 npm-debug.log
 yarn-error.log
+
+/tests/e2e/.state.json
+/test-results/
+/playwright-report/

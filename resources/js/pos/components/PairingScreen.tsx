@@ -60,6 +60,7 @@ export default function PairingScreen({ tenantName, initialError, onPaired }: Pa
                     </label>
                     <input
                         id="pairing-code"
+                        data-testid="pos-pairing-input"
                         value={code}
                         onChange={(event) => setCode(event.target.value.toUpperCase())}
                         disabled={submitting}
@@ -72,6 +73,7 @@ export default function PairingScreen({ tenantName, initialError, onPaired }: Pa
                     />
                     <button
                         type="submit"
+                        data-testid="pos-pair-submit"
                         disabled={submitting || code.trim().length === 0}
                         className="h-12 rounded-xl bg-emerald-500 font-semibold text-neutral-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
                     >

@@ -1,0 +1,41 @@
+.pos-receipt--58 {
+    width: 58mm;
+}
+
+.pos-receipt--80 {
+    width: 80mm;
+}
+
+@media print {
+    @page {
+        margin: 4mm;
+    }
+
+    body * {
+        visibility: hidden !important;
+    }
+
+    .pos-print-area,
+    .pos-print-area * {
+        visibility: visible !important;
+    }
+
+    .pos-print-area {
+        position: fixed;
+        top: 0;
+        left: 0;
+        margin: 0;
+        padding: 0;
+        background: #ffffff !important;
+    }
+
+    .pos-print-area .pos-receipt {
+        border: none !important;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+    }
+
+    .no-print {
+        display: none !important;
+    }
+}

@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import '../../css/pos.css';
 import PosApp from './App';
 
 const rootElement = document.getElementById('pos-root');
@@ -11,6 +12,7 @@ if (rootElement) {
             tenantName={rootElement.dataset.tenantName ?? 'Tienda'}
             tenantSlug={rootElement.dataset.tenantSlug ?? ''}
             currency={rootElement.dataset.currency ?? 'MXN'}
+            receiptFooter={rootElement.dataset.receiptFooter ?? ''}
         />,
     );
 }

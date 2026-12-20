@@ -55,14 +55,37 @@ class PosShellTest extends TestCase
 
     public function test_pwa_assets_are_published(): void
     {
-        $this->assertFileExists(public_path('pos/manifest.webmanifest'));
-        $this->assertFileExists(public_path('pos/sw.js'));
-        $this->assertFileExists(public_path('pos/icon.svg'));
+        $this->assertFileExists(resource_path('pos/manifest.webmanifest'));
+        $this->assertFileExists(resource_path('pos/sw.js'));
+        $this->assertFileExists(resource_path('pos/icon.svg'));
+        $this->assertDirectoryDoesNotExist(public_path('pos'));
 
-        $manifest = json_decode((string) file_get_contents(public_path('pos/manifest.webmanifest')), true);
+        $manifest = json_decode((string) file_get_contents(resource_path('pos/manifest.webmanifest')), true);
 
         $this->assertSame('/pos', $manifest['start_url']);
         $this->assertSame('/pos/', $manifest['scope']);
         $this->assertSame('standalone', $manifest['display']);
+    }
+
+    public function test_pwa_assets_are_served_with_expected_headers(): void
+    {
+        $tenant = Tenant::factory()->create();
+        app(TenantProvisioner::class)->provision($tenant);
+
+        $this->withHeader('X-Tenant', $tenant->slug)
+            ->get('/pos/manifest.webmanifest')
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/manifest+json');
+
+        $this->withHeader('X-Tenant', $tenant->slug)
+            ->get('/pos/sw.js')
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/javascript; charset=utf-8')
+            ->assertHeader('Service-Worker-Allowed', '/pos/');
+
+        $this->withHeader('X-Tenant', $tenant->slug)
+            ->get('/pos/icon.svg')
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/svg+xml');
     }
 }

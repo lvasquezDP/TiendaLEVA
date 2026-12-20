@@ -45,7 +45,8 @@ Pail/logs are **not** in `composer dev` because `pcntl` is unavailable on Window
 `Get-Content storage/logs/laravel.log -Wait` there.
 
 CI runs, in this order: `npm run build` → `npx tsc --noEmit` → `vendor/bin/pint --test` → `php artisan test`.
-There is **no** PHPStan/Larastan, Vitest, Playwright or Pest configured. Do not invent commands for them.
+There is **no** PHPStan/Larastan, Vitest or Pest configured. Playwright is configured only for the
+manual POS E2E (`npm run test:e2e`, not in CI). Do not invent commands for the others.
 
 ## Verification gotcha
 
@@ -198,9 +199,20 @@ fail with `Vite manifest not found`.
 - The POS PWA shell lives in `resources/js/pos/` (own Vite entry `resources/js/pos/main.tsx`, Blade
   `resources/views/pos.blade.php`, `App\Http\Controllers\Pos\PosShellController` at `/pos` behind
   `tenant.required`, no Inertia/Ziggy). Local data is Dexie in `resources/js/pos/db.ts` keyed by
-  UUID, incremental pull in `resources/js/pos/sync.ts` (cursor advances only when `has_more=false`).
-  Static PWA files live in `public/pos/` (`manifest.webmanifest`, `sw.js`, `icon.svg`); SW scope is
-  `/pos/`. Server state is read through relative `/api/pos/*` calls with the device Bearer token.
+  UUID (catalog, stocks, `outbox`, `receipts`, `meta`), incremental pull in
+  `resources/js/pos/sync.ts` (cursor advances only when `has_more=false`), tax/cart math in
+  `pricing.ts` (must match `SaleSyncService`), and sale flow in `sales.ts` (`reserveNextFolio`,
+  `queueSale`, `flushOutbox`, local stock update). Components: `PosSaleScreen`, `PaymentModal`,
+  `ReceiptModal`, `NumericKeypad`, `PairingScreen`. Held sales live in `meta` key `held_sales`.
+  Static PWA files live in `resources/pos/` (`manifest.webmanifest`, `sw.js`, `icon.svg`) and are
+  served by `PosShellController` routes (`/pos/manifest.webmanifest`, `/pos/sw.js` with
+  `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`); never create a `public/pos` directory because
+  it shadows the `/pos` route. SW scope is `/pos/`. Server state is read through relative
+  `/api/pos/*` calls with the device Bearer token. POS keyboard shortcuts: F2 search, F4 charge.
+- POS E2E lives in `tests/e2e/pos-sale.spec.ts` (`playwright.config.ts`, `npm run test:e2e`); run
+  `tests/e2e/prepare.php` first to write `tests/e2e/.state.json` (gitignored) and expect a running
+  app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`). The spec sends `X-Tenant` as a local/testing
+  shortcut and blocks service workers; Playwright is not part of CI yet.
 - Supplier invoice pages live in `pages/tenant/supplier-documents/` (`index`, `create`, `show`);
   the create page has optional QR scan (uses `ocrEnabled`/`qrEnabled` props) and the review page
   shows an inline PDF/image preview, a create-product dialog per line, and uses `useForm`

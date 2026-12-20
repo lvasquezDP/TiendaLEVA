@@ -92,6 +92,123 @@ export interface PosStock {
     updated_at: string;
 }
 
+export interface NumberingState {
+    series: string;
+    nextNumber: number;
+    rangeEnd: number;
+}
+
+export interface ClaimRangeResponse {
+    api_version: string;
+    device_uuid: string;
+    series: string;
+    start: number;
+    end: number;
+    size: number;
+    server_time: string;
+}
+
+export interface PosSaleItemPayload {
+    product_uuid: string;
+    quantity: string;
+    unit_price: string;
+    tax_rate: string;
+    tax_included: boolean;
+}
+
+export interface PosSalePaymentPayload {
+    method: string;
+    amount: string;
+    reference: string | null;
+}
+
+export interface PosSaleTotals {
+    subtotal: string;
+    tax_total: string;
+    total: string;
+}
+
+export interface PosSalePayload {
+    uuid: string;
+    series: string;
+    number: number;
+    sold_at: string;
+    notes?: string | null;
+    items: PosSaleItemPayload[];
+    payments: PosSalePaymentPayload[];
+    totals: PosSaleTotals;
+}
+
+export interface PosReviewReason {
+    type?: string;
+    [key: string]: unknown;
+}
+
+export interface PosSaleResult {
+    uuid: string;
+    status: 'accepted' | 'duplicate' | 'needs_review' | 'rejected';
+    series: string | null;
+    number: number | null;
+    folio: string | null;
+    sale_status: string | null;
+    totals: PosSaleTotals | null;
+    review_reasons: PosReviewReason[];
+    errors: string[];
+}
+
+export interface PushSalesResponse {
+    api_version: string;
+    server_time: string;
+    results: PosSaleResult[];
+}
+
+export interface PosReceiptItem {
+    product_name: string;
+    sku: string;
+    quantity: number;
+    unit_price: string;
+    tax_rate: string;
+    tax_included: boolean;
+    line_subtotal: string;
+    line_tax: string;
+    line_total: string;
+}
+
+export interface PosReceiptPayment {
+    method: string;
+    amount: string;
+    reference: string | null;
+}
+
+export interface PosReceipt {
+    uuid: string;
+    folio: string;
+    series: string;
+    number: number;
+    sold_at: string;
+    status: 'queued' | 'accepted' | 'needs_review';
+    subtotal: string;
+    tax_total: string;
+    total: string;
+    items: PosReceiptItem[];
+    payments: PosReceiptPayment[];
+    review_reasons: PosReviewReason[];
+    cash_received: string | null;
+    change: string | null;
+    warehouse_uuid: string | null;
+    tenant_name: string | null;
+    device_name: string | null;
+    branch_name: string | null;
+    warehouse_name: string | null;
+    receipt_footer: string | null;
+}
+
+export interface PosSyncStatus {
+    status: 'idle' | 'syncing' | 'error';
+    message?: string;
+    lastSyncAt?: string | null;
+}
+
 export interface PosTombstone {
     resource: string;
     uuid: string;

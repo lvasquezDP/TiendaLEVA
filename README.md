@@ -42,9 +42,11 @@ del POS en construcción.**
 - Ventas en backoffice: `/app/sales` lista y detalla las ventas sincronizadas con filtros por
   estado, terminal y fechas; las ventas `needs_review` se pueden marcar como revisadas con
   auditoría (`reviewed_at`/`reviewed_by`).
-- POS `/pos` (Tanda 3B): shell PWA independiente por subdominio con emparejamiento por código,
-  catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, manifest y service
-  worker base en `public/pos/`.
+- POS `/pos` (Tandas 3B/3C): shell PWA independiente por subdominio con emparejamiento por código,
+  catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, carrito con búsqueda y
+  escaneo, pagos mixtos con cambio, ventas en espera, folios por rango de terminal, cola local de
+  ventas idempotente (`outbox`), ticket imprimible 58/80 mm y manifest/service worker base servidos
+  por rutas del POS.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -359,13 +361,29 @@ La base técnica para el POS offline quedó documentada en
   configuración y los últimos rangos en `numbering`.
 - **Terminal POS (`/pos`)**: shell PWA standalone sobre el subdominio de la tienda (Blade +
   entrada Vite propia `resources/js/pos/main.tsx`, sin Inertia). Pide el código de emparejamiento
-  en la primera visita, guarda el token/terminal en Dexie, sincroniza el catálogo con
-  `GET /api/pos/sync/pull` (cursor persistido, tombstones aplicados) y muestra el catálogo local
-  filtrable con stock del almacén de la terminal. El manifest, icono y service worker base viven en
-  `public/pos/` (scope `/pos/`, cachea shell y assets de `/build/`).
-- **Pendiente para Fases 3/4**: carrito y venta desde `/pos`, caja, tickets, devoluciones y outbox
-  offline (Tanda 4A). El backend de sincronización, el contrato v1, el listado/revisión de ventas
-  en `/app/sales` y el shell del POS están listos en `docs/sync-contract.md`.
+  en la primera visita, guarda el token/terminal en Dexie y sincroniza el catálogo con
+  `GET /api/pos/sync/pull` (cursor persistido, tombstones aplicados).
+- **Venta en `/pos`**: búsqueda por nombre/SKU/código de barras con lector como teclado (Enter
+  agrega el producto), atajos `F2` (buscar) y `F4` (cobrar). Carrito con cantidades, subtotal,
+  impuestos y total calculados con la misma convención que el servidor. El cobro admite pagos
+  mixtos (efectivo, tarjeta, transferencia), efectivo recibido/cambio y teclado numérico; las
+  ventas en espera se guardan localmente para retomarse o eliminarse.
+- **Folios y envío**: la terminal reclama rangos con `POST /api/pos/sync/numbering/claim` y avanza
+  el folio local por venta; cada venta (UUID de cliente) entra al `outbox` local y se envía con
+  `POST /api/pos/sync/push`, por lo que es idempotente ante reintentos. Si no hay red, la venta
+  queda en cola y se vacía al reconectar o al pulsar **Sincronizar**; los rechazos del servidor
+  muestran sus motivos y no borran el carrito.
+- **Ticket**: vista imprimible de 58 mm u 80 mm (ancho recordado en Dexie), folio, artículos,
+  impuestos, pagos, recibido/cambio y pie de ticket de la tienda; los estados `queued` y
+  `needs_review` se marcan en el ticket.
+- **PWA**: manifest, icono y service worker base se sirven por rutas (`/pos/manifest.webmanifest`,
+  `/pos/sw.js` con header `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`) desde `resources/pos/`
+  para no crear una carpeta `public/pos` que tape la ruta `/pos`. El SW cachea el shell y assets de
+  `/build/`; el outbox offline completo (carrito sin red + reintentos en background) es la Tanda 4A.
+- **Pendiente para Fases 3/4**: caja, devoluciones, descuentos con permiso, propina, roles/cajero,
+  pruebas offline intermitentes y outbox offline completo. El backend de sincronización, el
+  contrato v1, el listado/revisión de ventas en `/app/sales` y el POS `/pos` están listos en
+  `docs/sync-contract.md`.
 
 ## Catálogo
 
@@ -525,6 +543,25 @@ MariaDB para correr la suite.
 
 El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior.
 
+### Pruebas E2E del POS (Playwright)
+
+Requiere la app levantada (por ejemplo `docker compose up -d` o `composer dev`). Una sola vez:
+`npx playwright install chromium`. Luego se prepara un tenant dedicado `pos-e2e` con producto,
+stock y código de emparejamiento, y se ejecuta el flujo de venta:
+
+```bash
+# En Docker:
+docker compose exec -T app php tests/e2e/prepare.php > tests/e2e/.state.json
+# En local con PHP + pdo_sqlite:
+php tests/e2e/prepare.php > tests/e2e/.state.json
+
+E2E_BASE_URL=http://127.0.0.1:8000 npm run test:e2e
+```
+
+El estado generado (`tests/e2e/.state.json`) y los resultados (`test-results/`) están ignorados por
+git. Las pruebas envían el header `X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS
+de subdominios. Playwright aún no se ejecuta en CI.
+
 ## Roadmap
 
 | Fase | Contenido |
@@ -532,8 +569,8 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
 | 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras (con edición en borrador y deduplicación por documento); lectura de facturas de proveedor hecha (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A, 1B y 1C) con drivers nube/IA configurables deshabilitados por defecto; sincronización 2A, 2B y 2C hecha (UUIDs, tombstones, emparejamiento/auth de terminales POS, `docs/sync-contract.md`, pull incremental con paginación, push idempotente de ventas con stock vía `StockManager` y rangos de numeración por terminal); faltan UI/PWA POS, validación real de facturas/credenciales e importación de catálogo |
-| 3 | POS online: carrito, caja, tickets, devoluciones y atajos |
-| 4 | POS offline: PWA, IndexedDB, cola de salida, emparejamiento de terminales y numeración |
+| 3 | POS online: carrito, pagos, tickets y ventas en espera hechos en `/pos`; faltan caja, devoluciones, descuentos con permiso, propina, roles/cajero y pruebas E2E en CI |
+| 4 | POS offline: PWA, IndexedDB y token/pairing hechos; faltan outbox offline completo, cola sin red, pruebas de red intermitente y modo kiosco |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |
 | 6 | Endurecimiento, respaldos, monitoreo, migración del sistema anterior y beta |
 

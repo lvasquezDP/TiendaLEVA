@@ -43,6 +43,10 @@ Route::middleware(['tenant.required'])
     ->prefix('pos')
     ->name('pos.')
     ->group(function (): void {
+        Route::get('manifest.webmanifest', [PosShellController::class, 'manifest'])->name('manifest');
+        Route::get('sw.js', [PosShellController::class, 'serviceWorker'])->name('service-worker');
+        Route::get('icon.svg', [PosShellController::class, 'icon'])->name('icon');
+
         Route::get('/', [PosShellController::class, 'show'])->name('home');
         Route::get('/{any?}', [PosShellController::class, 'show'])
             ->where('any', '.*')

@@ -1,9 +1,16 @@
 import Dexie, { type Table } from 'dexie';
-import type { PosBranch, PosCategory, PosProduct, PosStock, PosTax, PosWarehouse } from './types';
+import type { PosBranch, PosCategory, PosProduct, PosReceipt, PosSalePayload, PosStock, PosTax, PosWarehouse } from './types';
 
 export interface PosMetaRow {
     key: string;
     value: unknown;
+}
+
+export interface PosOutboxEntry {
+    uuid: string;
+    created_at: string;
+    payload: PosSalePayload;
+    receipt: PosReceipt;
 }
 
 export class PosDatabase extends Dexie {
@@ -13,6 +20,8 @@ export class PosDatabase extends Dexie {
     branches!: Table<PosBranch, string>;
     warehouses!: Table<PosWarehouse, string>;
     stocks!: Table<PosStock, string>;
+    outbox!: Table<PosOutboxEntry, string>;
+    receipts!: Table<PosReceipt, string>;
     meta!: Table<PosMetaRow, string>;
 
     constructor() {
@@ -24,6 +33,17 @@ export class PosDatabase extends Dexie {
             branches: 'uuid',
             warehouses: 'uuid, branch_uuid',
             stocks: 'uuid, product_uuid, warehouse_uuid',
+            meta: 'key',
+        });
+        this.version(2).stores({
+            products: 'uuid, sku, barcode, name, category_uuid, tax_uuid',
+            categories: 'uuid, name',
+            taxes: 'uuid',
+            branches: 'uuid',
+            warehouses: 'uuid, branch_uuid',
+            stocks: 'uuid, product_uuid, warehouse_uuid',
+            outbox: 'uuid, created_at',
+            receipts: 'uuid, folio, sold_at',
             meta: 'key',
         });
     }

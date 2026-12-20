@@ -20,6 +20,7 @@
             data-tenant-name="{{ $tenantName }}"
             data-tenant-slug="{{ $tenantSlug }}"
             data-currency="{{ $currency }}"
+            data-receipt-footer="{{ $receiptFooter }}"
         ></div>
     </body>
 </html>

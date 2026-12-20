@@ -334,43 +334,53 @@ importación de catálogo, la validación real de facturas y la UI/PWA POS de la
 
 ## Fase 3 — POS online
 
-**Estado: en curso (backoffice de ventas y shell `/pos` con catálogo local hechos; carrito, caja y
-tickets siguen pendientes).**
+**Estado: en curso (POS `/pos` con carrito, pagos, ticket y ventas en espera; faltan caja,
+	devoluciones, descuentos con permiso, propina y roles/cajero).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
-- [ ] Carrito con búsqueda por nombre/código de barras.
-- [ ] Teclado numérico, atajos, lector de código de barras como teclado.
+- [x] Carrito con búsqueda por nombre/SKU/código de barras y lectura del lector como teclado.
+- [x] Teclado numérico, atajos (`F2` buscar, `F4` cobrar, `Esc` cerrar) y ventas en espera locales.
 - [x] Ventas con snapshot de precio/costo/impuesto (vía `SaleSyncService`).
-- [ ] Descuentos con permiso y ventas en espera.
-- [ ] Pagos mixtos, cálculo de cambio y propina opcional (recepción de pagos en backend hecha).
+- [~] Descuentos con permiso y ventas en espera: ventas en espera hechas; descuentos pendientes
+      (requieren esquema en ventas y permisos de empleados).
+- [~] Pagos mixtos, cálculo de cambio y propina opcional: pagos mixtos (efectivo/tarjeta/
+      transferencia) y cambio hechos; propina pendiente (requiere campo/regla en servidor).
 - [ ] Sesiones de caja: apertura, cierre, arqueo y movimientos de efectivo.
-- [x] Numeración consecutiva por tienda/terminal (`PosNumberingService`).
-- [ ] Ticket 58/80 mm; impresión silenciosa (QZ Tray o app de escritorio) si se requiere.
+- [x] Numeración consecutiva por tienda/terminal (`PosNumberingService` + reclamo de rangos y
+      consumo de folios en el POS).
+- [~] Ticket 58/80 mm: vista imprimible con ancho seleccionable y pie de ticket; impresión
+      silenciosa (QZ Tray o app de escritorio) pendiente/opcional.
 - [ ] Devoluciones/notas de crédito.
 - [ ] Roles `owner`/`admin`/`cashier`/`warehouse` con permisos reales.
 - [ ] Turnos/ventas por empleado.
 - [x] Descuento de stock transaccional y control de sobreventa (en el push: sobreventa permitida
       con stock negativo y `needs_review`).
-- [ ] Pruebas Playwright del flujo de venta.
+- [~] Pruebas Playwright del flujo de venta: flujo de emparejamiento + venta en efectivo + ticket
+      en `tests/e2e/pos-sale.spec.ts` (manual, no en CI aún).
 
 ## Fase 4 — POS offline (PWA)
 
 **Estado: en curso (shell PWA, emparejamiento y catálogo local hechos).**
 
 - [x] Shell PWA independiente en `/pos` (Blade + Vite propio, manifest y service worker base con
-      scope `/pos/` que cachea shell y assets; las escrituras offline llegan en 4A).
-- [~] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes y stock sincronizados;
-      faltan clientes, empleados/PIN y caja.
-- [ ] Outbox y sincronización push/pull con reintentos.
-- [ ] UUID generado en cliente e idempotencia (la API ya lo exige; falta la UI de venta offline).
+      scope `/pos/` que cachea shell y assets; servidos por rutas desde `resources/pos/`).
+- [~] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes, stock, outbox y
+      recibos locales; faltan clientes, empleados/PIN y caja.
+- [~] Outbox y sincronización push/pull con reintentos: ventas encoladas por UUID, vaciado al
+      reconectar o sincronizar y baseline de stock local; falta operar todo el carrito sin red y
+      reintentos automáticos en segundo plano.
+- [x] UUID generado en cliente e idempotencia (cada venta usa `crypto.randomUUID()` y push
+      idempotente; los recibos y la cola sobreviven recargas).
 - [x] Emparejamiento de terminales y tokens de dispositivo (pantalla de pairing en `/pos`, token
       guardado en Dexie y verificado con `GET /api/pos/me`).
-- [x] Rangos de numeración reservados por terminal (API + contrato; falta el consumo en el POS).
-- [~] Inventario event-sourced y política de sobreventa (backend `needs_review`; falta UI).
-- [x] Recalculo de totales en servidor y marcado de diferencias (`SaleSyncService`).
-- [ ] Storage persistente, actualización controlada y modo kiosco.
-- [ ] Pruebas de red intermitente/offline y Playwright.
+- [x] Rangos de numeración reservados por terminal (el POS reclama rangos y consume folios).
+- [~] Inventario event-sourced y política de sobreventa (backend `needs_review` y marca en ticket;
+      falta vista de revisión dentro del POS).
+- [x] Recalculo de totales en servidor y marcado de diferencias (`SaleSyncService` + modal de
+      ticket con estados `accepted`/`needs_review`/`queued`).
+- [ ] Storage persistente (navigator.storage.persist), actualización controlada y modo kiosco.
+- [ ] Pruebas de red intermitente/offline (Playwright bloquea el SW por ahora).
 
 ## Fase 5 — Reportes, empleados, chat y configuración avanzada
 

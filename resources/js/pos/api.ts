@@ -1,4 +1,4 @@
-import type { MeResponse, PairResponse, SyncPullResponse } from './types';
+import type { ClaimRangeResponse, MeResponse, PairResponse, PosSalePayload, PushSalesResponse, SyncPullResponse } from './types';
 
 export class PosApiError extends Error {
     status: number;
@@ -66,4 +66,26 @@ export function pullChanges(token: string, cursor: string | null): Promise<SyncP
     const query = params.toString();
 
     return request<SyncPullResponse>(`/api/pos/sync/pull${query ? `?${query}` : ''}`, {}, token);
+}
+
+export function claimNumberRange(token: string, series: string): Promise<ClaimRangeResponse> {
+    return request<ClaimRangeResponse>(
+        '/api/pos/sync/numbering/claim',
+        {
+            method: 'POST',
+            body: JSON.stringify({ series }),
+        },
+        token,
+    );
+}
+
+export function pushSales(token: string, sales: PosSalePayload[]): Promise<PushSalesResponse> {
+    return request<PushSalesResponse>(
+        '/api/pos/sync/push',
+        {
+            method: 'POST',
+            body: JSON.stringify({ sales }),
+        },
+        token,
+    );
 }
