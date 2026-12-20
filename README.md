@@ -7,7 +7,9 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 
 ## Estado actual
 
-**Fase 0 completada; Fase 1 en curso (registro, planes y suscripciones).**
+**Fase 0 completada; Fase 1 con facturación manual (falta cobro automático); Fase 2 en curso
+(catálogo, inventario, compras, facturas de proveedor y backend de sincronización POS); Fases 3/4
+del POS en construcción.**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,

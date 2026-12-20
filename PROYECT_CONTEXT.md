@@ -172,7 +172,9 @@ tenant y se gestionan en `/app/locations`.
 
 ## Fase 2 — Catálogo, inventario y compras
 
-**Estado: en curso. Núcleo operativo y lectura de facturas (XML CFDI + OCR local Tesseract) hecho; faltan QR/OCR nube-IA, importación de catálogo y sync.**
+**Estado: en curso. Núcleo operativo, lectura de facturas (XML CFDI, OCR local Tesseract, QR,
+creación de producto y drivers nube/IA opcionales) y sincronización POS 2A/2B/2C hechos; faltan la
+importación de catálogo, la validación real de facturas y la UI/PWA POS de las Fases 3 y 4.**
 
 ### Workspace y ubicaciones
 
