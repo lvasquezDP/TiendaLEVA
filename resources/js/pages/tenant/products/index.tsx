@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import TenantLayout from '@/layouts/tenant-layout';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { FormEventHandler, useState } from 'react';
 
 interface ProductRow {
@@ -83,12 +83,20 @@ export default function ProductsIndex({ products, filters }: ProductsIndexProps)
                         <h1 className="text-2xl font-semibold tracking-tight">Productos</h1>
                         <p className="text-muted-foreground text-sm">Catálogo, precios, impuestos y stock inicial.</p>
                     </div>
-                    <Button asChild>
-                        <Link href={route('tenant.products.create')}>
-                            <Plus className="size-4" />
-                            Nuevo producto
-                        </Link>
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                        <Button asChild variant="outline">
+                            <Link href={route('tenant.products.import.index')}>
+                                <Upload className="size-4" />
+                                Importar CSV
+                            </Link>
+                        </Button>
+                        <Button asChild>
+                            <Link href={route('tenant.products.create')}>
+                                <Plus className="size-4" />
+                                Nuevo producto
+                            </Link>
+                        </Button>
+                    </div>
                 </div>
 
                 <Card>
@@ -142,9 +150,7 @@ export default function ProductsIndex({ products, filters }: ProductsIndexProps)
                                             </td>
                                             <td className="px-3 py-3">{product.category ?? '—'}</td>
                                             <td className="px-3 py-3 text-right">{money.format(Number(product.price))}</td>
-                                            <td className="px-3 py-3">
-                                                {product.tax ? `${product.tax.name} (${Number(product.tax.rate)}%)` : '—'}
-                                            </td>
+                                            <td className="px-3 py-3">{product.tax ? `${product.tax.name} (${Number(product.tax.rate)}%)` : '—'}</td>
                                             <td className="px-3 py-3 text-right">
                                                 {product.track_stock
                                                     ? product.stock_quantity.toLocaleString('es', { maximumFractionDigits: 3 })

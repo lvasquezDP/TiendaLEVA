@@ -266,7 +266,15 @@ fail with `Vite manifest not found`.
 - Tenant workspace access, provisioning and branch isolation are covered in
   `TenantWorkspaceTest`, `TenantProvisionerTest` and `BranchIsolationTest`.
 - Catalog behavior (initial stock, tenant scoping, SKU/barcode uniqueness, search, CRUD) is covered
-  in `TenantCatalogTest`.
+  in `TenantCatalogTest`. CSV catalog import (preview create/update/errors, confirm creating and
+  updating products, initial stock via `StockManager`, warehouse requirement, malformed files,
+  cross-tenant isolation) is covered in `TenantCatalogImportTest`.
+- Product import lives at `/app/products/import` (`ProductImportController` +
+  `App\Services\Catalog\CatalogImportService`): uploads go to the private local disk under
+  `imports/{tenant_id}/{uuid}.csv`, preview/confirm validate tenant refs and only valid rows are
+  imported; existing SKUs update product fields without touching stock; new products get initial
+  stock only through `StockManager::recordInitial`. Categories/taxes match by exact name within the
+  tenant; max 1000 rows / 2 MB; the upload file is deleted after confirm or malformed preview.
 - Inventory behavior (adjustments, transfers, insufficient stock, low-stock filter, movements,
   tenant scoping) is covered in `TenantInventoryTest`.
 - Branch/warehouse management is covered in `TenantLocationsTest`.

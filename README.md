@@ -22,6 +22,9 @@ del POS en construcción.**
 - Fase 2 en curso: workspace de tienda, sucursal principal y almacén principal.
 - Sucursales y almacenes editables desde `/app/locations`.
 - Catálogo: categorías, impuestos, productos con SKU/código de barras y stock inicial.
+- Importación de catálogo por CSV en `/app/products/import` (plantilla descargable, vista previa
+  con validación/errores, upsert por SKU sin tocar stock existente y stock inicial para productos
+  nuevos).
 - Inventario: ajustes manuales, transferencias, stock bajo y movimientos.
 - Proveedores y compras: borradores editables, deduplicación por documento, recepción con entrada de
   stock y totales con impuestos.
@@ -399,6 +402,13 @@ La base técnica para el POS offline quedó documentada en
   de Inventario.
 - Un producto con movimientos de inventario no se puede eliminar (el historial es append-only);
   se desactiva con `is_active`. Sin historial, el borrado es físico y arrastra su fila de stock.
+- **Importación CSV** en `/app/products/import`: plantilla descargable (columnas en español o sus
+  alias en inglés, separador coma o punto y coma, BOM tolerado). El archivo se guarda en disco
+  privado por tenant y se muestra una vista previa por fila (crear, actualizar o error);
+  confirmar importa solo las filas válidas. Un SKU existente actualiza el producto sin tocar su
+  stock; el stock inicial/mínimo solo se registra para productos nuevos con el almacén elegido vía
+  `StockManager`. Categorías e impuestos se resuelven por nombre exacto dentro de la tienda; SKU y
+  código de barras deben ser únicos en el archivo y no chocar con otro producto.
 - El formulario valida que categoría, impuesto y almacén pertenezcan a la tienda activa.
 
 ## Inventario
@@ -568,7 +578,7 @@ de subdominios. Playwright aún no se ejecuta en CI.
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
-| 2 | En curso: workspace, sucursales/almacenes, catálogo, inventario y compras (con edición en borrador y deduplicación por documento); lectura de facturas de proveedor hecha (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A, 1B y 1C) con drivers nube/IA configurables deshabilitados por defecto; sincronización 2A, 2B y 2C hecha (UUIDs, tombstones, emparejamiento/auth de terminales POS, `docs/sync-contract.md`, pull incremental con paginación, push idempotente de ventas con stock vía `StockManager` y rangos de numeración por terminal); faltan UI/PWA POS, validación real de facturas/credenciales e importación de catálogo |
+| 2 | En curso: workspace, sucursales/almacenes, catálogo (con importación CSV), inventario, compras (edición en borrador y deduplicación), lectura de facturas de proveedor (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A-1C) y sincronización POS 2A-2C; faltan catálogo maestro/variantes, validación real de facturas con credenciales y cierre de pendientes de Fases 3/4 |
 | 3 | POS online: carrito, pagos, tickets y ventas en espera hechos en `/pos`; faltan caja, devoluciones, descuentos con permiso, propina, roles/cajero y pruebas E2E en CI |
 | 4 | POS offline: PWA, IndexedDB y token/pairing hechos; faltan outbox offline completo, cola sin red, pruebas de red intermitente y modo kiosco |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |

@@ -27,9 +27,10 @@ sincronizables, contrato en `docs/sync-contract.md`, emparejamiento/autenticaci�
 (`/app/pos-devices`, `/api/pos/pair`, `/api/pos/me`), `GET /api/pos/sync/pull` incremental de
 catálogo/stock/tombstones con cursor opaco/filtro/paginación, `POST /api/pos/sync/push` idempotente
 de ventas/líneas/pagos con descuento de stock vía `StockManager` y `POST /api/pos/sync/numbering/claim`
-para rangos de folios por terminal. Faltan la PWA/UI POS de las Fases 3/4, validación con documentos
-reales/credenciales externas e importación de catálogo; reportes, empleados, chat y producción siguen
-pendientes.
+para rangos de folios por terminal. La importación CSV de catálogo (Tanda 2D), el backoffice de
+ventas (3A) y el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C) también están
+hechos; faltan caja, devoluciones, roles/cajero, offline completo, validación con documentos
+reales/credenciales externas; reportes, empleados, chat y producción siguen pendientes.
 
 ---
 
@@ -172,9 +173,10 @@ tenant y se gestionan en `/app/locations`.
 
 ## Fase 2 — Catálogo, inventario y compras
 
-**Estado: en curso. Núcleo operativo, lectura de facturas (XML CFDI, OCR local Tesseract, QR,
-creación de producto y drivers nube/IA opcionales) y sincronización POS 2A/2B/2C hechos; faltan la
-importación de catálogo, la validación real de facturas y la UI/PWA POS de las Fases 3 y 4.**
+**Estado: en curso. Núcleo operativo, importación CSV de catálogo (Tanda 2D), lectura de facturas
+(XML CFDI, OCR local Tesseract, QR, creación de producto y drivers nube/IA opcionales) y
+sincronización POS 2A/2B/2C hechos; faltan catálogo maestro/variantes y la validación real de
+facturas con credenciales externas. El POS online/offline avanzó en las Tandas 3A-3C.**
 
 ### Workspace y ubicaciones
 
@@ -196,7 +198,11 @@ importación de catálogo, la validación real de facturas y la UI/PWA POS de la
 - [x] Búsqueda por nombre/SKU/código de barras y paginación.
 - [x] Stock inicial al crear producto (almacén, cantidad y mínimo).
 - [x] Validación de categoría/impuesto/almacén contra la tienda activa.
-- [ ] Importación CSV/Excel del catálogo anterior con validación y revisión.
+- [x] Importación CSV del catálogo en `/app/products/import` (Tanda 2D): plantilla descargable,
+      archivo privado por tenant, vista previa por fila con creación/actualización/errores,
+      upsert por SKU que no toca el stock existente y stock inicial/mínimo solo para productos
+      nuevos vía `StockManager::recordInitial` (hasta 1000 filas, 2 MB; categorías/impuestos por
+      nombre exacto; unicidad de SKU/código de barras en archivo y contra el catálogo).
 - [ ] Catálogo maestro compartido opcional + enriquecimiento por EAN (Open Food Facts u otra fuente).
 - [ ] Variantes de producto (talla/color). Decisión actual: un SKU por producto.
 - [~] Eliminación de producto: bloqueada si tiene movimientos de inventario (se desactiva en su

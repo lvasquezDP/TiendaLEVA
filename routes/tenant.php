@@ -5,6 +5,7 @@ use App\Http\Controllers\Tenant\InventoryController;
 use App\Http\Controllers\Tenant\LocationController;
 use App\Http\Controllers\Tenant\PosDeviceController;
 use App\Http\Controllers\Tenant\ProductController;
+use App\Http\Controllers\Tenant\ProductImportController;
 use App\Http\Controllers\Tenant\PurchaseController;
 use App\Http\Controllers\Tenant\SaleController;
 use App\Http\Controllers\Tenant\SupplierController;
@@ -24,6 +25,16 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::put('branches/{branch}', [LocationController::class, 'updateBranch'])->name('branches.update');
         Route::post('warehouses', [LocationController::class, 'storeWarehouse'])->name('warehouses.store');
         Route::put('warehouses/{warehouse}', [LocationController::class, 'updateWarehouse'])->name('warehouses.update');
+
+        Route::get('products/import', [ProductImportController::class, 'index'])->name('products.import.index');
+        Route::get('products/import/template', [ProductImportController::class, 'template'])->name('products.import.template');
+        Route::post('products/import', [ProductImportController::class, 'store'])->name('products.import.store');
+        Route::get('products/import/{file}', [ProductImportController::class, 'preview'])
+            ->where('file', '[A-Za-z0-9\-]+\.csv')
+            ->name('products.import.preview');
+        Route::post('products/import/{file}/confirm', [ProductImportController::class, 'confirm'])
+            ->where('file', '[A-Za-z0-9\-]+\.csv')
+            ->name('products.import.confirm');
 
         Route::resource('products', ProductController::class)->except(['show']);
         Route::resource('categories', CategoryController::class)->only(['index', 'store', 'update', 'destroy']);
