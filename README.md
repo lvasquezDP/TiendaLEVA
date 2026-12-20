@@ -42,6 +42,9 @@ del POS en construcción.**
 - Ventas en backoffice: `/app/sales` lista y detalla las ventas sincronizadas con filtros por
   estado, terminal y fechas; las ventas `needs_review` se pueden marcar como revisadas con
   auditoría (`reviewed_at`/`reviewed_by`).
+- POS `/pos` (Tanda 3B): shell PWA independiente por subdominio con emparejamiento por código,
+  catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, manifest y service
+  worker base en `public/pos/`.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -354,9 +357,15 @@ La base técnica para el POS offline quedó documentada en
   consecutivo y disjunto por terminal y serie (`POS_NUMBERING_SERIES`, `POS_NUMBERING_RANGE_SIZE`,
   `POS_NUMBERING_MAX_RANGE_SIZE`). `GET /api/pos/me` y `POST /api/pos/pair` exponen la
   configuración y los últimos rangos en `numbering`.
-- **Pendiente para Fases 3/4**: PWA POS offline, UI de carrito/venta, caja, tickets y devoluciones.
-  El backend de sincronización, el contrato v1 y el listado/revisión de ventas en `/app/sales`
-  están listos en `docs/sync-contract.md`.
+- **Terminal POS (`/pos`)**: shell PWA standalone sobre el subdominio de la tienda (Blade +
+  entrada Vite propia `resources/js/pos/main.tsx`, sin Inertia). Pide el código de emparejamiento
+  en la primera visita, guarda el token/terminal en Dexie, sincroniza el catálogo con
+  `GET /api/pos/sync/pull` (cursor persistido, tombstones aplicados) y muestra el catálogo local
+  filtrable con stock del almacén de la terminal. El manifest, icono y service worker base viven en
+  `public/pos/` (scope `/pos/`, cachea shell y assets de `/build/`).
+- **Pendiente para Fases 3/4**: carrito y venta desde `/pos`, caja, tickets, devoluciones y outbox
+  offline (Tanda 4A). El backend de sincronización, el contrato v1, el listado/revisión de ventas
+  en `/app/sales` y el shell del POS están listos en `docs/sync-contract.md`.
 
 ## Catálogo
 

@@ -8,7 +8,7 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
     plugins: [
         laravel({
-            input: ['resources/css/app.css', 'resources/js/app.tsx'],
+            input: ['resources/css/app.css', 'resources/js/app.tsx', 'resources/js/pos/main.tsx'],
             ssr: 'resources/js/ssr.jsx',
             refresh: true,
             // El hot file vive fuera de public/ para poder montarlo en Docker

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="TiendaLEVA POS">
+    <rect width="512" height="512" rx="112" fill="#10b981"/>
+    <path d="M168 132h72v188h104v60H168z" fill="#0a0a0a"/>
+    <circle cx="336" cy="168" r="34" fill="#0a0a0a"/>
+</svg>

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Pos\PosShellController;
 use App\Models\Tenant;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -37,6 +38,16 @@ Route::middleware(['auth'])->group(function () {
         ]);
     })->name('dashboard');
 });
+
+Route::middleware(['tenant.required'])
+    ->prefix('pos')
+    ->name('pos.')
+    ->group(function (): void {
+        Route::get('/', [PosShellController::class, 'show'])->name('home');
+        Route::get('/{any?}', [PosShellController::class, 'show'])
+            ->where('any', '.*')
+            ->name('fallback');
+    });
 
 require __DIR__.'/settings.php';
 require __DIR__.'/auth.php';

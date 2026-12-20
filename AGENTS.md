@@ -192,6 +192,15 @@ fail with `Vite manifest not found`.
 - Suppliers/purchases pages are under `pages/tenant/suppliers` and `pages/tenant/purchases`;
   purchases share `components/tenant/purchase-form.tsx`, are created/edited as drafts and received
   from the show page.
+- Sales backoffice pages are `pages/tenant/sales/index.tsx` and `show.tsx`; they read `sales`/
+  `sale_items`/`sale_payments` (shared labels in `lib/sales.ts`) and review `needs_review` sales via
+  `SaleController@review` (`reviewed_at`/`reviewed_by`), never touching stock.
+- The POS PWA shell lives in `resources/js/pos/` (own Vite entry `resources/js/pos/main.tsx`, Blade
+  `resources/views/pos.blade.php`, `App\Http\Controllers\Pos\PosShellController` at `/pos` behind
+  `tenant.required`, no Inertia/Ziggy). Local data is Dexie in `resources/js/pos/db.ts` keyed by
+  UUID, incremental pull in `resources/js/pos/sync.ts` (cursor advances only when `has_more=false`).
+  Static PWA files live in `public/pos/` (`manifest.webmanifest`, `sw.js`, `icon.svg`); SW scope is
+  `/pos/`. Server state is read through relative `/api/pos/*` calls with the device Bearer token.
 - Supplier invoice pages live in `pages/tenant/supplier-documents/` (`index`, `create`, `show`);
   the create page has optional QR scan (uses `ocrEnabled`/`qrEnabled` props) and the review page
   shows an inline PDF/image preview, a create-product dialog per line, and uses `useForm`
@@ -200,7 +209,8 @@ fail with `Vite manifest not found`.
   it creates devices, shows the one-time pairing code, and exposes regenerate-code/revoke actions.
 - Tenant flash messages are rendered by `components/flash-messages.tsx` inside `TenantLayout`.
 - `@/` maps to `resources/js` (tsconfig `paths`). Ziggy's `route()` is global via `@routes`.
-- Vite config is `vite.config.js` (there is no `.ts` config). Entry is `resources/js/app.tsx`.
+- Vite config is `vite.config.js` (there is no `.ts` config). Entries are `resources/js/app.tsx`
+  (Inertia) and `resources/js/pos/main.tsx` (POS shell).
 - UI primitives are shadcn-style components under `resources/js/components/ui`; Tailwind 4 is wired
   through `@tailwindcss/vite`.
 - Dark mode is the default fallback (`use-appearance.tsx` returns `dark`, not `system`).

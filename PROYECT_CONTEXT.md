@@ -1,7 +1,7 @@
 # PROYECT_CONTEXT.md — TiendaLEVA
 
 > Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
-> Última actualización: **2026-12-16**.
+> Última actualización: **2026-12-19**.
 >
 > Leyenda:
 > - `[x]` hecho y probado.
@@ -334,7 +334,8 @@ importación de catálogo, la validación real de facturas y la UI/PWA POS de la
 
 ## Fase 3 — POS online
 
-**Estado: en curso (backoffice de ventas hecho; el POS `/pos` y la caja siguen pendientes).**
+**Estado: en curso (backoffice de ventas y shell `/pos` con catálogo local hechos; carrito, caja y
+tickets siguen pendientes).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
@@ -355,18 +356,21 @@ importación de catálogo, la validación real de facturas y la UI/PWA POS de la
 
 ## Fase 4 — POS offline (PWA)
 
-**Estado: pendiente.**
+**Estado: en curso (shell PWA, emparejamiento y catálogo local hechos).**
 
-- [ ] PWA independiente en `/pos` con service worker de scope `/pos/`.
-- [ ] Dexie/IndexedDB: catálogo, precios, clientes, empleados/PIN, caja.
+- [x] Shell PWA independiente en `/pos` (Blade + Vite propio, manifest y service worker base con
+      scope `/pos/` que cachea shell y assets; las escrituras offline llegan en 4A).
+- [~] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes y stock sincronizados;
+      faltan clientes, empleados/PIN y caja.
 - [ ] Outbox y sincronización push/pull con reintentos.
-- [ ] UUID generado en cliente e idempotencia.
-- [ ] Emparejamiento de terminales y tokens de dispositivo.
-- [ ] Rangos de numeración reservados por terminal.
-- [ ] Inventario event-sourced y política de sobreventa.
-- [ ] Recalculo de totales en servidor y marcado de diferencias.
+- [ ] UUID generado en cliente e idempotencia (la API ya lo exige; falta la UI de venta offline).
+- [x] Emparejamiento de terminales y tokens de dispositivo (pantalla de pairing en `/pos`, token
+      guardado en Dexie y verificado con `GET /api/pos/me`).
+- [x] Rangos de numeración reservados por terminal (API + contrato; falta el consumo en el POS).
+- [~] Inventario event-sourced y política de sobreventa (backend `needs_review`; falta UI).
+- [x] Recalculo de totales en servidor y marcado de diferencias (`SaleSyncService`).
 - [ ] Storage persistente, actualización controlada y modo kiosco.
-- [ ] Pruebas de red intermitente/offline.
+- [ ] Pruebas de red intermitente/offline y Playwright.
 
 ## Fase 5 — Reportes, empleados, chat y configuración avanzada
 
