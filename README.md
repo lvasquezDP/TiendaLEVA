@@ -39,6 +39,9 @@ del POS en construcción.**
 - Push y numeración Fase 2C: `POST /api/pos/sync/push` registra ventas offline idempotentes por
   UUID (líneas, pagos y stock vía `StockManager`), marca `needs_review` sobreventa/diferencias y
   `POST /api/pos/sync/numbering/claim` asigna rangos de folios disjuntos por terminal.
+- Ventas en backoffice: `/app/sales` lista y detalla las ventas sincronizadas con filtros por
+  estado, terminal y fechas; las ventas `needs_review` se pueden marcar como revisadas con
+  auditoría (`reviewed_at`/`reviewed_by`).
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -292,6 +295,7 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - `/app/products`, `/app/categories`, `/app/taxes`: catálogo real.
 - `/app/inventory`, `/app/inventory/movements`: inventario real.
 - `/app/suppliers`, `/app/purchases`: proveedores y compras reales.
+- `/app/sales`: ventas sincronizadas desde las terminales POS, con revisión de `needs_review`.
 - `/app/supplier-documents`: importación y revisión de facturas de proveedor.
 - `/app/pos-devices`: alta, emparejamiento, regeneración de código y revocación de terminales POS.
 - Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
@@ -350,9 +354,9 @@ La base técnica para el POS offline quedó documentada en
   consecutivo y disjunto por terminal y serie (`POS_NUMBERING_SERIES`, `POS_NUMBERING_RANGE_SIZE`,
   `POS_NUMBERING_MAX_RANGE_SIZE`). `GET /api/pos/me` y `POST /api/pos/pair` exponen la
   configuración y los últimos rangos en `numbering`.
-- **Pendiente para Fases 3/4**: PWA POS offline, UI de ventas/backoffice, carrito, caja, tickets y
-  devoluciones. El backend de sincronización y el contrato v1 están listos en
-  `docs/sync-contract.md`.
+- **Pendiente para Fases 3/4**: PWA POS offline, UI de carrito/venta, caja, tickets y devoluciones.
+  El backend de sincronización, el contrato v1 y el listado/revisión de ventas en `/app/sales`
+  están listos en `docs/sync-contract.md`.
 
 ## Catálogo
 

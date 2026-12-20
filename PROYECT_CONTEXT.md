@@ -334,20 +334,23 @@ importación de catálogo, la validación real de facturas y la UI/PWA POS de la
 
 ## Fase 3 — POS online
 
-**Estado: pendiente.**
+**Estado: en curso (backoffice de ventas hecho; el POS `/pos` y la caja siguen pendientes).**
 
+- [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
+      con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
 - [ ] Carrito con búsqueda por nombre/código de barras.
 - [ ] Teclado numérico, atajos, lector de código de barras como teclado.
-- [ ] Ventas con snapshot de precio/costo/impuesto.
+- [x] Ventas con snapshot de precio/costo/impuesto (vía `SaleSyncService`).
 - [ ] Descuentos con permiso y ventas en espera.
-- [ ] Pagos mixtos, cálculo de cambio y propina opcional.
+- [ ] Pagos mixtos, cálculo de cambio y propina opcional (recepción de pagos en backend hecha).
 - [ ] Sesiones de caja: apertura, cierre, arqueo y movimientos de efectivo.
-- [ ] Numeración consecutiva por tienda/terminal.
+- [x] Numeración consecutiva por tienda/terminal (`PosNumberingService`).
 - [ ] Ticket 58/80 mm; impresión silenciosa (QZ Tray o app de escritorio) si se requiere.
 - [ ] Devoluciones/notas de crédito.
 - [ ] Roles `owner`/`admin`/`cashier`/`warehouse` con permisos reales.
 - [ ] Turnos/ventas por empleado.
-- [ ] Descuento de stock transaccional y control de sobreventa.
+- [x] Descuento de stock transaccional y control de sobreventa (en el push: sobreventa permitida
+      con stock negativo y `needs_review`).
 - [ ] Pruebas Playwright del flujo de venta.
 
 ## Fase 4 — POS offline (PWA)

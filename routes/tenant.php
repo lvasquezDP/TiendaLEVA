@@ -6,6 +6,7 @@ use App\Http\Controllers\Tenant\LocationController;
 use App\Http\Controllers\Tenant\PosDeviceController;
 use App\Http\Controllers\Tenant\ProductController;
 use App\Http\Controllers\Tenant\PurchaseController;
+use App\Http\Controllers\Tenant\SaleController;
 use App\Http\Controllers\Tenant\SupplierController;
 use App\Http\Controllers\Tenant\SupplierDocumentController;
 use App\Http\Controllers\Tenant\TaxController;
@@ -46,6 +47,10 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::get('supplier-documents/{supplierDocument}/preview', [SupplierDocumentController::class, 'preview'])->name('supplier-documents.preview');
         Route::post('supplier-documents/{supplierDocument}/confirm', [SupplierDocumentController::class, 'confirm'])->name('supplier-documents.confirm');
         Route::post('supplier-documents/{supplierDocument}/products', [SupplierDocumentController::class, 'storeProduct'])->name('supplier-documents.products.store');
+
+        Route::get('sales', [SaleController::class, 'index'])->name('sales.index');
+        Route::get('sales/{sale}', [SaleController::class, 'show'])->name('sales.show');
+        Route::post('sales/{sale}/review', [SaleController::class, 'review'])->name('sales.review');
 
         Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');
         Route::post('inventory/adjustments', [InventoryController::class, 'adjust'])->name('inventory.adjust');

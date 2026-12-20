@@ -104,4 +104,9 @@ class Tenant extends Model
     {
         return $this->hasMany(PosDevice::class);
     }
+
+    public function sales(): HasMany
+    {
+        return $this->hasMany(Sale::class);
+    }
 }

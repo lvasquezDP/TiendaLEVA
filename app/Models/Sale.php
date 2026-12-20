@@ -31,6 +31,8 @@ class Sale extends Model
         'total',
         'sold_at',
         'synced_at',
+        'reviewed_at',
+        'reviewed_by',
         'review_reasons',
         'notes',
     ];
@@ -47,6 +49,7 @@ class Sale extends Model
             'total' => 'decimal:2',
             'sold_at' => 'datetime',
             'synced_at' => 'datetime',
+            'reviewed_at' => 'datetime',
             'review_reasons' => 'array',
             'number' => 'integer',
         ];
@@ -80,6 +83,11 @@ class Sale extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(SalePayment::class);
+    }
+
+    public function reviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewed_by');
     }
 
     public function folio(): string
