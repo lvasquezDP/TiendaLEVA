@@ -1,7 +1,7 @@
 # PROYECT_CONTEXT.md — TiendaLEVA
 
 > Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
-> Última actualización: **2026-12-19**.
+> Última actualización: **2026-12-21**.
 >
 > Leyenda:
 > - `[x]` hecho y probado.
@@ -29,9 +29,10 @@ catálogo/stock/tombstones con cursor opaco/filtro/paginación, `POST /api/pos/s
 de ventas/líneas/pagos con descuento de stock vía `StockManager` y `POST /api/pos/sync/numbering/claim`
 para rangos de folios por terminal. La importación CSV de catálogo (Tanda 2D), el backoffice de
 ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C) y las sesiones de
-caja por terminal con backoffice `/app/cash-sessions` y sync (Tanda 3D) también están hechos;
-faltan caja en el POS offline, devoluciones, roles/cajero, offline completo, validación con
-documentos reales/credenciales externas; reportes, empleados, chat y producción siguen pendientes.
+caja por terminal con backoffice `/app/cash-sessions`, sync y apertura/cierre/arqueo offline en el
+POS (Tandas 3D/4A) también están hechos; faltan movimientos manuales de efectivo, devoluciones,
+roles/cajero, offline completo, validación con documentos reales/credenciales externas; reportes,
+empleados, chat y producción siguen pendientes.
 
 ---
 
@@ -99,7 +100,7 @@ Plataforma (SaaS)
 | `/stores/{tenant}/settings` | Configuración inicial/tienda | Dueño/admin del tenant o platform admin |
 | `/app` | Workspace operativo de una tienda | Miembros del tenant; platform admin para soporte |
 | `/admin` | Panel de plataforma: todas las tiendas, planes, suscripciones | Solo `is_platform_admin` |
-| `/pos` | POS offline (Fase 4) | Pendiente |
+| `/pos` | POS PWA (Fases 3/4): emparejamiento, catálogo, ventas y caja offline | Terminal emparejada por tienda |
 
 **Importante:** “Mis tiendas” son cuentas de negocio, no sucursales. Las sucursales viven dentro del
 tenant y se gestionan en `/app/locations`.
@@ -343,14 +344,20 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       terminal. `/api/pos/me` y `/api/pos/pair` exponen `cash_session`; backoffice `/app/cash-sessions`
       con filtros y detalle. Movimientos manuales de efectivo (retiros/depósitos/ajustes) quedan para
       una tanda posterior.
-- [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
-      backoffice de ventas y cajas hechos; falta caja en el POS offline, devoluciones, descuentos,
-      roles/cajero, impresión silenciosa y endurecimiento offline.
+- [x] Tanda 4A: caja offline en el POS `/pos` (`resources/js/pos/cash.ts` + `cash_events` en
+      Dexie): apertura con fondo inicial, chip de caja abierta, cierre con arqueo local
+      (fondo + pagos en efectivo de ventas locales), notas y resumen de cierre; bloquea el cobro
+      sin sesión abierta. La cola local mezcla eventos de caja y ventas por secuencia para enviar
+      apertura -> ventas -> cierre; recupera la sesión abierta desde `GET /api/pos/me`/`pair` al
+      recargar o reemparejar.
+- [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket y
+      caja offline, backoffice de ventas y cajas hechos; faltan movimientos manuales de efectivo,
+      devoluciones, descuentos, roles/cajero, impresión silenciosa y endurecimiento offline.
 
 ## Fase 3 — POS online
 
-**Estado: en curso (POS `/pos` con carrito, pagos, ticket y ventas en espera; faltan caja,
-	devoluciones, descuentos con permiso, propina y roles/cajero).**
+**Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera y caja offline;
+	faltan devoluciones, descuentos con permiso, propina y roles/cajero).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
@@ -361,9 +368,9 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       (requieren esquema en ventas y permisos de empleados).
 - [~] Pagos mixtos, cálculo de cambio y propina opcional: pagos mixtos (efectivo/tarjeta/
       transferencia) y cambio hechos; propina pendiente (requiere campo/regla en servidor).
-- [x] Sesiones de caja (Tanda 3D): apertura, cierre y arqueo por terminal con backoffice
-      `/app/cash-sessions` y sync; movimientos manuales de efectivo (retiros/depósitos/ajustes)
-      pendientes para una tanda posterior.
+- [x] Sesiones de caja (Tandas 3D/4A): apertura, cierre y arqueo por terminal con backoffice
+      `/app/cash-sessions`, sync y flujo offline en el POS; movimientos manuales de efectivo
+      (retiros/depósitos/ajustes) pendientes para una tanda posterior.
 - [x] Numeración consecutiva por tienda/terminal (`PosNumberingService` + reclamo de rangos y
       consumo de folios en el POS).
 - [~] Ticket 58/80 mm: vista imprimible con ancho seleccionable y pie de ticket; impresión
@@ -378,12 +385,18 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
 
 ## Fase 4 — POS offline (PWA)
 
-**Estado: en curso (shell PWA, emparejamiento y catálogo local hechos).**
+**Estado: en curso (shell PWA, emparejamiento, catálogo local, venta y caja offline hechos; falta
+	endurecimiento offline).**
 
 - [x] Shell PWA independiente en `/pos` (Blade + Vite propio, manifest y service worker base con
       scope `/pos/` que cachea shell y assets; servidos por rutas desde `resources/pos/`).
-- [~] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes, stock, outbox y
-      recibos locales; faltan clientes, empleados/PIN y caja.
+- [~] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes, stock, outbox, recibos,
+      meta de caja (`cash_session`) y cola de eventos de caja (`cash_events`) locales; faltan
+      clientes y empleados/PIN.
+- [x] Caja offline en POS: modal de apertura con fondo inicial, indicador de sesión abierta,
+      cierre con efectivo contado/notas/diferencia calculada localmente, resumen de cierre con
+      estado de sincronización, y cola ordenada de eventos de caja + ventas. El POS bloquea el
+      cobro sin caja abierta y recupera la sesión abierta del servidor al iniciar.
 - [~] Outbox y sincronización push/pull con reintentos: ventas encoladas por UUID, vaciado al
       reconectar o sincronizar y baseline de stock local; falta operar todo el carrito sin red y
       reintentos automáticos en segundo plano.
@@ -440,15 +453,18 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       externos y descarga automática de XML desde QR.
 - [ ] Importación y limpieza del catálogo anterior.
 - [ ] Catálogo maestro opcional y enriquecimiento por código de barras.
-- [~] Sincronización POS offline: Tandas 2A, 2B y 2C hechas (UUIDs, tombstones, contrato, auth,
-      `pull` incremental, `push` idempotente de ventas y rangos de numeración); falta la PWA/UI POS
-      que consuma el backend y validar con terminales reales.
-- [ ] POS online y offline.
+- [~] Sincronización POS offline: Tandas 2A-2C (UUIDs, tombstones, contrato, auth, `pull`
+      incremental, `push` idempotente de ventas, rangos de numeración), backoffice de ventas (3A),
+      PWA `/pos` (3B/3C/4A) y caja por terminal con sync/offline (3D/4A) hechos; faltan validar
+      con terminales reales, movimientos manuales de efectivo y endurecimiento offline.
+- [~] POS online y offline: venta y caja offline operativas en `/pos`; faltan devoluciones,
+      descuentos con permiso, roles/cajero, propina y pruebas de red intermitente.
 - [ ] Reportes, empleados/roles y chat.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 154 tests / 1455 assertions al cierre de esta actualización.
+- [~] Tests: 176 tests / 1934 assertions en la suite PHP al cierre de esta actualización; Playwright
+      E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.
 
@@ -505,6 +521,14 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
     `lockForUpdate`, rangos consecutivos y disjuntos por terminal en `pos_number_ranges`; la
     configuración vive en `config/pos.php`/`.env` (`POS_NUMBERING_*`) y `/api/pos/me` expone los
     rangos de la terminal. Un push con folio fuera de rango o duplicado se rechaza sin persistir.
+21. Las sesiones de caja las orquesta `CashSessionManager` (`POST /api/pos/sync/cash-sessions`):
+    una sola sesión abierta por terminal (`lockForUpdate`), eventos idempotentes por UUID de sesión,
+    cierre con `expected_amount = opening_amount + pagos en efectivo de ventas vinculadas` y
+    `difference = counted_amount - expected_amount`. Las ventas con `cash_session_uuid` exigen una
+    sesión abierta de la misma terminal y se vinculan por `cash_session_id`; una sesión cerrada
+    rechaza ventas nuevas. Los movimientos manuales de efectivo futuros deben sumar al esperado en
+    el mismo servicio. En el POS, la cola local ordena apertura, ventas y cierre antes de enviar y
+    nunca permite cobrar sin sesión abierta.
 
 ---
 
@@ -521,10 +545,10 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
   validarlos con documentos reales; la descarga automática de XML desde el QR queda descartada por
   ahora por seguridad (SSRF).
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
-- **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A)
-  y caja por terminal con backoffice/sync (3D) listos; falta caja en el POS offline, endurecimiento
-  offline, definir hardware (PC/tablet), impresión silenciosa, movimientos manuales de efectivo,
-  devoluciones/cancelaciones y roles/cajero.
+- **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
+  caja por terminal con backoffice/sync (3D) y caja offline en el POS (4A) listos; faltan
+  movimientos manuales de efectivo, devoluciones/cancelaciones, roles/cajero, endurecimiento
+  offline, definir hardware (PC/tablet) e impresión silenciosa.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
@@ -553,14 +577,13 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
 
 ## 9. Próximo paso recomendado
 
-1. Arrancar Fase 3/4 POS online/offline sobre los endpoints `pair`/`me`/`pull`/`push`/numeración:
-   UI de ventas/backoffice, carrito, caja, tickets, PWA `/pos` con IndexedDB/outbox y revisión de
-   ventas `needs_review`.
-2. Validar el flujo de facturas de proveedor con XML, PDF, fotos y QR reales de México (OCR local,
-   QR y, si se van a usar, drivers nube/IA con credenciales) y ajustar las heurísticas del parser o
-   la UI si hace falta.
-3. Importar el catálogo anterior con un asistente de revisión (CSV con validación y duplicados).
-4. Cobros automáticos de Fase 1.
+1. Roles/empleados/cajero (3E): permisos reales por rol y atribución de ventas/cajas a un cajero.
+2. Devoluciones/notas de crédito y movimientos manuales de efectivo (retiros/depósitos/ajustes),
+   con inventario revertido solo vía `StockManager` y auditoría.
+3. Endurecimiento del POS offline (4C: reintentos en segundo plano, storage persistente, pruebas
+   de red intermitente) y reportes básicos (5A: ventas, cajas, productos, utilidad).
+4. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
+   de Fase 1 (pasarela, suscripción recurrente, webhooks idempotentes).
 
 > Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay
 > una limitación. Mantener las fases y los invariantes actualizados cuando cambie el diseño.

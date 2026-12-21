@@ -1,5 +1,6 @@
 import { FormEventHandler, useState } from 'react';
 import { PosApiError, pairTerminal } from '../api';
+import { adoptServerCashSession } from '../cash';
 import { setMeta } from '../db';
 import type { PosDeviceInfo } from '../types';
 
@@ -33,6 +34,7 @@ export default function PairingScreen({ tenantName, initialError, onPaired }: Pa
             await setMeta('token', result.token);
             await setMeta('device', result.device);
             await setMeta('numbering', result.numbering);
+            await adoptServerCashSession(result.cash_session);
 
             onPaired(result.token, result.device);
         } catch (caught) {

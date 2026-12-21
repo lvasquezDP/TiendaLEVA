@@ -1,9 +1,13 @@
-import { PauseCircle, Plus, RefreshCw, Search, Trash2, Unplug, X } from 'lucide-react';
+import { PauseCircle, Plus, RefreshCw, Search, Trash2, Unplug, Wallet, X } from 'lucide-react';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { clearClosedLocalCashSession, closeLocalCashSession, getCashSessionError, getLocalCashSession, openLocalCashSession } from '../cash';
 import { db, getMeta, setMeta } from '../db';
 import { buildCartLine, calculateCart, formatDateTime, formatQuantity, quantityToApi, round3, type CartLine } from '../pricing';
 import { buildReceipt, flushOutbox, isNetworkError, isUnauthorized, queueSale, reserveNextFolio } from '../sales';
-import type { PosDeviceInfo, PosProduct, PosReceipt, PosSalePayload, PosSyncStatus, PosTax } from '../types';
+import type { PosCashSessionLocal, PosDeviceInfo, PosProduct, PosReceipt, PosSalePayload, PosSyncStatus, PosTax } from '../types';
+import CashClosedSummaryModal from './CashClosedSummaryModal';
+import CloseCashSessionModal from './CloseCashSessionModal';
+import OpenCashSessionModal from './OpenCashSessionModal';
 import PaymentModal, { type PaymentSubmission } from './PaymentModal';
 import ReceiptModal from './ReceiptModal';
 
@@ -61,6 +65,12 @@ export default function PosSaleScreen({
     const [submitError, setSubmitError] = useState<string | null>(null);
     const [receipt, setReceipt] = useState<PosReceipt | null>(null);
 
+    const [cashSession, setCashSession] = useState<PosCashSessionLocal | null>(null);
+    const [cashLoaded, setCashLoaded] = useState(false);
+    const [cashError, setCashError] = useState<string | null>(null);
+    const [cashBusy, setCashBusy] = useState(false);
+    const [closeCashOpen, setCloseCashOpen] = useState(false);
+
     const activeCurrency = device.tenant.currency ?? currency ?? 'MXN';
     const money = useMemo(
         () => new Intl.NumberFormat('es', { style: 'currency', currency: activeCurrency, minimumFractionDigits: 2 }),
@@ -106,6 +116,25 @@ export default function PosSaleScreen({
             setHeldSales(stored);
         })();
     }, []);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        (async () => {
+            const local = await getLocalCashSession();
+            const storedError = await getCashSessionError();
+
+            if (!cancelled) {
+                setCashSession(local);
+                setCashError(storedError);
+                setCashLoaded(true);
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [refreshKey]);
 
     const persistHeld = async (next: HeldSale[]) => {
         setHeldSales(next);
@@ -210,8 +239,87 @@ export default function PosSaleScreen({
         await persistHeld(heldSales.filter((entry) => entry.id !== holdId));
     };
 
+    const refreshCashSession = async () => {
+        const local = await getLocalCashSession();
+        setCashSession(local);
+        setCashError(await getCashSessionError());
+    };
+
+    const handleOpenCash = async (openingAmount: string) => {
+        setCashBusy(true);
+
+        try {
+            const session = await openLocalCashSession(openingAmount);
+            setCashSession(session);
+            setCashError(null);
+
+            try {
+                const outcome = await flushOutbox(token);
+
+                if (outcome.cashProcessed > 0 || outcome.cashRejected.length > 0) {
+                    await refreshCashSession();
+                }
+            } catch (flushError) {
+                if (isUnauthorized(flushError)) {
+                    onUnauthorized();
+                    return;
+                }
+                // Sin red: la apertura queda en cola y la caja opera localmente.
+            }
+
+            onOutboxChanged();
+        } catch (error) {
+            if (isUnauthorized(error)) {
+                onUnauthorized();
+                return;
+            }
+
+            setCashError(error instanceof Error ? error.message : 'No se pudo abrir la caja.');
+        } finally {
+            setCashBusy(false);
+        }
+    };
+
+    const handleCloseCash = async (countedAmount: string, notes: string) => {
+        if (!cashSession || cashSession.status !== 'open') {
+            return;
+        }
+
+        setCashBusy(true);
+
+        try {
+            const closed = await closeLocalCashSession(cashSession, countedAmount, notes);
+            setCashSession(closed);
+            setCloseCashOpen(false);
+
+            try {
+                const outcome = await flushOutbox(token);
+
+                if (outcome.cashProcessed > 0 || outcome.cashRejected.length > 0) {
+                    await refreshCashSession();
+                }
+            } catch (flushError) {
+                if (isUnauthorized(flushError)) {
+                    onUnauthorized();
+                    return;
+                }
+                // Sin red: el cierre queda en cola y se envía al reconectar.
+            }
+
+            onOutboxChanged();
+        } finally {
+            setCashBusy(false);
+        }
+    };
+
+    const handleNewCashSession = async () => {
+        await clearClosedLocalCashSession();
+        setCashSession(null);
+        setCashError(null);
+    };
+
     const openPayment = () => {
-        if (cart.length === 0) {
+        if (cart.length === 0 || cashSession?.status !== 'open') {
             return;
         }
 
@@ -219,7 +327,8 @@ export default function PosSaleScreen({
         setPaymentOpen(true);
     };
 
-    const anyModalOpen = paymentOpen || receipt !== null || holdsOpen;
+    const cashGateOpen = !cashLoaded || cashSession === null || cashSession.status !== 'open';
+    const anyModalOpen = paymentOpen || receipt !== null || holdsOpen || closeCashOpen || cashGateOpen;
 
     useEffect(() => {
         const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -236,7 +345,7 @@ export default function PosSaleScreen({
             if (event.key === 'F4') {
                 event.preventDefault();
 
-                if (!anyModalOpen && cart.length > 0) {
+                if (!anyModalOpen && cart.length > 0 && cashSession?.status === 'open') {
                     setSubmitError(null);
                     setPaymentOpen(true);
                 }
@@ -257,10 +366,15 @@ export default function PosSaleScreen({
         window.addEventListener('keydown', handleKeyDown);
 
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [anyModalOpen, cart.length, receipt, paymentOpen, submitting, holdsOpen]);
+    }, [anyModalOpen, cart.length, cashSession, receipt, paymentOpen, submitting, holdsOpen, closeCashOpen]);
 
     const handlePaymentSubmit = async (submission: PaymentSubmission) => {
         if (cart.length === 0) {
+            return;
+        }
+
+        if (!cashSession || cashSession.status !== 'open') {
+            setSubmitError('Abre una sesión de caja antes de cobrar.');
             return;
         }
 
@@ -278,6 +392,7 @@ export default function PosSaleScreen({
                 series,
                 number,
                 sold_at: soldAt,
+                cash_session_uuid: cashSession.uuid,
                 items: lines.map((line) => ({
                     product_uuid: line.product_uuid,
                     quantity: quantityToApi(line.quantity),
@@ -298,6 +413,7 @@ export default function PosSaleScreen({
                 series,
                 number,
                 soldAt,
+                cashSessionUuid: cashSession.uuid,
                 items: lines.map((line) => ({
                     product_name: line.name,
                     sku: line.sku,
@@ -405,6 +521,28 @@ export default function PosSaleScreen({
                             <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2.5 py-1 font-medium text-amber-300">
                                 {queuedCount} {queuedCount === 1 ? 'venta en cola' : 'ventas en cola'}
                             </span>
+                        )}
+
+                        {cashSession?.status === 'open' && (
+                            <>
+                                <span
+                                    data-testid="pos-cash-status"
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-1 font-medium text-sky-300"
+                                >
+                                    Caja abierta · {money.format(Number(cashSession.opening_amount))}
+                                    {cashSession.sync_status === 'pending' ? ' · pendiente' : ''}
+                                </span>
+                                <button
+                                    type="button"
+                                    data-testid="pos-cash-close-open"
+                                    onClick={() => setCloseCashOpen(true)}
+                                    disabled={cashBusy || closeCashOpen}
+                                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-700 px-3 font-medium text-neutral-200 transition-colors hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                    <Wallet className="size-3.5" />
+                                    Cerrar caja
+                                </button>
+                            </>
                         )}
 
                         <button
@@ -610,7 +748,7 @@ export default function PosSaleScreen({
                             type="button"
                             data-testid="pos-pay-open"
                             onClick={openPayment}
-                            disabled={cart.length === 0}
+                            disabled={cart.length === 0 || cashSession?.status !== 'open'}
                             className="mt-2 h-12 w-full rounded-xl bg-emerald-500 text-base font-semibold text-neutral-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                             Cobrar (F4)
@@ -637,6 +775,26 @@ export default function PosSaleScreen({
             )}
 
             {receipt && <ReceiptModal receipt={receipt} currency={activeCurrency} onClose={() => setReceipt(null)} />}
+
+            {cashLoaded && !cashSession && <OpenCashSessionModal error={cashError} busy={cashBusy} onSubmit={handleOpenCash} />}
+
+            {cashLoaded && cashSession?.status === 'closed' && (
+                <CashClosedSummaryModal session={cashSession} currency={activeCurrency} busy={cashBusy} onNewSession={handleNewCashSession} />
+            )}
+
+            {closeCashOpen && cashSession?.status === 'open' && (
+                <CloseCashSessionModal
+                    session={cashSession}
+                    currency={activeCurrency}
+                    busy={cashBusy}
+                    onClose={() => {
+                        if (!cashBusy) {
+                            setCloseCashOpen(false);
+                        }
+                    }}
+                    onConfirm={handleCloseCash}
+                />
+            )}
 
             {holdsOpen && (
                 <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm sm:items-center">

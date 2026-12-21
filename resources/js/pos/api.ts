@@ -1,4 +1,13 @@
-import type { ClaimRangeResponse, MeResponse, PairResponse, PosSalePayload, PushSalesResponse, SyncPullResponse } from './types';
+import type {
+    ClaimRangeResponse,
+    MeResponse,
+    PairResponse,
+    PosCashSessionEventPayload,
+    PosSalePayload,
+    PushCashSessionsResponse,
+    PushSalesResponse,
+    SyncPullResponse,
+} from './types';
 
 export class PosApiError extends Error {
     status: number;
@@ -85,6 +94,17 @@ export function pushSales(token: string, sales: PosSalePayload[]): Promise<PushS
         {
             method: 'POST',
             body: JSON.stringify({ sales }),
+        },
+        token,
+    );
+}
+
+export function pushCashSessions(token: string, events: PosCashSessionEventPayload[]): Promise<PushCashSessionsResponse> {
+    return request<PushCashSessionsResponse>(
+        '/api/pos/sync/cash-sessions',
+        {
+            method: 'POST',
+            body: JSON.stringify({ events }),
         },
         token,
     );

@@ -1,5 +1,16 @@
 import Dexie, { type Table } from 'dexie';
-import type { PosBranch, PosCategory, PosProduct, PosReceipt, PosSalePayload, PosStock, PosTax, PosWarehouse } from './types';
+import type {
+    PosBranch,
+    PosCashSessionEventPayload,
+    PosCashSessionEventType,
+    PosCategory,
+    PosProduct,
+    PosReceipt,
+    PosSalePayload,
+    PosStock,
+    PosTax,
+    PosWarehouse,
+} from './types';
 
 export interface PosMetaRow {
     key: string;
@@ -9,8 +20,18 @@ export interface PosMetaRow {
 export interface PosOutboxEntry {
     uuid: string;
     created_at: string;
+    seq?: number;
     payload: PosSalePayload;
     receipt: PosReceipt;
+}
+
+export interface PosCashEvent {
+    id: string;
+    session_uuid: string;
+    type: PosCashSessionEventType;
+    created_at: string;
+    seq: number;
+    payload: PosCashSessionEventPayload;
 }
 
 export class PosDatabase extends Dexie {
@@ -22,6 +43,7 @@ export class PosDatabase extends Dexie {
     stocks!: Table<PosStock, string>;
     outbox!: Table<PosOutboxEntry, string>;
     receipts!: Table<PosReceipt, string>;
+    cash_events!: Table<PosCashEvent, string>;
     meta!: Table<PosMetaRow, string>;
 
     constructor() {
@@ -46,6 +68,9 @@ export class PosDatabase extends Dexie {
             receipts: 'uuid, folio, sold_at',
             meta: 'key',
         });
+        this.version(3).stores({
+            cash_events: 'id, session_uuid, type, created_at, seq',
+        });
     }
 }
 
@@ -62,6 +87,23 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
 
 export async function removeMeta(...keys: string[]): Promise<void> {
     await db.meta.bulkDelete(keys);
+}
+
+/**
+ * Secuencia monotónica local para ordenar ventas y eventos de caja en una sola
+ * cola de envío (apertura -> ventas -> cierre). Usa la hora actual como base
+ * para seguir siendo comparable con entradas antiguas sin `seq`.
+ */
+export async function nextQueueSeq(): Promise<number> {
+    return db.transaction('rw', db.meta, async () => {
+        const row = await db.meta.get('queue_seq');
+        const previous = Number(row?.value ?? 0);
+        const next = Math.max(previous, Date.now()) + 1;
+
+        await db.meta.put({ key: 'queue_seq', value: next });
+
+        return next;
+    });
 }
 
 export async function clearDeviceSession(): Promise<void> {

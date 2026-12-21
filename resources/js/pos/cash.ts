@@ -1,0 +1,207 @@
+import { db, getMeta, nextQueueSeq, removeMeta, setMeta } from './db';
+import type { PosCashSessionEventPayload, PosCashSessionLocal, PosCashSessionPayload } from './types';
+
+const CASH_SESSION_KEY = 'cash_session';
+const CASH_SESSION_ERROR_KEY = 'cash_session_error';
+
+export function roundMoney(value: number): number {
+    return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function moneyString(value: number): string {
+    return roundMoney(value).toFixed(2);
+}
+
+function parseMoney(value: string): number {
+    const parsed = Number(String(value).replace(',', '.'));
+    return Number.isFinite(parsed) ? roundMoney(parsed) : 0;
+}
+
+export async function getLocalCashSession(): Promise<PosCashSessionLocal | null> {
+    return (await getMeta<PosCashSessionLocal>(CASH_SESSION_KEY)) ?? null;
+}
+
+export async function enqueueCashEvent(payload: PosCashSessionEventPayload): Promise<void> {
+    const seq = await nextQueueSeq();
+
+    await db.cash_events.put({
+        id: crypto.randomUUID(),
+        session_uuid: payload.uuid,
+        type: payload.type,
+        created_at: new Date().toISOString(),
+        seq,
+        payload,
+    });
+}
+
+export async function openLocalCashSession(openingAmount: string): Promise<PosCashSessionLocal> {
+    const openedAt = new Date().toISOString();
+    const amount = moneyString(parseMoney(openingAmount));
+
+    const session: PosCashSessionLocal = {
+        uuid: crypto.randomUUID(),
+        status: 'open',
+        opening_amount: amount,
+        opened_at: openedAt,
+        sync_status: 'pending',
+        sync_error: null,
+    };
+
+    await setMeta(CASH_SESSION_KEY, session);
+    await removeMeta(CASH_SESSION_ERROR_KEY);
+
+    await enqueueCashEvent({
+        uuid: session.uuid,
+        type: 'opened',
+        opened_at: openedAt,
+        opening_amount: amount,
+    });
+
+    return session;
+}
+
+export async function calculateCashSalesTotal(sessionUuid: string): Promise<number> {
+    const receipts = await db.receipts.filter((receipt) => receipt.cash_session_uuid === sessionUuid).toArray();
+    const queued = await db.outbox.filter((entry) => entry.payload.cash_session_uuid === sessionUuid).toArray();
+
+    let total = 0;
+
+    for (const receipt of receipts) {
+        for (const payment of receipt.payments) {
+            if (payment.method === 'cash') {
+                total += Number(payment.amount);
+            }
+        }
+    }
+
+    for (const entry of queued) {
+        for (const payment of entry.payload.payments) {
+            if (payment.method === 'cash') {
+                total += Number(payment.amount);
+            }
+        }
+    }
+
+    return roundMoney(total);
+}
+
+export async function calculateExpectedCash(session: PosCashSessionLocal): Promise<number> {
+    return roundMoney(parseMoney(session.opening_amount) + (await calculateCashSalesTotal(session.uuid)));
+}
+
+export async function closeLocalCashSession(session: PosCashSessionLocal, countedAmount: string, notes: string): Promise<PosCashSessionLocal> {
+    const expected = await calculateExpectedCash(session);
+    const counted = roundMoney(parseMoney(countedAmount));
+    const closedAt = new Date().toISOString();
+    const trimmedNotes = notes.trim();
+
+    const closed: PosCashSessionLocal = {
+        ...session,
+        status: 'closed',
+        expected_amount: moneyString(expected),
+        counted_amount: moneyString(counted),
+        difference: moneyString(counted - expected),
+        closed_at: closedAt,
+        notes: trimmedNotes !== '' ? trimmedNotes : null,
+        sync_status: 'pending',
+        sync_error: null,
+    };
+
+    await setMeta(CASH_SESSION_KEY, closed);
+
+    await enqueueCashEvent({
+        uuid: session.uuid,
+        type: 'closed',
+        closed_at: closedAt,
+        counted_amount: closed.counted_amount ?? undefined,
+        notes: closed.notes ?? null,
+    });
+
+    return closed;
+}
+
+function localFromServer(server: PosCashSessionPayload, syncStatus: PosCashSessionLocal['sync_status'] = 'synced'): PosCashSessionLocal {
+    return {
+        uuid: server.uuid,
+        status: server.status,
+        opening_amount: server.opening_amount,
+        opened_at: server.opened_at ?? new Date().toISOString(),
+        expected_amount: server.expected_amount,
+        counted_amount: server.counted_amount,
+        closed_at: server.closed_at,
+        notes: server.notes,
+        difference: server.difference,
+        sync_status: syncStatus,
+        sync_error: null,
+    };
+}
+
+export async function syncLocalCashSessionFromServer(server: PosCashSessionPayload): Promise<void> {
+    const local = await getLocalCashSession();
+
+    if (!local || local.uuid !== server.uuid) {
+        return;
+    }
+
+    await setMeta(CASH_SESSION_KEY, localFromServer(server));
+}
+
+export async function markCashSessionRejected(sessionUuid: string, type: string, errors: string[]): Promise<void> {
+    const message = errors.join(' ') || 'El servidor rechazó el evento de caja.';
+    const local = await getLocalCashSession();
+
+    if (type === 'opened') {
+        if (local?.uuid === sessionUuid) {
+            await removeMeta(CASH_SESSION_KEY);
+        }
+
+        await setMeta(CASH_SESSION_ERROR_KEY, message);
+        return;
+    }
+
+    if (local?.uuid === sessionUuid) {
+        await setMeta(CASH_SESSION_KEY, {
+            ...local,
+            sync_status: 'rejected',
+            sync_error: message,
+        });
+    }
+}
+
+export async function adoptServerCashSession(server: PosCashSessionPayload | null | undefined): Promise<void> {
+    if (!server) {
+        return;
+    }
+
+    const local = await getLocalCashSession();
+
+    if (!local) {
+        await setMeta(CASH_SESSION_KEY, localFromServer(server));
+        await removeMeta(CASH_SESSION_ERROR_KEY);
+        return;
+    }
+
+    if (local.uuid === server.uuid && local.status === server.status && local.sync_status !== 'synced') {
+        await setMeta(CASH_SESSION_KEY, localFromServer(server));
+        return;
+    }
+
+    if (local.uuid !== server.uuid && local.sync_status === 'synced') {
+        await setMeta(CASH_SESSION_KEY, localFromServer(server));
+        await removeMeta(CASH_SESSION_ERROR_KEY);
+    }
+}
+
+export async function clearClosedLocalCashSession(): Promise<void> {
+    const local = await getLocalCashSession();
+
+    if (local?.status === 'closed') {
+        await removeMeta(CASH_SESSION_KEY);
+    }
+
+    await removeMeta(CASH_SESSION_ERROR_KEY);
+}
+
+export async function getCashSessionError(): Promise<string | null> {
+    return (await getMeta<string>(CASH_SESSION_ERROR_KEY)) ?? null;
+}

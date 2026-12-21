@@ -45,15 +45,16 @@ del POS en construcción.**
 - Ventas en backoffice: `/app/sales` lista y detalla las ventas sincronizadas con filtros por
   estado, terminal y fechas; las ventas `needs_review` se pueden marcar como revisadas con
   auditoría (`reviewed_at`/`reviewed_by`).
-- Caja (Tanda 3D): sesiones de efectivo por terminal/sucursal/almacén con apertura, arqueo y
+- Caja (Tandas 3D/4A): sesiones de efectivo por terminal/sucursal/almacén con apertura, arqueo y
   cierre; `/app/cash-sessions` lista y detalla sesiones con fondo inicial, ventas en efectivo,
-  esperado, contado y diferencia. Las ventas del POS se vinculan a la sesión abierta y el cierre
-  se sincroniza con `POST /api/pos/sync/cash-sessions`.
-- POS `/pos` (Tandas 3B/3C): shell PWA independiente por subdominio con emparejamiento por código,
+  esperado, contado y diferencia. El POS `/pos` abre y cierra la caja offline (bloquea el cobro sin
+  sesión abierta), calcula el arqueo local y encola los eventos para sincronizarlos con
+  `POST /api/pos/sync/cash-sessions` en orden apertura -> ventas -> cierre.
+- POS `/pos` (Tandas 3B/3C/4A): shell PWA independiente por subdominio con emparejamiento por código,
   catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, carrito con búsqueda y
-  escaneo, pagos mixtos con cambio, ventas en espera, folios por rango de terminal, cola local de
-  ventas idempotente (`outbox`), ticket imprimible 58/80 mm y manifest/service worker base servidos
-  por rutas del POS.
+  escaneo, pagos mixtos con cambio, ventas en espera, caja offline con apertura/cierre/arqueo,
+  folios por rango de terminal, cola local de ventas y eventos de caja idempotente, ticket
+  imprimible 58/80 mm y manifest/service worker base servidos por rutas del POS.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -70,7 +71,7 @@ del POS en construcción.**
 | Tiempo real | Laravel Reverb + Laravel Echo |
 | Base de datos | MariaDB local (Docker); MySQL 8 o PostgreSQL en producción |
 | Colas / caché | Base de datos en local; Redis recomendado en producción |
-| Tests | PHPUnit; Playwright pendiente para el POS |
+| Tests | PHPUnit; Playwright manual para el flujo E2E del POS (fuera de CI) |
 
 ## Requisitos
 
@@ -388,6 +389,13 @@ La base técnica para el POS offline quedó documentada en
   `POST /api/pos/sync/push`, por lo que es idempotente ante reintentos. Si no hay red, la venta
   queda en cola y se vacía al reconectar o al pulsar **Sincronizar**; los rechazos del servidor
   muestran sus motivos y no borran el carrito.
+- **Caja en `/pos`**: antes de cobrar debe haber una sesión de caja abierta (`meta.cash_session`);
+  al abrir se captura el fondo inicial y se encola `opened`, cada venta lleva `cash_session_uuid`,
+  y al cerrar se captura efectivo contado/notas con diferencia calculada localmente (fondo +
+  pagos en efectivo de recibos/ventas en cola). La cola `cash_events` y el `outbox` se ordenan por
+  secuencia para enviar apertura -> ventas -> cierre; los modales de apertura, cierre y resumen de
+  cierre bloquean la venta hasta abrir una nueva caja. Si el navegador pierde el estado local, el
+  POS recupera la sesión abierta desde `GET /api/pos/me`/`POST /api/pos/pair`.
 - **Ticket**: vista imprimible de 58 mm u 80 mm (ancho recordado en Dexie), folio, artículos,
   impuestos, pagos, recibido/cambio y pie de ticket de la tienda; los estados `queued` y
   `needs_review` se marcan en el ticket.

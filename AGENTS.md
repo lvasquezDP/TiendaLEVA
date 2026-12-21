@@ -14,11 +14,11 @@ default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and invent
 `/api/pos/me`), incremental pull (`GET /api/pos/sync/pull`), idempotent sales push
 (`POST /api/pos/sync/push`) with stock via `StockManager`, and per-device number ranges
 (`POST /api/pos/sync/numbering/claim`). Catalog CSV import (2D), sales backoffice (3A), the POS PWA
-at `/pos` (3B/3C) and cash sessions by terminal with backoffice `/app/cash-sessions` and sync
-events (3D) are done. Remaining: cash session UI in the offline POS, withdrawals/deposits/adjustments, returns/credit notes,
-roles/cashier attribution, discounts/tips, offline hardening, real-document supplier invoice
-validation/credentials, reports, automatic billing with webhooks. `README.md` is the
-architecture/roadmap reference; keep it in sync when changing design.
+at `/pos` (3B/3C) and cash sessions by terminal with backoffice `/app/cash-sessions`, sync and
+offline POS open/close/arqueo (3D/4A) are done. Remaining: cash withdrawals/deposits/adjustments,
+returns/credit notes, roles/cashier attribution, discounts/tips, offline hardening,
+real-document supplier invoice validation/credentials, reports, automatic billing with webhooks.
+`README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -215,11 +215,20 @@ fail with `Vite manifest not found`.
 - The POS PWA shell lives in `resources/js/pos/` (own Vite entry `resources/js/pos/main.tsx`, Blade
   `resources/views/pos.blade.php`, `App\Http\Controllers\Pos\PosShellController` at `/pos` behind
   `tenant.required`, no Inertia/Ziggy). Local data is Dexie in `resources/js/pos/db.ts` keyed by
-  UUID (catalog, stocks, `outbox`, `receipts`, `meta`), incremental pull in
+  UUID (catalog, stocks, `outbox`, `receipts`, `meta`, `cash_events`), incremental pull in
   `resources/js/pos/sync.ts` (cursor advances only when `has_more=false`), tax/cart math in
-  `pricing.ts` (must match `SaleSyncService`), and sale flow in `sales.ts` (`reserveNextFolio`,
-  `queueSale`, `flushOutbox`, local stock update). Components: `PosSaleScreen`, `PaymentModal`,
-  `ReceiptModal`, `NumericKeypad`, `PairingScreen`. Held sales live in `meta` key `held_sales`.
+  `pricing.ts` (must match `SaleSyncService`), sale flow in `sales.ts` (`reserveNextFolio`,
+  `queueSale`, `flushOutbox`, local stock update), and cash session logic in `cash.ts`. Components:
+  `PosSaleScreen`, `PaymentModal`, `ReceiptModal`, `NumericKeypad`, `PairingScreen`,
+  `OpenCashSessionModal`, `CloseCashSessionModal`, `CashClosedSummaryModal`. Held sales live in
+  `meta` key `held_sales`; the active/closed cash session lives in `meta` key `cash_session` with
+  `cash_events` queued in Dexie. `flushOutbox` merges sales and cash events by `seq` so the server
+  receives opened -> sales -> closed; cash events are idempotent by session UUID. The POS requires
+  an open cash session before charging, includes `cash_session_uuid` on each sale payload, and
+  computes local expected cash from opening amount + cash payments of receipts/outbox entries for
+  that session. On load/pair it adopts the server's open `cash_session` when local state has none.
+  Closed session summary blocks selling until a new session is opened; do not add a path that sells
+  without an open session.
   Static PWA files live in `resources/pos/` (`manifest.webmanifest`, `sw.js`, `icon.svg`) and are
   served by `PosShellController` routes (`/pos/manifest.webmanifest`, `/pos/sw.js` with
   `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`); never create a `public/pos` directory because
@@ -227,8 +236,9 @@ fail with `Vite manifest not found`.
   `/api/pos/*` calls with the device Bearer token. POS keyboard shortcuts: F2 search, F4 charge.
 - POS E2E lives in `tests/e2e/pos-sale.spec.ts` (`playwright.config.ts`, `npm run test:e2e`); run
   `tests/e2e/prepare.php` first to write `tests/e2e/.state.json` (gitignored) and expect a running
-  app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`). The spec sends `X-Tenant` as a local/testing
-  shortcut and blocks service workers; Playwright is not part of CI yet.
+  app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`). The spec opens a cash session (fondo 500)
+  after pairing, then sells; it sends `X-Tenant` as a local/testing shortcut and blocks service
+  workers. Playwright is not part of CI yet.
 - Supplier invoice pages live in `pages/tenant/supplier-documents/` (`index`, `create`, `show`);
   the create page has optional QR scan (uses `ocrEnabled`/`qrEnabled` props) and the review page
   shows an inline PDF/image preview, a create-product dialog per line, and uses `useForm`
@@ -309,7 +319,9 @@ fail with `Vite manifest not found`.
   server totals, oversell/`needs_review` policy, rejections and tenant isolation are covered in
   `PosSaleSyncTest`; cash session open/duplicate/second-open rejection, sale linkage, expected/
   counted/difference close math, closed-session sale rejection, `/api/pos/me` cash session,
-  backoffice listing/filters and tenant isolation are covered in `PosCashSessionTest`.
+  backoffice listing/filters and tenant isolation are covered in `PosCashSessionTest`. The POS
+  offline cash flow (`resources/js/pos/cash.ts`, `flushOutbox` ordering, modals) has no unit test
+  harness; keep `npx tsc --noEmit` + build green and update the manual E2E when changing it.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails

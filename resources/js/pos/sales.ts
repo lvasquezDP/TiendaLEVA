@@ -1,6 +1,7 @@
-import { PosApiError, claimNumberRange, pushSales } from './api';
-import type { PosOutboxEntry } from './db';
-import { db, getMeta, setMeta } from './db';
+import { PosApiError, claimNumberRange, pushCashSessions, pushSales } from './api';
+import { markCashSessionRejected, syncLocalCashSessionFromServer } from './cash';
+import type { PosCashEvent, PosOutboxEntry } from './db';
+import { db, getMeta, nextQueueSeq, setMeta } from './db';
 import { round3 } from './pricing';
 import type {
     NumberingState,
@@ -16,9 +17,17 @@ import type {
 
 const PUSH_BATCH_SIZE = 200;
 
+export interface CashRejectedEvent {
+    uuid: string;
+    type: string;
+    errors: string[];
+}
+
 export interface FlushOutcome {
     synced: PosReceipt[];
     rejected: Array<{ uuid: string; errors: string[]; receipt: PosReceipt }>;
+    cashProcessed: number;
+    cashRejected: CashRejectedEvent[];
 }
 
 export async function countQueuedSales(): Promise<number> {
@@ -52,6 +61,7 @@ export function buildReceipt(params: {
     series: string;
     number: number;
     soldAt: string;
+    cashSessionUuid: string | null;
     items: PosReceiptItem[];
     payments: PosReceiptPayment[];
     totals: PosSaleTotals;
@@ -67,6 +77,7 @@ export function buildReceipt(params: {
         series: params.series,
         number: params.number,
         sold_at: params.soldAt,
+        cash_session_uuid: params.cashSessionUuid,
         status: 'queued',
         subtotal: params.totals.subtotal,
         tax_total: params.totals.tax_total,
@@ -89,6 +100,7 @@ export async function queueSale(payload: PosSalePayload, receipt: PosReceipt): P
     const entry: PosOutboxEntry = {
         uuid: payload.uuid,
         created_at: payload.sold_at,
+        seq: await nextQueueSeq(),
         payload,
         receipt,
     };
@@ -130,56 +142,133 @@ async function applyLocalStock(entry: PosOutboxEntry): Promise<void> {
     }
 }
 
-/**
- * Envía las ventas pendientes del outbox. Las aceptadas/duplicadas/needs_review
- * se guardan como recibos locales y descuentan stock local; las rechazadas se
- * eliminan del outbox y se devuelven con sus errores. Si la red falla, el
- * outbox queda intacto para reintentar (idempotencia por uuid en el servidor).
- */
-export async function flushOutbox(token: string): Promise<FlushOutcome> {
-    const entries = await db.outbox.orderBy('created_at').toArray();
-    const synced: PosReceipt[] = [];
-    const rejected: FlushOutcome['rejected'] = [];
+type QueueItem =
+    | { kind: 'sale'; seq: number; created_at: string; entry: PosOutboxEntry }
+    | { kind: 'cash'; seq: number; created_at: string; event: PosCashEvent };
 
-    for (let offset = 0; offset < entries.length; offset += PUSH_BATCH_SIZE) {
-        const batch = entries.slice(offset, offset + PUSH_BATCH_SIZE);
-        const response = await pushSales(
-            token,
-            batch.map((entry) => entry.payload),
-        );
-        const byUuid = new Map(batch.map((entry) => [entry.uuid.toLowerCase(), entry]));
-
-        for (const result of response.results) {
-            const uuid = result.uuid.toLowerCase();
-            const entry = byUuid.get(uuid) ?? batch.find((candidate) => candidate.uuid === result.uuid);
-
-            if (!entry) {
-                continue;
-            }
-
-            if (result.status === 'rejected') {
-                await db.outbox.delete(entry.uuid);
-                rejected.push({ uuid: entry.uuid, errors: result.errors, receipt: entry.receipt });
-                continue;
-            }
-
-            const receipt: PosReceipt = {
-                ...entry.receipt,
-                status: result.sale_status === 'needs_review' ? 'needs_review' : 'accepted',
-                subtotal: result.totals?.subtotal ?? entry.receipt.subtotal,
-                tax_total: result.totals?.tax_total ?? entry.receipt.tax_total,
-                total: result.totals?.total ?? entry.receipt.total,
-                review_reasons: (result.review_reasons ?? []) as PosReviewReason[],
-            };
-
-            await db.receipts.put(receipt);
-            await db.outbox.delete(entry.uuid);
-            await applyLocalStock(entry);
-            synced.push(receipt);
-        }
+function queueSeq(value: number | undefined, createdAt: string): number {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return value;
     }
 
-    return { synced, rejected };
+    const parsed = Date.parse(createdAt);
+
+    return Number.isFinite(parsed) ? parsed : 0;
+}
+
+async function flushSaleBatch(token: string, batch: PosOutboxEntry[], outcome: FlushOutcome): Promise<void> {
+    const response = await pushSales(
+        token,
+        batch.map((entry) => entry.payload),
+    );
+    const byUuid = new Map(batch.map((entry) => [entry.uuid.toLowerCase(), entry]));
+
+    for (const result of response.results) {
+        const uuid = result.uuid.toLowerCase();
+        const entry = byUuid.get(uuid) ?? batch.find((candidate) => candidate.uuid === result.uuid);
+
+        if (!entry) {
+            continue;
+        }
+
+        if (result.status === 'rejected') {
+            await db.outbox.delete(entry.uuid);
+            outcome.rejected.push({ uuid: entry.uuid, errors: result.errors, receipt: entry.receipt });
+            continue;
+        }
+
+        const receipt: PosReceipt = {
+            ...entry.receipt,
+            status: result.sale_status === 'needs_review' ? 'needs_review' : 'accepted',
+            subtotal: result.totals?.subtotal ?? entry.receipt.subtotal,
+            tax_total: result.totals?.tax_total ?? entry.receipt.tax_total,
+            total: result.totals?.total ?? entry.receipt.total,
+            review_reasons: (result.review_reasons ?? []) as PosReviewReason[],
+        };
+
+        await db.receipts.put(receipt);
+        await db.outbox.delete(entry.uuid);
+        await applyLocalStock(entry);
+        outcome.synced.push(receipt);
+    }
+}
+
+async function flushCashEvent(token: string, event: PosCashEvent, outcome: FlushOutcome): Promise<void> {
+    const response = await pushCashSessions(token, [event.payload]);
+    const result = response.results[0];
+
+    if (!result) {
+        throw new Error('No se recibió respuesta para el evento de caja.');
+    }
+
+    if (result.status === 'rejected') {
+        await db.cash_events.delete(event.id);
+        await markCashSessionRejected(event.session_uuid, event.type, result.errors);
+        outcome.cashRejected.push({ uuid: event.session_uuid, type: event.type, errors: result.errors });
+        return;
+    }
+
+    if (result.session) {
+        await syncLocalCashSessionFromServer(result.session);
+    }
+
+    await db.cash_events.delete(event.id);
+    outcome.cashProcessed += 1;
+}
+
+/**
+ * Envía la cola local en orden: eventos de caja (apertura/cierre) y ventas se
+ * mezclan por secuencia para que el servidor vea apertura -> ventas -> cierre.
+ * Las ventas aceptadas/duplicadas/needs_review se guardan como recibos locales
+ * y descuentan stock local; las rechazadas se eliminan del outbox y se
+ * devuelven con sus errores. Si la red falla, lo no procesado queda intacto
+ * para reintentar (idempotencia por uuid en el servidor).
+ */
+export async function flushOutbox(token: string): Promise<FlushOutcome> {
+    const saleEntries = await db.outbox.toArray();
+    const cashEvents = await db.cash_events.toArray();
+    const items: QueueItem[] = [
+        ...saleEntries.map((entry) => ({
+            kind: 'sale' as const,
+            seq: queueSeq(entry.seq, entry.created_at),
+            created_at: entry.created_at,
+            entry,
+        })),
+        ...cashEvents.map((event) => ({
+            kind: 'cash' as const,
+            seq: queueSeq(event.seq, event.created_at),
+            created_at: event.created_at,
+            event,
+        })),
+    ].sort((left, right) => left.seq - right.seq || left.created_at.localeCompare(right.created_at));
+
+    const outcome: FlushOutcome = {
+        synced: [],
+        rejected: [],
+        cashProcessed: 0,
+        cashRejected: [],
+    };
+
+    for (let index = 0; index < items.length; ) {
+        const item = items[index];
+
+        if (item.kind === 'cash') {
+            await flushCashEvent(token, item.event, outcome);
+            index += 1;
+            continue;
+        }
+
+        const batch: PosOutboxEntry[] = [];
+
+        while (index < items.length && items[index].kind === 'sale' && batch.length < PUSH_BATCH_SIZE) {
+            batch.push((items[index] as Extract<QueueItem, { kind: 'sale' }>).entry);
+            index += 1;
+        }
+
+        await flushSaleBatch(token, batch, outcome);
+    }
+
+    return outcome;
 }
 
 export function isUnauthorized(error: unknown): boolean {

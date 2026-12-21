@@ -16,12 +16,69 @@ export interface PosNumberingInfo {
     ranges: Array<{ series: string; start: number; end: number }>;
 }
 
+export interface PosCashSessionPayload {
+    uuid: string;
+    status: 'open' | 'closed';
+    status_label: string;
+    branch_uuid: string | null;
+    warehouse_uuid: string | null;
+    device_uuid: string | null;
+    opening_amount: string;
+    expected_amount: string;
+    counted_amount: string | null;
+    difference: string | null;
+    opened_at: string | null;
+    closed_at: string | null;
+    notes: string | null;
+}
+
+export type PosCashSessionEventType = 'opened' | 'closed';
+
+export interface PosCashSessionEventPayload {
+    uuid: string;
+    type: PosCashSessionEventType;
+    opened_at?: string | null;
+    closed_at?: string | null;
+    opening_amount?: string;
+    counted_amount?: string;
+    notes?: string | null;
+}
+
+export interface PosCashSessionEventResult {
+    uuid: string;
+    type: string;
+    status: 'accepted' | 'duplicate' | 'rejected';
+    session: PosCashSessionPayload | null;
+    errors: string[];
+}
+
+export interface PushCashSessionsResponse {
+    api_version: string;
+    server_time: string;
+    results: PosCashSessionEventResult[];
+}
+
+export interface PosCashSessionLocal {
+    uuid: string;
+    status: 'open' | 'closed';
+    opening_amount: string;
+    opened_at: string;
+    expected_amount?: string | null;
+    counted_amount?: string | null;
+    closed_at?: string | null;
+    notes?: string | null;
+    difference?: string | null;
+    sync_status: 'pending' | 'synced' | 'rejected';
+    sync_error?: string | null;
+}
+
 export interface PairResponse {
     api_version: string;
     token_type: string;
     token: string;
     device: PosDeviceInfo;
     numbering: PosNumberingInfo;
+    cash_session: PosCashSessionPayload | null;
     server_time: string;
 }
 
@@ -29,6 +86,7 @@ export interface MeResponse {
     api_version: string;
     device: PosDeviceInfo;
     numbering: PosNumberingInfo;
+    cash_session: PosCashSessionPayload | null;
     server_time: string;
 }
 
@@ -133,6 +191,7 @@ export interface PosSalePayload {
     series: string;
     number: number;
     sold_at: string;
+    cash_session_uuid?: string | null;
     notes?: string | null;
     items: PosSaleItemPayload[];
     payments: PosSalePaymentPayload[];
@@ -186,6 +245,7 @@ export interface PosReceipt {
     series: string;
     number: number;
     sold_at: string;
+    cash_session_uuid?: string | null;
     status: 'queued' | 'accepted' | 'needs_review';
     subtotal: string;
     tax_total: string;

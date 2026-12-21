@@ -1,11 +1,11 @@
 # Contrato de sincronización POS — v1
 
-> Estado: **Tandas 2A-2C, 2D, 3A-3D implementadas** (UUIDs, tombstones, emparejamiento/
+> Estado: **Tandas 2A-2C, 2D, 3A-3D y 4A implementadas** (UUIDs, tombstones, emparejamiento/
 > autenticación de terminales, `GET /api/pos/sync/pull` incremental, `POST /api/pos/sync/push`
 > idempotente de ventas con stock vía `StockManager`, rangos de numeración por terminal con
 > `POST /api/pos/sync/numbering/claim` y sesiones de caja con `POST /api/pos/sync/cash-sessions`).
-> La PWA POS en `/pos` y el backoffice de ventas/cajas ya existen; el endurecimiento offline y los
-> movimientos manuales de efectivo quedan para tandas posteriores.
+> La PWA POS en `/pos` (incluida caja offline) y el backoffice de ventas/cajas ya existen; el
+> endurecimiento offline y los movimientos manuales de efectivo quedan para tandas posteriores.
 
 ## 1. Principios
 
@@ -467,6 +467,10 @@ Reglas:
   y `errors` explica el motivo (sin guardar cambios).
 - `GET /api/pos/me` y `POST /api/pos/pair` devuelven `cash_session` con la sesión abierta actual o
   `null`.
+- El POS encola apertura/cierre en `cash_events` (Dexie) y los mezcla con las ventas del `outbox`
+  por una secuencia local para enviar apertura -> ventas -> cierre. Al recargar o reemparejar,
+  adopta la sesión abierta que devuelve `GET /api/pos/me`/`POST /api/pos/pair` si no tiene estado
+  local; el cierre pendiente se reintenta al reconectar o al pulsar Sincronizar.
 - Los movimientos manuales de efectivo (retiros, depósitos y ajustes) no forman parte de esta
   tanda; cuando se agreguen se sumarán al `expected_amount` de la sesión sin cambiar el contrato
   de apertura/cierre.

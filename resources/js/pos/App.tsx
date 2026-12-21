@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { PosApiError, fetchMe } from './api';
+import { adoptServerCashSession } from './cash';
 import PairingScreen from './components/PairingScreen';
 import PosSaleScreen from './components/PosSaleScreen';
 import { clearDeviceSession, getMeta, setMeta } from './db';
@@ -60,6 +61,7 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
 
                 await setMeta('device', me.device);
                 await setMeta('numbering', me.numbering);
+                await adoptServerCashSession(me.cash_session);
 
                 setToken(storedToken);
                 setDevice(me.device);
@@ -116,10 +118,12 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
             try {
                 const summary = await syncCatalog(activeToken);
                 let queuedSynced = 0;
+                let cashProcessed = 0;
 
                 try {
                     const outcome = await flushOutbox(activeToken);
                     queuedSynced = outcome.synced.length;
+                    cashProcessed = outcome.cashProcessed;
                 } catch (flushError) {
                     if (isUnauthorized(flushError)) {
                         throw flushError;
@@ -136,6 +140,10 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
 
                 if (queuedSynced > 0) {
                     parts.push(queuedSynced === 1 ? '1 venta enviada' : `${queuedSynced} ventas enviadas`);
+                }
+
+                if (cashProcessed > 0) {
+                    parts.push(cashProcessed === 1 ? '1 evento de caja enviado' : `${cashProcessed} eventos de caja enviados`);
                 }
 
                 setSyncStatus({ status: 'idle', lastSyncAt, message: parts.join(' · ') });

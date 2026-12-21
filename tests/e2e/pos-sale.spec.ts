@@ -47,6 +47,11 @@ test('empareja una terminal y registra una venta en efectivo con ticket', async 
 
     await expect(page.getByRole('heading', { name: new RegExp(state.deviceName) })).toBeVisible();
 
+    await expect(page.getByTestId('pos-cash-opening-input')).toBeVisible();
+    await page.getByTestId('pos-cash-opening-input').fill('500');
+    await page.getByTestId('pos-cash-open-submit').click();
+    await expect(page.getByTestId('pos-cash-status')).toBeVisible();
+
     const product = page.getByTestId(`pos-product-${state.productSku}`);
     await expect(product).toBeVisible({ timeout: 15_000 });
     await product.click();
