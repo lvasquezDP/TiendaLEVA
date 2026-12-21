@@ -7,13 +7,14 @@ import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
 import { type BreadcrumbItem, type SharedData } from '@/types';
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Save, Trash2, UserPlus } from 'lucide-react';
-import { FormEventHandler } from 'react';
+import { KeyRound, Save, Trash2, UserPlus } from 'lucide-react';
+import { FormEventHandler, useState } from 'react';
 
 interface RoleDefinition {
     value: string;
     label: string;
     description: string;
+    can_operate_pos: boolean;
 }
 
 interface TeamMemberRow {
@@ -25,6 +26,9 @@ interface TeamMemberRow {
     role_label: string;
     is_owner: boolean;
     is_self: boolean;
+    can_operate_pos: boolean;
+    has_pos_pin: boolean;
+    pos_pin_set_at: string | null;
     joined_at: string | null;
 }
 
@@ -46,6 +50,11 @@ interface TeamForm {
 interface RoleForm {
     [key: string]: string;
     role: string;
+}
+
+interface PinForm {
+    [key: string]: string;
+    pin: string;
 }
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -72,13 +81,27 @@ function formatDate(iso: string | null): string {
 
 function MemberRow({ member, roles, canManageOwners }: { member: TeamMemberRow; roles: RoleDefinition[]; canManageOwners: boolean }) {
     const { data, setData, put, processing, errors } = useForm<RoleForm>({ role: member.role });
+    const pinForm = useForm<PinForm>({ pin: '' });
+    const [pinOpen, setPinOpen] = useState(false);
     const availableRoles = roles.filter((role) => canManageOwners || role.value !== 'owner');
     const locked = member.is_self || (member.is_owner && !canManageOwners);
     const canDelete = !member.is_self && !(member.is_owner && !canManageOwners);
+    const canManagePin = member.can_operate_pos && !(member.is_owner && !canManageOwners);
 
     const submitRole: FormEventHandler = (event) => {
         event.preventDefault();
         put(route('tenant.team.update', member.id), { preserveScroll: true });
+    };
+
+    const submitPin: FormEventHandler = (event) => {
+        event.preventDefault();
+        pinForm.put(route('tenant.team.pos-pin.update', member.id), {
+            preserveScroll: true,
+            onSuccess: () => {
+                pinForm.reset();
+                setPinOpen(false);
+            },
+        });
     };
 
     const removeMember = () => {
@@ -124,6 +147,42 @@ function MemberRow({ member, roles, canManageOwners }: { member: TeamMemberRow; 
                     )}
                 </form>
                 <InputError message={errors.role} />
+                {member.can_operate_pos && (
+                    <div className="mt-2 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant={member.has_pos_pin ? 'default' : 'outline'}>{member.has_pos_pin ? 'PIN POS listo' : 'Sin PIN POS'}</Badge>
+                            {canManagePin && (
+                                <Button type="button" variant="ghost" size="sm" onClick={() => setPinOpen((open) => !open)}>
+                                    <KeyRound className="size-4" />
+                                    {member.has_pos_pin ? 'Cambiar PIN' : 'Configurar PIN'}
+                                </Button>
+                            )}
+                        </div>
+                        {pinOpen && canManagePin && (
+                            <form onSubmit={submitPin} className="flex flex-wrap items-start gap-2">
+                                <div>
+                                    <Input
+                                        type="password"
+                                        inputMode="numeric"
+                                        autoComplete="off"
+                                        maxLength={4}
+                                        value={pinForm.data.pin}
+                                        onChange={(event) => pinForm.setData('pin', event.target.value.replace(/\D/g, '').slice(0, 4))}
+                                        placeholder="4 dígitos"
+                                        disabled={pinForm.processing}
+                                        aria-label={`PIN POS de ${member.name ?? member.email ?? 'miembro'}`}
+                                        className="w-28"
+                                    />
+                                    <InputError message={pinForm.errors.pin} />
+                                </div>
+                                <Button type="submit" size="sm" disabled={pinForm.processing || pinForm.data.pin.length !== 4}>
+                                    <Save className="size-4" />
+                                    Guardar PIN
+                                </Button>
+                            </form>
+                        )}
+                    </div>
+                )}
             </td>
             <td className="px-3 py-3">
                 <div className="flex justify-end">
@@ -170,8 +229,8 @@ export default function TeamIndex({ members, roles, canManageOwners }: TeamIndex
                 <div>
                     <h1 className="text-2xl font-semibold tracking-tight">Equipo</h1>
                     <p className="text-muted-foreground text-sm">
-                        Administra quién puede entrar a esta tienda y qué módulos puede usar. Los permisos se aplican en el servidor y en la
-                        navegación.
+                        Administra quién puede entrar a esta tienda, qué módulos puede usar y su PIN POS de 4 dígitos. Los permisos se aplican en el
+                        servidor y en la navegación; el PIN se sincroniza (como hash) con las terminales para desbloquear turnos.
                     </p>
                 </div>
 

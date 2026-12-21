@@ -23,6 +23,9 @@ class Sale extends Model
         'warehouse_id',
         'pos_device_id',
         'cash_session_id',
+        'cashier_membership_id',
+        'cashier_uuid',
+        'cashier_name',
         'pos_number_range_id',
         'series',
         'number',
@@ -74,6 +77,11 @@ class Sale extends Model
     public function cashSession(): BelongsTo
     {
         return $this->belongsTo(CashSession::class);
+    }
+
+    public function cashier(): BelongsTo
+    {
+        return $this->belongsTo(Membership::class, 'cashier_membership_id');
     }
 
     public function numberRange(): BelongsTo

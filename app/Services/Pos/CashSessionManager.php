@@ -13,6 +13,8 @@ use Throwable;
 
 class CashSessionManager
 {
+    public function __construct(private readonly PosCashierResolver $cashierResolver) {}
+
     /**
      * @param  array<int, array<string, mixed>>  $events
      * @return array<string, mixed>
@@ -91,6 +93,16 @@ class CashSessionManager
             return $this->result($uuid, 'opened', 'rejected', null, ['El fondo inicial debe ser un número mayor o igual a cero.']);
         }
 
+        $cashier = null;
+
+        if (isset($event['cashier_uuid']) && trim((string) $event['cashier_uuid']) !== '') {
+            $cashier = $this->cashierResolver->resolve((int) $device->tenant_id, $event['cashier_uuid']);
+
+            if ($cashier === null) {
+                return $this->result($uuid, 'opened', 'rejected', null, ['El cajero no existe o no puede operar el POS en esta tienda.']);
+            }
+        }
+
         try {
             $openedAt = isset($event['opened_at']) && $event['opened_at'] !== null
                 ? Carbon::parse((string) $event['opened_at'])->setTimezone((string) config('app.timezone', 'UTC'))
@@ -100,7 +112,7 @@ class CashSessionManager
         }
 
         try {
-            $session = DB::transaction(function () use ($device, $uuid, $openingAmount, $openedAt): CashSession {
+            $session = DB::transaction(function () use ($device, $uuid, $openingAmount, $openedAt, $cashier): CashSession {
                 $hasOpen = CashSession::query()
                     ->where('pos_device_id', $device->id)
                     ->where('status', CashSessionStatus::Open->value)
@@ -119,6 +131,9 @@ class CashSessionManager
                     'branch_id' => $device->branch_id,
                     'warehouse_id' => $device->warehouse_id,
                     'pos_device_id' => $device->id,
+                    'opened_by_membership_id' => $cashier?->id,
+                    'opened_by_uuid' => $cashier?->uuid,
+                    'opened_by_name' => $cashier?->user?->name,
                     'status' => CashSessionStatus::Open,
                     'opening_amount' => number_format((float) $openingAmount, 2, '.', ''),
                     'opened_at' => $openedAt,
@@ -156,6 +171,16 @@ class CashSessionManager
             return $this->result($uuid, 'closed', 'rejected', null, ['El efectivo contado debe ser un número mayor o igual a cero.']);
         }
 
+        $cashier = null;
+
+        if (isset($event['cashier_uuid']) && trim((string) $event['cashier_uuid']) !== '') {
+            $cashier = $this->cashierResolver->resolve((int) $device->tenant_id, $event['cashier_uuid']);
+
+            if ($cashier === null) {
+                return $this->result($uuid, 'closed', 'rejected', null, ['El cajero no existe o no puede operar el POS en esta tienda.']);
+            }
+        }
+
         try {
             $closedAt = isset($event['closed_at']) && $event['closed_at'] !== null
                 ? Carbon::parse((string) $event['closed_at'])->setTimezone((string) config('app.timezone', 'UTC'))
@@ -169,7 +194,7 @@ class CashSessionManager
             : null;
 
         try {
-            $session = DB::transaction(function () use ($uuid, $countedAmount, $closedAt, $notes): CashSession {
+            $session = DB::transaction(function () use ($uuid, $countedAmount, $closedAt, $notes, $cashier): CashSession {
                 $session = CashSession::query()
                     ->where('uuid', $uuid)
                     ->lockForUpdate()
@@ -183,6 +208,9 @@ class CashSessionManager
                     'expected_amount' => number_format($expected, 2, '.', ''),
                     'counted_amount' => number_format($counted, 2, '.', ''),
                     'difference' => number_format(round($counted - $expected, 2), 2, '.', ''),
+                    'closed_by_membership_id' => $cashier?->id,
+                    'closed_by_uuid' => $cashier?->uuid,
+                    'closed_by_name' => $cashier?->user?->name,
                     'closed_at' => $closedAt,
                     'notes' => $notes,
                 ]);
@@ -239,6 +267,12 @@ class CashSessionManager
             'difference' => $session->difference !== null ? (string) $session->difference : null,
             'opened_at' => $session->opened_at?->toIso8601String(),
             'closed_at' => $session->closed_at?->toIso8601String(),
+            'opened_by' => $session->opened_by_uuid !== null
+                ? ['uuid' => $session->opened_by_uuid, 'name' => $session->opened_by_name]
+                : null,
+            'closed_by' => $session->closed_by_uuid !== null
+                ? ['uuid' => $session->closed_by_uuid, 'name' => $session->closed_by_name]
+                : null,
             'notes' => $session->notes,
         ];
     }

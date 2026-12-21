@@ -29,6 +29,8 @@ export interface PosCashSessionPayload {
     difference: string | null;
     opened_at: string | null;
     closed_at: string | null;
+    opened_by: { uuid: string; name: string | null } | null;
+    closed_by: { uuid: string; name: string | null } | null;
     notes: string | null;
 }
 
@@ -41,6 +43,7 @@ export interface PosCashSessionEventPayload {
     closed_at?: string | null;
     opening_amount?: string;
     counted_amount?: string;
+    cashier_uuid?: string | null;
     notes?: string | null;
 }
 
@@ -68,8 +71,21 @@ export interface PosCashSessionLocal {
     closed_at?: string | null;
     notes?: string | null;
     difference?: string | null;
+    opened_by_name?: string | null;
+    closed_by_name?: string | null;
     sync_status: 'pending' | 'synced' | 'rejected';
     sync_error?: string | null;
+}
+
+export interface PosCashier {
+    uuid: string;
+    name: string;
+    role: string;
+    role_label: string;
+    can_operate_pos: boolean;
+    pin_salt: string | null;
+    pin_hash: string | null;
+    updated_at: string;
 }
 
 export interface PairResponse {
@@ -192,6 +208,7 @@ export interface PosSalePayload {
     number: number;
     sold_at: string;
     cash_session_uuid?: string | null;
+    cashier_uuid?: string | null;
     notes?: string | null;
     items: PosSaleItemPayload[];
     payments: PosSalePaymentPayload[];
@@ -246,6 +263,8 @@ export interface PosReceipt {
     number: number;
     sold_at: string;
     cash_session_uuid?: string | null;
+    cashier_uuid?: string | null;
+    cashier_name?: string | null;
     status: 'queued' | 'accepted' | 'needs_review';
     subtotal: string;
     tax_total: string;
@@ -287,6 +306,7 @@ export interface SyncPullResponse {
         branches?: PosBranch[];
         warehouses?: PosWarehouse[];
         stocks?: PosStock[];
+        cashiers?: PosCashier[];
     };
     deleted: PosTombstone[];
 }

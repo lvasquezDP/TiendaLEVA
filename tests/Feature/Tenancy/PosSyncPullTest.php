@@ -84,7 +84,7 @@ class PosSyncPullTest extends TestCase
                 'cursor',
                 'has_more',
                 'server_time',
-                'changes' => ['products', 'categories', 'taxes', 'branches', 'warehouses', 'stocks'],
+                'changes' => ['products', 'categories', 'taxes', 'branches', 'warehouses', 'stocks', 'cashiers'],
                 'deleted',
             ])
             ->assertJsonCount(1, 'changes.products')
@@ -93,6 +93,7 @@ class PosSyncPullTest extends TestCase
             ->assertJsonCount(1, 'changes.branches')
             ->assertJsonCount(1, 'changes.warehouses')
             ->assertJsonCount(1, 'changes.stocks')
+            ->assertJsonCount(1, 'changes.cashiers')
             ->assertJsonPath('deleted', []);
 
         $productPayload = $response->json('changes.products.0');

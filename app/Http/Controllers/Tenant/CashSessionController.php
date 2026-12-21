@@ -57,6 +57,8 @@ class CashSessionController extends TenantController
                     'device' => $session->posDevice?->name,
                     'branch' => $session->branch?->name,
                     'warehouse' => $session->warehouse?->name,
+                    'opened_by' => $session->opened_by_name,
+                    'closed_by' => $session->closed_by_name,
                 ];
             });
 
@@ -125,6 +127,8 @@ class CashSessionController extends TenantController
                 'device' => $cashSession->posDevice?->only(['id', 'name']),
                 'branch' => $cashSession->branch?->only(['id', 'name']),
                 'warehouse' => $cashSession->warehouse?->only(['id', 'name']),
+                'opened_by' => $cashSession->opened_by_name,
+                'closed_by' => $cashSession->closed_by_name,
                 'sales' => $sales,
             ],
         ]);

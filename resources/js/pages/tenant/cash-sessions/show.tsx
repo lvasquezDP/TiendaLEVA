@@ -35,6 +35,8 @@ interface CashSessionShowProps {
         device: { id: number; name: string } | null;
         branch: { id: number; name: string } | null;
         warehouse: { id: number; name: string } | null;
+        opened_by: string | null;
+        closed_by: string | null;
         sales: SessionSaleRow[];
     };
 }
@@ -101,6 +103,10 @@ export default function CashSessionShow({ session }: CashSessionShowProps) {
                         {session.branch ? ` · ${session.branch.name}` : ''}
                         {session.warehouse ? ` · ${session.warehouse.name}` : ''}
                     </p>
+                    <p className="text-muted-foreground text-xs">
+                        {session.opened_by ? `Abrió: ${session.opened_by}` : 'Cajero de apertura no registrado'}
+                        {session.closed_by ? ` · Cerró: ${session.closed_by}` : ''}
+                    </p>
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -127,9 +133,7 @@ export default function CashSessionShow({ session }: CashSessionShowProps) {
                             <CardDescription>Esperado en caja</CardDescription>
                             <CardTitle className="text-xl font-semibold">{money.format(Number(session.expected_amount))}</CardTitle>
                         </CardHeader>
-                        <CardContent className="text-muted-foreground text-xs">
-                            Fondo inicial + pagos en efectivo
-                        </CardContent>
+                        <CardContent className="text-muted-foreground text-xs">Fondo inicial + pagos en efectivo</CardContent>
                     </Card>
 
                     <Card className={!differenceZero && difference !== null ? 'border-amber-500/40' : ''}>
@@ -157,9 +161,7 @@ export default function CashSessionShow({ session }: CashSessionShowProps) {
                             ) : (
                                 <span className="text-muted-foreground">La caja sigue abierta.</span>
                             )}
-                            {session.closed_at && (
-                                <span className="text-muted-foreground block">Cierre: {formatDateTime(session.closed_at)}</span>
-                            )}
+                            {session.closed_at && <span className="text-muted-foreground block">Cierre: {formatDateTime(session.closed_at)}</span>}
                         </CardContent>
                     </Card>
                 </div>
@@ -195,7 +197,10 @@ export default function CashSessionShow({ session }: CashSessionShowProps) {
                                     {session.sales.map((sale) => (
                                         <tr key={sale.id} className="hover:bg-muted/40 border-b last:border-0">
                                             <td className="px-3 py-3">
-                                                <Link href={route('tenant.sales.show', sale.id)} className="font-medium underline-offset-4 hover:underline">
+                                                <Link
+                                                    href={route('tenant.sales.show', sale.id)}
+                                                    className="font-medium underline-offset-4 hover:underline"
+                                                >
                                                     {sale.folio}
                                                 </Link>
                                             </td>

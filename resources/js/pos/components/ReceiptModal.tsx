@@ -127,6 +127,12 @@ export default function ReceiptModal({ receipt, currency, onClose }: ReceiptModa
                             <span>Folio {receipt.folio}</span>
                             <span>{formatDateTime(receipt.sold_at)}</span>
                         </div>
+                        {receipt.cashier_name && (
+                            <div className="flex justify-between">
+                                <span>Cajero</span>
+                                <span>{receipt.cashier_name}</span>
+                            </div>
+                        )}
 
                         <div className="my-2 border-t border-dashed border-black" />
 

@@ -1,11 +1,13 @@
-import { PauseCircle, Plus, RefreshCw, Search, Trash2, Unplug, Wallet, X } from 'lucide-react';
+import { PauseCircle, Plus, RefreshCw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { clearClosedLocalCashSession, closeLocalCashSession, getCashSessionError, getLocalCashSession, openLocalCashSession } from '../cash';
+import { getActiveCashier, getPosCashiers, setActiveCashier as persistActiveCashier } from '../cashier';
 import { db, getMeta, setMeta } from '../db';
 import { buildCartLine, calculateCart, formatDateTime, formatQuantity, quantityToApi, round3, type CartLine } from '../pricing';
 import { buildReceipt, flushOutbox, isNetworkError, isUnauthorized, queueSale, reserveNextFolio } from '../sales';
-import type { PosCashSessionLocal, PosDeviceInfo, PosProduct, PosReceipt, PosSalePayload, PosSyncStatus, PosTax } from '../types';
+import type { PosCashier, PosCashSessionLocal, PosDeviceInfo, PosProduct, PosReceipt, PosSalePayload, PosSyncStatus, PosTax } from '../types';
 import CashClosedSummaryModal from './CashClosedSummaryModal';
+import CashierUnlockModal from './CashierUnlockModal';
 import CloseCashSessionModal from './CloseCashSessionModal';
 import OpenCashSessionModal from './OpenCashSessionModal';
 import PaymentModal, { type PaymentSubmission } from './PaymentModal';
@@ -71,6 +73,11 @@ export default function PosSaleScreen({
     const [cashBusy, setCashBusy] = useState(false);
     const [closeCashOpen, setCloseCashOpen] = useState(false);
 
+    const [cashiers, setCashiers] = useState<PosCashier[]>([]);
+    const [activeCashier, setActiveCashier] = useState<PosCashier | null>(null);
+    const [cashiersLoaded, setCashiersLoaded] = useState(false);
+    const [cashierUnlocked, setCashierUnlocked] = useState(false);
+
     const activeCurrency = device.tenant.currency ?? currency ?? 'MXN';
     const money = useMemo(
         () => new Intl.NumberFormat('es', { style: 'currency', currency: activeCurrency, minimumFractionDigits: 2 }),
@@ -129,6 +136,35 @@ export default function PosSaleScreen({
                 setCashError(storedError);
                 setCashLoaded(true);
             }
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [refreshKey]);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        (async () => {
+            const list = await getPosCashiers();
+            const stored = await getActiveCashier();
+
+            if (cancelled) {
+                return;
+            }
+
+            setCashiers(list);
+            setCashiersLoaded(true);
+            setActiveCashier((current) => {
+                const candidate = current ?? stored;
+
+                if (!candidate) {
+                    return null;
+                }
+
+                return list.find((cashier) => cashier.uuid === candidate.uuid) ?? null;
+            });
         })();
 
         return () => {
@@ -245,11 +281,21 @@ export default function PosSaleScreen({
         setCashError(await getCashSessionError());
     };
 
+    const handleUnlockCashier = async (cashier: PosCashier) => {
+        await persistActiveCashier(cashier);
+        setActiveCashier(cashier);
+        setCashierUnlocked(true);
+    };
+
     const handleOpenCash = async (openingAmount: string) => {
+        if (!activeCashier || !cashierUnlocked) {
+            return;
+        }
+
         setCashBusy(true);
 
         try {
-            const session = await openLocalCashSession(openingAmount);
+            const session = await openLocalCashSession(openingAmount, activeCashier.uuid, activeCashier.name);
             setCashSession(session);
             setCashError(null);
 
@@ -281,14 +327,14 @@ export default function PosSaleScreen({
     };
 
     const handleCloseCash = async (countedAmount: string, notes: string) => {
-        if (!cashSession || cashSession.status !== 'open') {
+        if (!cashSession || cashSession.status !== 'open' || !activeCashier || !cashierUnlocked) {
             return;
         }
 
         setCashBusy(true);
 
         try {
-            const closed = await closeLocalCashSession(cashSession, countedAmount, notes);
+            const closed = await closeLocalCashSession(cashSession, countedAmount, notes, activeCashier.uuid, activeCashier.name);
             setCashSession(closed);
             setCloseCashOpen(false);
 
@@ -319,7 +365,7 @@ export default function PosSaleScreen({
     };
 
     const openPayment = () => {
-        if (cart.length === 0 || cashSession?.status !== 'open') {
+        if (cart.length === 0 || cashSession?.status !== 'open' || !cashierUnlocked || !activeCashier) {
             return;
         }
 
@@ -327,8 +373,9 @@ export default function PosSaleScreen({
         setPaymentOpen(true);
     };
 
+    const cashierGateOpen = !cashiersLoaded || !cashierUnlocked || activeCashier === null;
     const cashGateOpen = !cashLoaded || cashSession === null || cashSession.status !== 'open';
-    const anyModalOpen = paymentOpen || receipt !== null || holdsOpen || closeCashOpen || cashGateOpen;
+    const anyModalOpen = paymentOpen || receipt !== null || holdsOpen || closeCashOpen || cashGateOpen || cashierGateOpen;
 
     useEffect(() => {
         const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -345,7 +392,7 @@ export default function PosSaleScreen({
             if (event.key === 'F4') {
                 event.preventDefault();
 
-                if (!anyModalOpen && cart.length > 0 && cashSession?.status === 'open') {
+                if (!anyModalOpen && cart.length > 0 && cashSession?.status === 'open' && cashierUnlocked && activeCashier) {
                     setSubmitError(null);
                     setPaymentOpen(true);
                 }
@@ -366,7 +413,7 @@ export default function PosSaleScreen({
         window.addEventListener('keydown', handleKeyDown);
 
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [anyModalOpen, cart.length, cashSession, receipt, paymentOpen, submitting, holdsOpen, closeCashOpen]);
+    }, [anyModalOpen, cart.length, cashSession, cashierUnlocked, activeCashier, receipt, paymentOpen, submitting, holdsOpen, closeCashOpen]);
 
     const handlePaymentSubmit = async (submission: PaymentSubmission) => {
         if (cart.length === 0) {
@@ -375,6 +422,11 @@ export default function PosSaleScreen({
 
         if (!cashSession || cashSession.status !== 'open') {
             setSubmitError('Abre una sesión de caja antes de cobrar.');
+            return;
+        }
+
+        if (!cashierUnlocked || !activeCashier) {
+            setSubmitError('Desbloquea el turno del cajero antes de cobrar.');
             return;
         }
 
@@ -393,6 +445,7 @@ export default function PosSaleScreen({
                 number,
                 sold_at: soldAt,
                 cash_session_uuid: cashSession.uuid,
+                cashier_uuid: activeCashier.uuid,
                 items: lines.map((line) => ({
                     product_uuid: line.product_uuid,
                     quantity: quantityToApi(line.quantity),
@@ -414,6 +467,8 @@ export default function PosSaleScreen({
                 number,
                 soldAt,
                 cashSessionUuid: cashSession.uuid,
+                cashierUuid: activeCashier.uuid,
+                cashierName: activeCashier.name,
                 items: lines.map((line) => ({
                     product_name: line.name,
                     sku: line.sku,
@@ -508,6 +563,26 @@ export default function PosSaleScreen({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {cashierUnlocked && activeCashier && (
+                            <>
+                                <span
+                                    data-testid="pos-cashier-status"
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-2.5 py-1 font-medium text-indigo-300"
+                                >
+                                    <UserRound className="size-3.5" />
+                                    {activeCashier.name || 'Cajero'}
+                                </span>
+                                <button
+                                    type="button"
+                                    data-testid="pos-cashier-lock"
+                                    onClick={() => setCashierUnlocked(false)}
+                                    className="inline-flex h-9 items-center rounded-lg border border-neutral-700 px-3 font-medium text-neutral-300 transition-colors hover:border-neutral-500"
+                                >
+                                    Bloquear turno
+                                </button>
+                            </>
+                        )}
+
                         <span
                             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium ${
                                 online ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
@@ -748,7 +823,7 @@ export default function PosSaleScreen({
                             type="button"
                             data-testid="pos-pay-open"
                             onClick={openPayment}
-                            disabled={cart.length === 0 || cashSession?.status !== 'open'}
+                            disabled={cart.length === 0 || cashSession?.status !== 'open' || !cashierUnlocked || !activeCashier}
                             className="mt-2 h-12 w-full rounded-xl bg-emerald-500 text-base font-semibold text-neutral-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                             Cobrar (F4)
@@ -859,6 +934,18 @@ export default function PosSaleScreen({
                         </div>
                     </div>
                 </div>
+            )}
+
+            {cashierGateOpen && (
+                <CashierUnlockModal
+                    loading={!cashiersLoaded}
+                    cashiers={cashiers}
+                    activeCashier={activeCashier}
+                    online={online}
+                    syncStatus={syncStatus}
+                    onSync={onSync}
+                    onUnlock={handleUnlockCashier}
+                />
             )}
         </div>
     );

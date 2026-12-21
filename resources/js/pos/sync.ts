@@ -16,7 +16,7 @@ function countRecords(response: SyncPullResponse): number {
 }
 
 async function applyPage(response: SyncPullResponse): Promise<void> {
-    await db.transaction('rw', [db.products, db.categories, db.taxes, db.branches, db.warehouses, db.stocks], async () => {
+    await db.transaction('rw', [db.products, db.categories, db.taxes, db.branches, db.warehouses, db.stocks, db.cashiers], async () => {
         if (response.changes.products?.length) {
             await db.products.bulkPut(response.changes.products);
         }
@@ -41,6 +41,10 @@ async function applyPage(response: SyncPullResponse): Promise<void> {
             await db.stocks.bulkPut(response.changes.stocks);
         }
 
+        if (response.changes.cashiers?.length) {
+            await db.cashiers.bulkPut(response.changes.cashiers);
+        }
+
         for (const tombstone of response.deleted) {
             switch (tombstone.resource) {
                 case 'products':
@@ -61,6 +65,9 @@ async function applyPage(response: SyncPullResponse): Promise<void> {
                     break;
                 case 'stocks':
                     await db.stocks.delete(tombstone.uuid);
+                    break;
+                case 'cashiers':
+                    await db.cashiers.delete(tombstone.uuid);
                     break;
                 default:
                     break;

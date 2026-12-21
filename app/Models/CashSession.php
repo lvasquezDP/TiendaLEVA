@@ -22,6 +22,12 @@ class CashSession extends Model
         'branch_id',
         'warehouse_id',
         'pos_device_id',
+        'opened_by_membership_id',
+        'opened_by_uuid',
+        'opened_by_name',
+        'closed_by_membership_id',
+        'closed_by_uuid',
+        'closed_by_name',
         'status',
         'opening_amount',
         'expected_amount',
@@ -61,6 +67,16 @@ class CashSession extends Model
     public function posDevice(): BelongsTo
     {
         return $this->belongsTo(PosDevice::class);
+    }
+
+    public function openedBy(): BelongsTo
+    {
+        return $this->belongsTo(Membership::class, 'opened_by_membership_id');
+    }
+
+    public function closedBy(): BelongsTo
+    {
+        return $this->belongsTo(Membership::class, 'closed_by_membership_id');
     }
 
     public function sales(): HasMany

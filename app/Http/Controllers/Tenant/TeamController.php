@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Tenant;
 
 use App\Enums\MembershipRole;
 use App\Http\Requests\Tenant\StoreTeamMemberRequest;
+use App\Http\Requests\Tenant\UpdateTeamMemberPosPinRequest;
 use App\Http\Requests\Tenant\UpdateTeamMemberRoleRequest;
 use App\Models\Membership;
 use App\Services\Tenancy\TeamManager;
@@ -34,6 +35,9 @@ class TeamController extends TenantController
                 'role_label' => $membership->roleEnum()?->label() ?? $membership->role,
                 'is_owner' => $membership->isOwner(),
                 'is_self' => $currentMembership !== null && (int) $currentMembership->id === (int) $membership->id,
+                'can_operate_pos' => $membership->canOperatePos(),
+                'has_pos_pin' => $membership->hasPosPin(),
+                'pos_pin_set_at' => $membership->pos_pin_set_at?->toIso8601String(),
                 'joined_at' => $membership->created_at?->toIso8601String(),
             ]);
 
@@ -69,6 +73,23 @@ class TeamController extends TenantController
         );
 
         return to_route('tenant.team.index')->with('success', 'Rol actualizado.');
+    }
+
+    public function updatePosPin(UpdateTeamMemberPosPinRequest $request, int $membership, TeamManager $manager): RedirectResponse
+    {
+        $member = $this->tenant()
+            ->memberships()
+            ->whereKey($membership)
+            ->firstOrFail();
+
+        $manager->setPosPin(
+            $this->tenant(),
+            $request->user(),
+            $member,
+            (string) $request->validated('pin'),
+        );
+
+        return to_route('tenant.team.index')->with('success', 'PIN POS actualizado. Se sincronizará con las terminales.');
     }
 
     public function destroy(Request $request, int $membership, TeamManager $manager): RedirectResponse

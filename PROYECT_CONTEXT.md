@@ -30,10 +30,10 @@ de ventas/líneas/pagos con descuento de stock vía `StockManager` y `POST /api/
 para rangos de folios por terminal. La importación CSV de catálogo (Tanda 2D), el backoffice de
 ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C) y las sesiones de
 caja por terminal con backoffice `/app/cash-sessions`, sync y apertura/cierre/arqueo offline en el
-POS (Tandas 3D/4A) y los roles/permisos/equipo del backoffice (Tanda 3E) también están hechos;
-faltan movimientos manuales de efectivo, devoluciones, cajero/PIN y atribución en el POS, offline
-completo, validación con documentos reales/credenciales externas; reportes, empleados/cajero en POS,
-chat y producción siguen pendientes.
+POS (Tandas 3D/4A), los roles/permisos/equipo del backoffice (Tanda 3E) y el cajero/PIN con
+atribución en el POS (Tanda 4B) también están hechos; faltan movimientos manuales de efectivo,
+devoluciones, offline completo, validación con documentos reales/credenciales externas; reportes
+(incluido por cajero), chat y producción siguen pendientes.
 
 ---
 
@@ -101,7 +101,7 @@ Plataforma (SaaS)
 | `/stores/{tenant}/settings` | Configuración inicial/tienda | Dueño/admin del tenant o platform admin |
 | `/app` | Workspace operativo de una tienda | Miembros del tenant; platform admin para soporte |
 | `/admin` | Panel de plataforma: todas las tiendas, planes, suscripciones | Solo `is_platform_admin` |
-| `/pos` | POS PWA (Fases 3/4): emparejamiento, catálogo, ventas y caja offline | Terminal emparejada por tienda |
+| `/pos` | POS PWA (Fases 3/4): emparejamiento, catálogo, ventas, caja y cajero/PIN offline | Terminal emparejada por tienda |
 
 **Importante:** “Mis tiendas” son cuentas de negocio, no sucursales. Las sucursales viven dentro del
 tenant y se gestionan en `/app/locations`.
@@ -351,15 +351,23 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       sin sesión abierta. La cola local mezcla eventos de caja y ventas por secuencia para enviar
       apertura -> ventas -> cierre; recupera la sesión abierta desde `GET /api/pos/me`/`pair` al
       recargar o reemparejar.
-- [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket y
-      caja offline, backoffice de ventas y cajas hechos; faltan movimientos manuales de efectivo,
-      devoluciones, descuentos, roles/cajero, impresión silenciosa y endurecimiento offline.
+- [x] Tanda 4B: cajeros/PIN y atribución en el POS. `Membership` es `Syncable` con recurso
+      `cashiers` (UUID, `pos_pin_salt/hash/set_at`); `PUT /app/team/{membership}/pos-pin` configura
+      PIN de 4 dígitos hasheado (SHA-256 con sal) para roles que operan POS. El pull incluye
+      `cashiers` con hash/sal y tombstones; el POS lista cajeros, desbloquea turno con PIN offline y
+      permite bloquear/cambiar cajero. Ventas (`cashier_uuid`, snapshot nombre/FK) y cajas
+      (`opened_by_*`, `closed_by_*`) validan cajero del tenant vía `PosCashierResolver`; backoffice
+      de ventas/cajas muestra cajero(s).
+- [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
+      caja offline y cajero/PIN, backoffice de ventas/cajas/equipo hechos; faltan movimientos
+      manuales de efectivo, devoluciones, descuentos, impresión silenciosa, reportes y endurecimiento
+      offline.
 
 ## Fase 3 — POS online
 
-**Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera y caja offline; roles,
-permisos y equipo del backoffice hechos; faltan devoluciones, descuentos con permiso, propina y
-cajero/PIN con atribución en el POS).**
+**Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera, caja offline y
+cajero/PIN con atribución; roles, permisos y equipo del backoffice hechos; faltan devoluciones,
+descuentos con permiso, propina y reportes por cajero).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
@@ -384,8 +392,9 @@ cajero/PIN con atribución en el POS).**
       `/app/team` (`TeamController` + `TeamManager`) para agregar miembros nuevos o existentes,
       cambiar roles y eliminar; solo dueños administran dueños, nadie se edita/elimina a sí mismo y
       siempre queda al menos un dueño. Configuración sigue restringida a dueño/admin.
-- [~] Turnos/ventas por empleado: roles y equipo listos en backoffice; falta cajero/PIN en el POS
-      y atribuir ventas/cajas a un empleado (4B).
+- [~] Turnos/ventas por cajero: cajero/PIN con desbloqueo/bloqueo en el POS, atribución de ventas y
+      cajero de apertura/cierre en cajas hechos (4B); falta reporte/exportación de ventas por
+      cajero en la Tanda 5A.
 - [x] Descuento de stock transaccional y control de sobreventa (en el push: sobreventa permitida
       con stock negativo y `needs_review`).
 - [~] Pruebas Playwright del flujo de venta: flujo de emparejamiento + venta en efectivo + ticket
@@ -393,14 +402,17 @@ cajero/PIN con atribución en el POS).**
 
 ## Fase 4 — POS offline (PWA)
 
-**Estado: en curso (shell PWA, emparejamiento, catálogo local, venta y caja offline hechos; falta
-	endurecimiento offline).**
+**Estado: en curso (shell PWA, emparejamiento, catálogo local, venta, caja y cajero/PIN offline
+	hechos; falta endurecimiento offline).**
 
 - [x] Shell PWA independiente en `/pos` (Blade + Vite propio, manifest y service worker base con
       scope `/pos/` que cachea shell y assets; servidos por rutas desde `resources/pos/`).
-- [~] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes, stock, outbox, recibos,
-      meta de caja (`cash_session`) y cola de eventos de caja (`cash_events`) locales; faltan
-      clientes y empleados/PIN.
+- [~] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes, stock, cajeros
+      (`cashiers`), outbox, recibos, meta de caja (`cash_session`) y cola de eventos de caja
+      (`cash_events`) locales; faltan clientes.
+- [x] Cajero/PIN offline: selección de cajero sincronizado con PIN POS, desbloqueo local con hash,
+      bloqueo/cambio de cajero, `cashier_uuid` en ventas/eventos de caja y ticket con cajero; el
+      turno se bloquea al recargar y no se cobra sin cajero desbloqueado.
 - [x] Caja offline en POS: modal de apertura con fondo inicial, indicador de sesión abierta,
       cierre con efectivo contado/notas/diferencia calculada localmente, resumen de cierre con
       estado de sincronización, y cola ordenada de eventos de caja + ventas. El POS bloquea el
@@ -467,16 +479,15 @@ cajero/PIN con atribución en el POS).**
       con terminales reales, movimientos manuales de efectivo y endurecimiento offline.
 - [~] POS online y offline: venta y caja offline operativas en `/pos`; faltan devoluciones,
       descuentos con permiso, roles/cajero, propina y pruebas de red intermitente.
-- [ ] Reportes, cajero/empleado en POS y chat.
+- [ ] Reportes (incluido ventas por cajero) y chat.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 181 tests / 2084 assertions en la suite PHP al cierre de esta actualización; Playwright
+- [~] Tests: 185 tests / 2236 assertions en la suite PHP al cierre de esta actualización; Playwright
       E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
-      middleware `tenant.can`, props compartidos y `/app/team` (Tanda 3E). Falta cajero/PIN con
-      atribución en el POS (4B).
+      middleware `tenant.can`, props compartidos y `/app/team` con PIN POS (Tandas 3E/4B).
 
 ---
 
@@ -544,6 +555,12 @@ cajero/PIN con atribución en el POS).**
     solo controlan visibilidad en la UI. Los cambios de equipo pasan por `TeamManager`: un admin no
     administra dueños, nadie se cambia/elimina a sí mismo y siempre debe quedar al menos un dueño;
     las membresías se buscan siempre dentro del tenant activo y nunca se elimina el `User`.
+23. Los cajeros del POS son membresías (`Syncable`, recurso `cashiers`) con rol que puede operar POS
+    (`owner`/`admin`/`cashier`). El PIN POS de 4 dígitos se guarda con sal aleatoria y hash SHA-256
+    (`salt:pin`), se sincroniza como hash/sal en el pull y se verifica offline en la terminal; nunca
+    se guarda ni transmite en claro y es solo bloqueo operativo local. Las ventas y eventos de caja
+    validan `cashier_uuid` con `PosCashierResolver` (mismo tenant y rol habilitado) y guardan FK
+    nullable + snapshot de UUID/nombre; las cajas distinguen cajero de apertura y cierre.
 
 ---
 
@@ -561,10 +578,10 @@ cajero/PIN con atribución en el POS).**
   ahora por seguridad (SSRF).
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
-  caja por terminal con backoffice/sync (3D), caja offline en el POS (4A) y roles/equipo del
-  backoffice (3E) listos; faltan movimientos manuales de efectivo, devoluciones/cancelaciones,
-  cajero/PIN y atribución en el POS, endurecimiento offline, definir hardware (PC/tablet) e
-  impresión silenciosa.
+  caja por terminal con backoffice/sync (3D), caja offline en el POS (4A), roles/equipo del
+  backoffice (3E) y cajero/PIN con atribución (4B) listos; faltan movimientos manuales de
+  efectivo, devoluciones/cancelaciones, endurecimiento offline, reportes por cajero, definir
+  hardware (PC/tablet) e impresión silenciosa.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
@@ -593,13 +610,12 @@ cajero/PIN con atribución en el POS).**
 
 ## 9. Próximo paso recomendado
 
-1. Cajero/PIN en el POS y atribución de ventas/cajas a un empleado (4B), reutilizando los roles y
-   el equipo de la Tanda 3E.
-2. Devoluciones/notas de crédito y movimientos manuales de efectivo (retiros/depósitos/ajustes),
+1. Devoluciones/notas de crédito y movimientos manuales de efectivo (retiros/depósitos/ajustes),
    con inventario revertido solo vía `StockManager` y auditoría.
-3. Endurecimiento del POS offline (4C: reintentos en segundo plano, storage persistente, pruebas
-   de red intermitente) y reportes básicos (5A: ventas, cajas, productos, utilidad).
-4. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
+2. Endurecimiento del POS offline (4C: reintentos en segundo plano, storage persistente, pruebas
+   de red intermitente) y reportes básicos (5A: ventas, cajas, productos, utilidad y ventas por
+   cajero).
+3. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
    de Fase 1 (pasarela, suscripción recurrente, webhooks idempotentes).
 
 > Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay

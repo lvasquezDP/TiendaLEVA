@@ -25,6 +25,7 @@ class PushCashSessionsRequest extends FormRequest
             'events.*.closed_at' => ['nullable', 'date'],
             'events.*.opening_amount' => ['nullable', 'numeric', 'min:0'],
             'events.*.counted_amount' => ['nullable', 'numeric', 'min:0'],
+            'events.*.cashier_uuid' => ['nullable', 'uuid'],
             'events.*.notes' => ['nullable', 'string', 'max:1000'],
         ];
     }
@@ -47,6 +48,7 @@ class PushCashSessionsRequest extends FormRequest
             'events.*.opening_amount.min' => 'El fondo inicial no puede ser negativo.',
             'events.*.counted_amount.numeric' => 'El efectivo contado debe ser numérico.',
             'events.*.counted_amount.min' => 'El efectivo contado no puede ser negativo.',
+            'events.*.cashier_uuid.uuid' => 'El UUID del cajero no es válido.',
         ];
     }
 }

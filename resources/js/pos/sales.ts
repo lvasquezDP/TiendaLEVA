@@ -62,6 +62,8 @@ export function buildReceipt(params: {
     number: number;
     soldAt: string;
     cashSessionUuid: string | null;
+    cashierUuid: string | null;
+    cashierName: string | null;
     items: PosReceiptItem[];
     payments: PosReceiptPayment[];
     totals: PosSaleTotals;
@@ -78,6 +80,8 @@ export function buildReceipt(params: {
         number: params.number,
         sold_at: params.soldAt,
         cash_session_uuid: params.cashSessionUuid,
+        cashier_uuid: params.cashierUuid,
+        cashier_name: params.cashierName,
         status: 'queued',
         subtotal: params.totals.subtotal,
         tax_total: params.totals.tax_total,

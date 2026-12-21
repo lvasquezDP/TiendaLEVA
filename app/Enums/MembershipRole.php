@@ -77,6 +77,11 @@ enum MembershipRole: string
         return in_array($permission, $this->permissions(), true);
     }
 
+    public function canOperatePos(): bool
+    {
+        return in_array($this, [self::Owner, self::Admin, self::Cashier], true);
+    }
+
     /**
      * @return list<string>
      */
@@ -100,7 +105,7 @@ enum MembershipRole: string
     }
 
     /**
-     * @return list<array{value: string, label: string, description: string}>
+     * @return list<array{value: string, label: string, description: string, can_operate_pos: bool}>
      */
     public static function definitions(): array
     {
@@ -109,6 +114,7 @@ enum MembershipRole: string
                 'value' => $role->value,
                 'label' => $role->label(),
                 'description' => $role->description(),
+                'can_operate_pos' => $role->canOperatePos(),
             ],
             self::cases(),
         );

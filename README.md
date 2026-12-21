@@ -54,11 +54,16 @@ del POS en construcción.**
   módulo aplicados en el servidor (`tenant.can`), navegación y acciones adaptadas por rol, y
   `/app/team` para agregar miembros nuevos o existentes, cambiar roles y eliminar miembros con
   protección del último dueño.
-- POS `/pos` (Tandas 3B/3C/4A): shell PWA independiente por subdominio con emparejamiento por código,
-  catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, carrito con búsqueda y
-  escaneo, pagos mixtos con cambio, ventas en espera, caja offline con apertura/cierre/arqueo,
-  folios por rango de terminal, cola local de ventas y eventos de caja idempotente, ticket
-  imprimible 58/80 mm y manifest/service worker base servidos por rutas del POS.
+- Cajeros y atribución (Tanda 4B): PIN POS de 4 dígitos configurado por miembro desde `/app/team`
+  (guardado como hash SHA-256 con sal, nunca en claro) y sincronizado al POS dentro del pull
+  (`cashiers`). En `/pos` se elige cajero y se desbloquea el turno con PIN offline; ventas y cajas
+  registran `cashier_uuid`/nombre (apertura y cierre por separado) y el backoffice los muestra.
+- POS `/pos` (Tandas 3B/3C/4A/4B): shell PWA independiente por subdominio con emparejamiento por
+  código, catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, carrito con
+  búsqueda y escaneo, pagos mixtos con cambio, ventas en espera, caja offline con
+  apertura/cierre/arqueo, desbloqueo por cajero/PIN, folios por rango de terminal, cola local de
+  ventas y eventos de caja idempotente, ticket imprimible 58/80 mm y manifest/service worker base
+  servidos por rutas del POS.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -314,7 +319,7 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - `/app/suppliers`, `/app/purchases`: proveedores y compras reales.
 - `/app/sales`: ventas sincronizadas desde las terminales POS, con revisión de `needs_review`.
 - `/app/cash-sessions`: sesiones de caja con filtros, detalle, arqueo y ventas vinculadas.
-- `/app/team`: miembros, roles y permisos de la tienda (solo dueños/administradores).
+- `/app/team`: miembros, roles, permisos y PIN POS de la tienda (solo dueños/administradores).
 - `/app/supplier-documents`: importación y revisión de facturas de proveedor.
 - `/app/pos-devices`: alta, emparejamiento, regeneración de código y revocación de terminales POS.
 - Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
@@ -324,8 +329,9 @@ subdominio de cada tienda, bajo el prefijo `/app`:
   `tenant.can:<permiso>` (`EnsureTenantPermission` + `TenantAccess`) y responden `403` si el rol no
   alcanza; las páginas reciben `tenantRole`/`tenantPermissions` para ocultar navegación y acciones.
   `/app/team` (`TeamController` + `TeamManager`) permite agregar usuarios nuevos o existentes,
-  cambiar roles y eliminar miembros; solo un dueño puede asignar/modificar/eliminar dueños, nadie
-  puede cambiarse/eliminarse a sí mismo y la tienda siempre conserva al menos un dueño. Los
+  cambiar roles, eliminar miembros y configurar un PIN POS de 4 dígitos para roles que operan
+  terminal (`owner`/`admin`/`cashier`); solo un dueño puede asignar/modificar/eliminar dueños,
+  nadie puede cambiarse/eliminarse a sí mismo y la tienda siempre conserva al menos un dueño. Los
   administradores de plataforma tienen acceso total.
 - Cada tenant recibe una **Sucursal principal** y un **Almacén principal** al registrarse o al
   crearse desde `/admin`. Los tenants existentes se rellenan con la migración de backfill.
@@ -333,7 +339,7 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - La configuración de la tienda se abre en `/stores/{tenant}/settings`; si hay un tenant resuelto,
   la página usa el layout del workspace y vuelve a `/app`.
 
-## Sincronización y terminales POS (Tandas 2A-2C y 3D)
+## Sincronización y terminales POS (Tandas 2A-2C, 3D y 4B)
 
 La base técnica para el POS offline quedó documentada en
 [`docs/sync-contract.md`](docs/sync-contract.md). Lo implementado es:
@@ -362,7 +368,7 @@ La base técnica para el POS offline quedó documentada en
   (o `X-Tenant` en local/testing), actualiza `last_seen_at`, expone la terminal en
   `PosDeviceContext` y limpia el contexto al terminar la petición.
 - **Pull incremental (`GET /api/pos/sync/pull`)**: requiere Bearer token y acepta `cursor`
-  opcional y `resources` opcional (`products,categories,taxes,branches,warehouses,stocks`).
+  opcional y `resources` opcional (`products,categories,taxes,branches,warehouses,stocks,cashiers`).
   Devuelve `changes` con registros serializados por UUID (precios/costos/tasas/cantidades como
   string decimal, fechas ISO 8601 UTC), `deleted` con tombstones desde el cursor, `cursor` opaco
   base64url con estado por recurso y `has_more`. El tamaño de página por recurso/tombstones se
@@ -388,6 +394,13 @@ La base técnica para el POS offline quedó documentada en
   sesión cerrada. Las ventas pueden enviar `cash_session_uuid` para vincularse a la sesión abierta
   de la terminal. `GET /api/pos/me` y `POST /api/pos/pair` incluyen `cash_session` con la sesión
   abierta actual. El detalle completo está en `docs/sync-contract.md`.
+- **Cajeros y atribución (Tanda 4B)**: el pull incluye el recurso `cashiers` (UUID de membresía,
+  nombre, rol, `can_operate_pos`, `pin_salt` y `pin_hash`); el PIN de 4 dígitos se guarda como
+  SHA-256 con sal y se verifica offline en el POS. Las ventas aceptan `cashier_uuid` (validado
+  contra membresías del tenant con rol habilitado) y guardan `cashier_membership_id`/nombre; los
+  eventos `opened`/`closed` de caja guardan cajero de apertura y de cierre por separado. Las
+  membresías eliminadas generan tombstone `cashiers`. `/pos` exige elegir cajero y desbloquear su
+  turno con PIN antes de abrir caja o cobrar; también permite bloquear/cambiar cajero.
 - **Terminal POS (`/pos`)**: shell PWA standalone sobre el subdominio de la tienda (Blade +
   entrada Vite propia `resources/js/pos/main.tsx`, sin Inertia). Pide el código de emparejamiento
   en la primera visita, guarda el token/terminal en Dexie y sincroniza el catálogo con
@@ -396,7 +409,12 @@ La base técnica para el POS offline quedó documentada en
   agrega el producto), atajos `F2` (buscar) y `F4` (cobrar). Carrito con cantidades, subtotal,
   impuestos y total calculados con la misma convención que el servidor. El cobro admite pagos
   mixtos (efectivo, tarjeta, transferencia), efectivo recibido/cambio y teclado numérico; las
-  ventas en espera se guardan localmente para retomarse o eliminarse.
+  ventas en espera se guardan localmente para retomarse o eliminarse. El ticket muestra el cajero
+  que atendió la venta.
+- **Turno de cajero en `/pos`**: la terminal lista los cajeros sincronizados con PIN POS; el cajero
+  se elige y desbloquea con su PIN de 4 dígitos (verificado localmente con el hash del pull). El
+  encabezado muestra al cajero activo y permite **Bloquear turno** o **Cambiar cajero**; ventas y
+  eventos de caja envían `cashier_uuid` y la sesión de caja registra quién abrió y quién cerró.
 - **Folios y envío**: la terminal reclama rangos con `POST /api/pos/sync/numbering/claim` y avanza
   el folio local por venta; cada venta (UUID de cliente) entra al `outbox` local y se envía con
   `POST /api/pos/sync/push`, por lo que es idempotente ante reintentos. Si no hay red, la venta
@@ -415,11 +433,12 @@ La base técnica para el POS offline quedó documentada en
 - **PWA**: manifest, icono y service worker base se sirven por rutas (`/pos/manifest.webmanifest`,
   `/pos/sw.js` con header `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`) desde `resources/pos/`
   para no crear una carpeta `public/pos` que tape la ruta `/pos`. El SW cachea el shell y assets de
-  `/build/`; el outbox offline completo (carrito sin red + reintentos en background) es la Tanda 4A.
-- **Pendiente para Fases 3/4**: movimientos manuales de efectivo (retiros/depósitos/ajustes),
-  devoluciones, descuentos con permiso, propina, roles/cajero, pruebas offline intermitentes y
-  outbox offline completo. El backend de sincronización, el contrato v1, el listado/revisión de
-  ventas en `/app/sales`, las cajas en `/app/cash-sessions` y el POS `/pos` están listos en
+  `/build/`; el endurecimiento offline (reintentos en background, storage persistente y pruebas de
+  red intermitente) queda para la Tanda 4C.
+- **Pendiente para Fases 3/4/5**: movimientos manuales de efectivo (retiros/depósitos/ajustes),
+  devoluciones, descuentos con permiso, propina, reportes por cajero, endurecimiento offline y
+  pruebas de red intermitente. El backend de sincronización, el contrato v1, el listado/revisión de
+  ventas y cajas en `/app`, el equipo/PIN en `/app/team` y el POS `/pos` están documentados en
   `docs/sync-contract.md`.
 
 ## Catálogo
@@ -531,11 +550,11 @@ app/
   Jobs/                     ProcessSupplierDocument
   Mail/                     Correos transaccionales
   Models/Concerns/          BelongsToTenant, Syncable
-  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, SyncTombstone
+  Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, SyncTombstone
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
-  Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager
+  Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager, PosCashierResolver
   Services/Purchasing/      PurchaseManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
   Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult
@@ -552,7 +571,8 @@ database/migrations/        tenants, branches, warehouses, categories, taxes, pr
 resources/js/
   components/               UI compartida + tenant-sidebar + tenant/product-form + tenant/purchase-form + flash-messages
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents y pos-devices)
+  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents, pos-devices, ventas, cajas y equipo)
+  pos/                      PWA POS (main.tsx, db.ts, sync.ts, cash.ts, cashier.ts, sales.ts, pricing.ts, componentes)
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales

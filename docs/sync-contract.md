@@ -1,11 +1,13 @@
 # Contrato de sincronización POS — v1
 
-> Estado: **Tandas 2A-2C, 2D, 3A-3D y 4A implementadas** (UUIDs, tombstones, emparejamiento/
-> autenticación de terminales, `GET /api/pos/sync/pull` incremental, `POST /api/pos/sync/push`
-> idempotente de ventas con stock vía `StockManager`, rangos de numeración por terminal con
-> `POST /api/pos/sync/numbering/claim` y sesiones de caja con `POST /api/pos/sync/cash-sessions`).
-> La PWA POS en `/pos` (incluida caja offline) y el backoffice de ventas/cajas ya existen; el
-> endurecimiento offline y los movimientos manuales de efectivo quedan para tandas posteriores.
+> Estado: **Tandas 2A-2C, 2D, 3A-3D, 4A y 4B implementadas** (UUIDs, tombstones, emparejamiento/
+> autenticación de terminales, `GET /api/pos/sync/pull` incremental —incluidos cajeros/PIN—,
+> `POST /api/pos/sync/push` idempotente de ventas con stock vía `StockManager`, rangos de
+> numeración por terminal con `POST /api/pos/sync/numbering/claim`, sesiones de caja con
+> `POST /api/pos/sync/cash-sessions` y atribución de cajero en ventas/cajas).
+> La PWA POS en `/pos` (caja offline y desbloqueo por cajero/PIN) y el backoffice de
+> ventas/cajas/equipo ya existen; el endurecimiento offline y los movimientos manuales de efectivo
+> quedan para tandas posteriores.
 
 ## 1. Principios
 
@@ -143,6 +145,8 @@ Las siguientes tablas tienen columna `uuid` (UUID v4, único por `tenant_id`, í
 - `stock_movements`
 - `sales` (el UUID lo genera el cliente para idempotencia)
 - `cash_sessions` (el UUID lo genera el cliente y es la clave de idempotencia de apertura/cierre)
+- `memberships` (se expone como recurso `cashiers`; UUID generado/backfill y tombstone al eliminar
+  la membresía)
 
 Las terminales POS (`pos_devices`) también tienen `uuid` y se exponen por ese identificador.
 La migración de metadatos rellena UUIDs de registros existentes.
@@ -189,7 +193,7 @@ Parámetros:
 - `cursor` opcional: cursor opaco base64url devuelto por la llamada anterior; si se omite, hace
   snapshot completo de los recursos solicitados. Un cursor malformado responde `422` con error en
   `cursor`.
-- `resources` opcional: lista separada por comas (`products,categories,taxes,branches,warehouses,stocks`).
+- `resources` opcional: lista separada por comas (`products,categories,taxes,branches,warehouses,stocks,cashiers`).
   Por defecto todas las necesarias para operar el POS. Un recurso desconocido responde `422` con
   error en `resources`.
 
@@ -226,6 +230,12 @@ como `*_uuid`):
 - `branches`: `uuid`, `name`, `address`, `phone`, `is_active`, `updated_at`.
 - `warehouses`: `uuid`, `branch_uuid`, `name`, `code`, `is_default`, `updated_at`.
 - `stocks`: `uuid`, `product_uuid`, `warehouse_uuid`, `quantity`, `min_quantity`, `updated_at`.
+- `cashiers`: `uuid`, `name`, `role`, `role_label`, `can_operate_pos`, `pin_salt`, `pin_hash`,
+  `updated_at`. `pin_salt`/`pin_hash` son `null` si el miembro no puede operar POS o no tiene PIN.
+  El PIN nunca viaja en claro: `pin_hash = sha256(pin_salt + ":" + pin)` (PIN de 4 dígitos), que la
+  terminal verifica localmente para bloquear/desbloquear turnos; es un bloqueo operativo local, no
+  una frontera de autenticación de la API. Las membresías eliminadas generan tombstone con
+  `resource: "cashiers"` para que la terminal borre al cajero.
 
 Reglas:
 
@@ -259,6 +269,7 @@ Request:
       "number": 1,
       "sold_at": "2026-12-17T10:30:00-06:00",
       "cash_session_uuid": "660e8400-e29b-41d4-a716-446655440000",
+      "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000",
       "notes": "Venta mostrador",
       "items": [
         {
@@ -288,6 +299,11 @@ Request:
   de caja abierta. Si viene, la sesión debe existir, pertenecer a la misma terminal y estar
   abierta; la venta queda vinculada por `cash_session_id` y sus pagos en efectivo suman al
   esperado de la caja. Los eventos de caja deben enviarse en orden: apertura, ventas y cierre.
+- `cashier_uuid` es opcional para compatibilidad, pero el POS lo envía siempre con el cajero
+  desbloqueado. Si viene, debe ser el UUID de una membresía del tenant cuyo rol pueda operar POS
+  (`owner`, `admin` o `cashier`); la venta guarda `cashier_membership_id` (FK nullable), el snapshot
+  `cashier_uuid` y `cashier_name`. Un UUID inexistente, de otro tenant o de un rol no habilitado
+  rechaza la venta sin guardar nada.
 - La sucursal y el almacén de la venta son los de la terminal autenticada (`PosDevice`); no se
   aceptan IDs de sucursal/almacén en el payload.
 - Cada línea referencia el producto por `product_uuid` del tenant. `tax_rate` y `tax_included` son
@@ -313,6 +329,8 @@ Respuesta `200`:
       "number": 1,
       "folio": "POS-1",
       "sale_status": "accepted",
+      "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000",
+      "cashier_name": "Cajera Ana",
       "totals": { "subtotal": "300.00", "tax_total": "48.00", "total": "348.00" },
       "review_reasons": [],
       "errors": []
@@ -337,7 +355,8 @@ Estados por venta:
 - `rejected`: la venta no se guarda ni mueve stock; `sale_status` y `totals` son `null` y
   `errors` contiene la lista de motivos. Motivos: folio fuera de un rango asignado a la terminal,
   folio ya usado por otra venta del tenant, producto inexistente en el tenant, sesión de caja
-  inexistente/cerrada/de otra terminal, o datos de línea/pago inválidos.
+  inexistente/cerrada/de otra terminal, cajero inexistente/de otro tenant/sin permiso POS, o datos
+  de línea/pago inválidos.
 
 Stock y referencias:
 
@@ -406,13 +425,15 @@ Request:
       "uuid": "660e8400-e29b-41d4-a716-446655440000",
       "type": "opened",
       "opened_at": "2026-12-21T09:00:00-06:00",
-      "opening_amount": "500.00"
+      "opening_amount": "500.00",
+      "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000"
     },
     {
       "uuid": "660e8400-e29b-41d4-a716-446655440000",
       "type": "closed",
       "closed_at": "2026-12-21T18:00:00-06:00",
       "counted_amount": "620.00",
+      "cashier_uuid": "880e8400-e29b-41d4-a716-446655440000",
       "notes": "Faltó cambio"
     }
   ]
@@ -443,6 +464,8 @@ Respuesta `200`:
         "difference": "20.00",
         "opened_at": "2026-12-21T15:00:00+00:00",
         "closed_at": "2026-12-22T00:00:00+00:00",
+        "opened_by": { "uuid": "770e8400-e29b-41d4-a716-446655440000", "name": "Cajera Ana" },
+        "closed_by": { "uuid": "880e8400-e29b-41d4-a716-446655440000", "name": "Cajero Beto" },
         "notes": "Faltó cambio"
       },
       "errors": []
@@ -463,6 +486,11 @@ Reglas:
   guarda `counted_amount` (>= 0), `difference = counted_amount - expected_amount`, `closed_at`,
   `notes` opcional y marca `closed`. Repetir el mismo `closed` responde `duplicate`; una sesión
   cerrada ya no acepta ventas nuevas.
+- `cashier_uuid` es opcional en ambos eventos (el POS lo envía): se valida como membresía del
+  tenant con rol habilitado para POS y se guarda snapshot de apertura (`opened_by_uuid/name`, FK
+  `opened_by_membership_id`) y cierre (`closed_by_uuid/name`, FK `closed_by_membership_id`). Un
+  cajero inválido rechaza el evento sin cambios; puede ser distinto al de apertura (cambio de
+  turno). La respuesta `session` incluye `opened_by` y `closed_by` (`{uuid, name}` o `null`).
 - El estado por evento es `accepted`, `duplicate` o `rejected`; en `rejected`, `session` es `null`
   y `errors` explica el motivo (sin guardar cambios).
 - `GET /api/pos/me` y `POST /api/pos/pair` devuelven `cash_session` con la sesión abierta actual o
@@ -490,3 +518,7 @@ Reglas:
   idempotente. Cancelaciones, devoluciones y notas de crédito se definirán en fases posteriores.
 - El arqueo de caja es responsabilidad de la terminal: la sesión se abre/cierra offline y el
   servidor recalcula el esperado al cerrar; la diferencia no modifica stock ni ventas por sí sola.
+- El PIN POS se guarda en BD como hash SHA-256 con sal aleatoria por membresía y se descarga en el
+  pull para verificación offline; nunca se guarda ni transmite el PIN en claro. Los endpoints de
+  push confían en el `cashier_uuid` enviado por la terminal autenticada (el Bearer token sigue
+  siendo la credencial de la terminal), validando que pertenezca al tenant y tenga rol habilitado.

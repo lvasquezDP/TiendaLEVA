@@ -26,6 +26,7 @@ interface SaleRow {
     device: string | null;
     branch: string | null;
     warehouse: string | null;
+    cashier: string | null;
 }
 
 interface DeviceOption {
@@ -193,6 +194,7 @@ export default function SalesIndex({ sales, devices, statuses, reviewCount, filt
                                         <th className="px-3 py-2 font-medium">Fecha</th>
                                         <th className="px-3 py-2 font-medium">Terminal</th>
                                         <th className="px-3 py-2 font-medium">Sucursal</th>
+                                        <th className="px-3 py-2 font-medium">Cajero</th>
                                         <th className="px-3 py-2 text-right font-medium">Artículos</th>
                                         <th className="px-3 py-2 text-right font-medium">Total</th>
                                         <th className="px-3 py-2 font-medium">Estado</th>
@@ -206,6 +208,7 @@ export default function SalesIndex({ sales, devices, statuses, reviewCount, filt
                                             <td className="px-3 py-3">{formatDateTime(sale.sold_at)}</td>
                                             <td className="px-3 py-3">{sale.device ?? '—'}</td>
                                             <td className="px-3 py-3">{sale.branch ?? '—'}</td>
+                                            <td className="px-3 py-3">{sale.cashier ?? '—'}</td>
                                             <td className="px-3 py-3 text-right">{sale.items_count}</td>
                                             <td className="px-3 py-3 text-right">{money.format(Number(sale.total))}</td>
                                             <td className="px-3 py-3">

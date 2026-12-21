@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type {
     PosBranch,
+    PosCashier,
     PosCashSessionEventPayload,
     PosCashSessionEventType,
     PosCategory,
@@ -41,6 +42,7 @@ export class PosDatabase extends Dexie {
     branches!: Table<PosBranch, string>;
     warehouses!: Table<PosWarehouse, string>;
     stocks!: Table<PosStock, string>;
+    cashiers!: Table<PosCashier, string>;
     outbox!: Table<PosOutboxEntry, string>;
     receipts!: Table<PosReceipt, string>;
     cash_events!: Table<PosCashEvent, string>;
@@ -70,6 +72,9 @@ export class PosDatabase extends Dexie {
         });
         this.version(3).stores({
             cash_events: 'id, session_uuid, type, created_at, seq',
+        });
+        this.version(4).stores({
+            cashiers: 'uuid, name, role',
         });
     }
 }

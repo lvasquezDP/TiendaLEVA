@@ -98,6 +98,33 @@ class TeamManager
         return $membership->fresh(['user']);
     }
 
+    public function setPosPin(Tenant $tenant, User $actor, Membership $membership, string $pin): Membership
+    {
+        $this->assertMembershipBelongsToTenant($tenant, $membership);
+
+        if ($membership->isOwner() && ! $this->actorIsOwner($tenant, $actor)) {
+            throw ValidationException::withMessages([
+                'pin' => 'Solo un dueño puede configurar el PIN POS de un dueño.',
+            ]);
+        }
+
+        if (! $membership->canOperatePos()) {
+            throw ValidationException::withMessages([
+                'pin' => 'Este rol no puede operar el POS.',
+            ]);
+        }
+
+        $salt = Str::random(32);
+
+        $membership->update([
+            'pos_pin_salt' => $salt,
+            'pos_pin_hash' => hash('sha256', $salt.':'.$pin),
+            'pos_pin_set_at' => now(),
+        ]);
+
+        return $membership->fresh(['user']);
+    }
+
     public function removeMember(Tenant $tenant, User $actor, Membership $membership): void
     {
         $this->assertMembershipBelongsToTenant($tenant, $membership);

@@ -4,11 +4,13 @@ namespace App\Services\Pos;
 
 use App\Models\Branch;
 use App\Models\Category;
+use App\Models\Membership;
 use App\Models\Product;
 use App\Models\Stock;
 use App\Models\SyncTombstone;
 use App\Models\Tax;
 use App\Models\Warehouse;
+use App\Tenancy\TenantContext;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -27,6 +29,7 @@ class PosSyncService
         'branches',
         'warehouses',
         'stocks',
+        'cashiers',
     ];
 
     /**
@@ -157,6 +160,9 @@ class PosSyncService
             'branches' => Branch::query(),
             'warehouses' => Warehouse::query()->with('branch:id,uuid'),
             'stocks' => Stock::query()->with(['product:id,uuid', 'warehouse:id,uuid']),
+            'cashiers' => Membership::query()
+                ->where('tenant_id', app(TenantContext::class)->id())
+                ->with('user:id,name'),
             default => throw ValidationException::withMessages([
                 'resources' => "El recurso {$resource} no es válido.",
             ]),
@@ -264,6 +270,16 @@ class PosSyncService
                 'warehouse_uuid' => $row->warehouse?->uuid,
                 'quantity' => (string) $row->quantity,
                 'min_quantity' => (string) $row->min_quantity,
+                'updated_at' => $this->formatTimestamp($row->updated_at),
+            ],
+            'cashiers' => [
+                'uuid' => $row->uuid,
+                'name' => $row->user?->name ?? '',
+                'role' => $row->role,
+                'role_label' => $row->roleEnum()?->label() ?? $row->role,
+                'can_operate_pos' => $row->canOperatePos(),
+                'pin_salt' => $row->hasPosPin() ? $row->pos_pin_salt : null,
+                'pin_hash' => $row->hasPosPin() ? $row->pos_pin_hash : null,
                 'updated_at' => $this->formatTimestamp($row->updated_at),
             ],
         };

@@ -18,7 +18,10 @@ use Throwable;
 
 class SaleSyncService
 {
-    public function __construct(private readonly StockManager $stockManager) {}
+    public function __construct(
+        private readonly StockManager $stockManager,
+        private readonly PosCashierResolver $cashierResolver,
+    ) {}
 
     /**
      * @param  array<int, array<string, mixed>>  $sales
@@ -108,6 +111,21 @@ class SaleSyncService
                 return $this->rejectedResult(
                     $uuid,
                     ['La sesión de caja no existe, está cerrada o no pertenece a esta terminal.'],
+                    $series,
+                    $number,
+                );
+            }
+        }
+
+        $cashier = null;
+
+        if (isset($saleData['cashier_uuid']) && trim((string) $saleData['cashier_uuid']) !== '') {
+            $cashier = $this->cashierResolver->resolve((int) $device->tenant_id, $saleData['cashier_uuid']);
+
+            if ($cashier === null) {
+                return $this->rejectedResult(
+                    $uuid,
+                    ['El cajero no existe o no puede operar el POS en esta tienda.'],
                     $series,
                     $number,
                 );
@@ -314,6 +332,7 @@ class SaleSyncService
                 $uuid,
                 $range,
                 $cashSession,
+                $cashier,
                 $series,
                 $number,
                 $subtotal,
@@ -332,6 +351,9 @@ class SaleSyncService
                     'warehouse_id' => $device->warehouse_id,
                     'pos_device_id' => $device->id,
                     'cash_session_id' => $cashSession?->id,
+                    'cashier_membership_id' => $cashier?->id,
+                    'cashier_uuid' => $cashier?->uuid,
+                    'cashier_name' => $cashier?->user?->name,
                     'pos_number_range_id' => $range->id,
                     'series' => $series,
                     'number' => $number,
@@ -397,6 +419,8 @@ class SaleSyncService
             'number' => (int) $sale->number,
             'folio' => $sale->folio(),
             'sale_status' => $sale->status->value,
+            'cashier_uuid' => $sale->cashier_uuid,
+            'cashier_name' => $sale->cashier_name,
             'totals' => [
                 'subtotal' => (string) $sale->subtotal,
                 'tax_total' => (string) $sale->tax_total,

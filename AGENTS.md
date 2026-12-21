@@ -15,11 +15,12 @@ default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and invent
 (`POST /api/pos/sync/push`) with stock via `StockManager`, and per-device number ranges
 (`POST /api/pos/sync/numbering/claim`). Catalog CSV import (2D), sales backoffice (3A), the POS PWA
 at `/pos` (3B/3C), cash sessions by terminal with backoffice `/app/cash-sessions`, sync and
-offline POS open/close/arqueo (3D/4A), and backoffice roles/permissions/team management (3E) are
-done. Remaining: cash withdrawals/deposits/adjustments, returns/credit notes, POS cashier/PIN
-attribution, discounts/tips, offline hardening, real-document supplier invoice
-validation/credentials, reports, automatic billing with webhooks. `README.md` is the
-architecture/roadmap reference; keep it in sync when changing design.
+offline POS open/close/arqueo (3D/4A), backoffice roles/permissions/team management (3E), and POS
+cashier PIN/unlock with sale/cash-session attribution (4B) are done. Remaining: cash
+withdrawals/deposits/adjustments, returns/credit notes, discounts/tips, offline hardening,
+real-document supplier invoice validation/credentials, reports (including per-cashier reports),
+automatic billing with webhooks. `README.md` is the architecture/roadmap reference; keep it in
+sync when changing design.
 
 ## Commands
 
@@ -201,6 +202,15 @@ fail with `Vite manifest not found`.
   their own membership, only an owner (or platform admin) can assign/modify/remove owners, and the
   tenant must always keep at least one owner. Membership changes are scoped to the active tenant;
   never delete the `User`, only the `Membership`. `TenantPolicy` allows settings to owner/admin.
+- POS cashier PINs are set via `PUT /app/team/{membership}/pos-pin` (`TeamManager::setPosPin`,
+  4 digits) only for roles where `MembershipRole::canOperatePos()` is true (`owner`/`admin`/
+  `cashier`). Stored as `pos_pin_salt` (random) + `pos_pin_hash = hash('sha256', salt.':'.pin)` and
+  hidden from serialization; never store or transmit plaintext PIN. `Membership` uses `Syncable`
+  with `syncResource() = 'cashiers'` (UUID/backfill/tombstone), so deleting a membership tombstones
+  the cashier for POS. The PIN is an offline local shift lock, not API authentication: `/api/pos`
+  still trusts only the device Bearer token, and push endpoints validate `cashier_uuid` via
+  `PosCashierResolver` (same tenant, role can operate POS) storing membership FK + UUID/name
+  snapshots on `sales` and `cash_sessions` (`opened_by_*`/`closed_by_*`).
 - `Tenant` carries `currency` and `timezone`; use those for tenant-facing money/dates, not global config.
 
 ## Frontend / Inertia
@@ -233,20 +243,24 @@ fail with `Vite manifest not found`.
 - The POS PWA shell lives in `resources/js/pos/` (own Vite entry `resources/js/pos/main.tsx`, Blade
   `resources/views/pos.blade.php`, `App\Http\Controllers\Pos\PosShellController` at `/pos` behind
   `tenant.required`, no Inertia/Ziggy). Local data is Dexie in `resources/js/pos/db.ts` keyed by
-  UUID (catalog, stocks, `outbox`, `receipts`, `meta`, `cash_events`), incremental pull in
-  `resources/js/pos/sync.ts` (cursor advances only when `has_more=false`), tax/cart math in
-  `pricing.ts` (must match `SaleSyncService`), sale flow in `sales.ts` (`reserveNextFolio`,
-  `queueSale`, `flushOutbox`, local stock update), and cash session logic in `cash.ts`. Components:
-  `PosSaleScreen`, `PaymentModal`, `ReceiptModal`, `NumericKeypad`, `PairingScreen`,
-  `OpenCashSessionModal`, `CloseCashSessionModal`, `CashClosedSummaryModal`. Held sales live in
-  `meta` key `held_sales`; the active/closed cash session lives in `meta` key `cash_session` with
-  `cash_events` queued in Dexie. `flushOutbox` merges sales and cash events by `seq` so the server
-  receives opened -> sales -> closed; cash events are idempotent by session UUID. The POS requires
-  an open cash session before charging, includes `cash_session_uuid` on each sale payload, and
-  computes local expected cash from opening amount + cash payments of receipts/outbox entries for
-  that session. On load/pair it adopts the server's open `cash_session` when local state has none.
-  Closed session summary blocks selling until a new session is opened; do not add a path that sells
-  without an open session.
+  UUID (catalog, stocks, `cashiers`, `outbox`, `receipts`, `meta`, `cash_events`), incremental pull
+  in `resources/js/pos/sync.ts` (cursor advances only when `has_more=false`; applies `cashiers`
+  bulkPut and `cashiers` tombstones), tax/cart math in `pricing.ts` (must match `SaleSyncService`),
+  sale flow in `sales.ts` (`reserveNextFolio`, `queueSale`, `flushOutbox`, local stock update),
+  cash session logic in `cash.ts`, and cashier/PIN logic in `cashier.ts` (Web Crypto SHA-256
+  `${pin_salt}:${pin}`, `getPosCashiers`, active cashier in `meta` key `active_cashier`).
+  Components: `PosSaleScreen`, `PaymentModal`, `ReceiptModal`, `NumericKeypad`, `PairingScreen`,
+  `OpenCashSessionModal`, `CloseCashSessionModal`, `CashClosedSummaryModal`, `CashierUnlockModal`.
+  Held sales live in `meta` key `held_sales`; the active/closed cash session lives in `meta` key
+  `cash_session` with `cash_events` queued in Dexie. The POS requires a selected cashier unlocked
+  with PIN (re-locks on reload; header lets lock/change cashier) before opening cash or charging,
+  and requires an open cash session before charging; sale payloads carry `cash_session_uuid` and
+  `cashier_uuid`, cash events carry `cashier_uuid`, and receipts store the cashier name. Local
+  expected cash = opening amount + cash payments of receipts/outbox entries for that session. On
+  load/pair it adopts the server's open `cash_session` when local state has none. Closed session
+  summary blocks selling until a new session is opened; do not add a path that sells without an
+  unlocked cashier and an open session. `flushOutbox` merges sales and cash events by `seq` so the
+  server receives opened -> sales -> closed; cash events are idempotent by session UUID.
   Static PWA files live in `resources/pos/` (`manifest.webmanifest`, `sw.js`, `icon.svg`) and are
   served by `PosShellController` routes (`/pos/manifest.webmanifest`, `/pos/sw.js` with
   `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`); never create a `public/pos` directory because
@@ -254,9 +268,10 @@ fail with `Vite manifest not found`.
   `/api/pos/*` calls with the device Bearer token. POS keyboard shortcuts: F2 search, F4 charge.
 - POS E2E lives in `tests/e2e/pos-sale.spec.ts` (`playwright.config.ts`, `npm run test:e2e`); run
   `tests/e2e/prepare.php` first to write `tests/e2e/.state.json` (gitignored) and expect a running
-  app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`). The spec opens a cash session (fondo 500)
-  after pairing, then sells; it sends `X-Tenant` as a local/testing shortcut and blocks service
-  workers. Playwright is not part of CI yet.
+  app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`). `prepare.php` sets an owner PIN (1234) and
+  emits `cashierName`/`cashierPin`; the spec selects the cashier, unlocks with PIN, opens a cash
+  session (fondo 500), then sells. It sends `X-Tenant` as a local/testing shortcut and blocks
+  service workers. Playwright is not part of CI yet.
 - Supplier invoice pages live in `pages/tenant/supplier-documents/` (`index`, `create`, `show`);
   the create page has optional QR scan (uses `ocrEnabled`/`qrEnabled` props) and the review page
   shows an inline PDF/image preview, a create-product dialog per line, and uses `useForm`
@@ -345,6 +360,11 @@ fail with `Vite manifest not found`.
   permissions for cashier/warehouse/admin/platform admin, shared `tenantRole`/`tenantPermissions`,
   and cross-tenant membership isolation. Update the permission matrix tests when adding routes or
   roles.
+- POS cashier/PIN/attribution is covered in `PosCashierTest`: PIN hashing/validation and role
+  restriction, `cashiers` pull payloads + deletion tombstones, sale push attribution and invalid
+  cashier rejection, cash session opener/closer snapshots and backoffice display. The POS offline
+  PIN modal/verification (`resources/js/pos/cashier.ts`, `CashierUnlockModal`) has no unit harness;
+  keep `tsc` + build green and update the manual E2E when changing it.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
@@ -377,4 +397,9 @@ fail with `Vite manifest not found`.
   `TenantAccess`/`MembershipRole` instead of hardcoding role strings in controllers. Team changes
   must go through `TeamManager` (owner/self/last-owner guards); never create ad hoc memberships in
   controllers. Platform admins bypass membership and permission checks.
+- Cashier attribution comes from the device-authenticated payload (`cashier_uuid`), never from a
+  listener/session user: resolve and validate it with `PosCashierResolver` (same tenant, role can
+  operate POS), snapshot the name on the sale/session so history survives membership deletion, and
+  keep `Membership::syncResource()` as `cashiers`. Never expose or log plaintext PINs; the pulled
+  `pin_hash` is only for local POS shift lock/unlock.
 - Keep tenant isolation tests and Filament access tests passing when adding modules.

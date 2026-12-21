@@ -16,6 +16,7 @@ use App\Services\Pos\PosDeviceManager;
 use App\Services\Tenancy\TenantProvisioner;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 require __DIR__.'/../../vendor/autoload.php';
 
@@ -45,10 +46,20 @@ $owner = User::query()->updateOrCreate(
     ],
 );
 
-$tenant->memberships()->updateOrCreate(
+$membership = $tenant->memberships()->updateOrCreate(
     ['user_id' => $owner->id],
     ['role' => 'owner'],
 );
+
+$cashierPin = '1234';
+$pinSalt = Str::random(32);
+
+$membership->update([
+    'uuid' => $membership->uuid ?: (string) Str::uuid(),
+    'pos_pin_salt' => $pinSalt,
+    'pos_pin_hash' => hash('sha256', $pinSalt.':'.$cashierPin),
+    'pos_pin_set_at' => now(),
+]);
 
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
@@ -100,4 +111,6 @@ echo json_encode([
     'productSku' => $product->sku,
     'productName' => $product->name,
     'deviceName' => $deviceName,
+    'cashierName' => $owner->name,
+    'cashierPin' => $cashierPin,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

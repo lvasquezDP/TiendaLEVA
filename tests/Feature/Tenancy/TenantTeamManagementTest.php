@@ -246,8 +246,10 @@ class TenantTeamManagementTest extends TestCase
         $membershipB = $tenantB->memberships()->create(['user_id' => $memberB->id, 'role' => 'cashier']);
 
         $this->put(route('tenant.team.update', $membershipB->id), ['role' => 'admin'])->assertNotFound();
+        $this->put(route('tenant.team.pos-pin.update', $membershipB->id), ['pin' => '1234'])->assertNotFound();
         $this->delete(route('tenant.team.destroy', $membershipB->id))->assertNotFound();
         $this->assertSame('cashier', $membershipB->fresh()->role);
+        $this->assertNull($membershipB->fresh()->pos_pin_hash);
 
         $this->get(route('tenant.team.index'))
             ->assertOk()

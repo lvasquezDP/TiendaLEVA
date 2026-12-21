@@ -54,6 +54,7 @@ class SaleController extends TenantController
                 'device' => $sale->posDevice?->name,
                 'branch' => $sale->branch?->name,
                 'warehouse' => $sale->warehouse?->name,
+                'cashier' => $sale->cashier_name,
             ]);
 
         return Inertia::render('tenant/sales/index', [
@@ -107,6 +108,8 @@ class SaleController extends TenantController
                 'device' => $sale->posDevice?->only(['id', 'name']),
                 'branch' => $sale->branch?->only(['id', 'name']),
                 'warehouse' => $sale->warehouse?->only(['id', 'name']),
+                'cashier' => $sale->cashier_name,
+                'cashier_uuid' => $sale->cashier_uuid,
                 'reviewer' => $sale->reviewer?->only(['id', 'name']),
                 'items' => $sale->items->map(fn (SaleItem $item): array => [
                     'id' => $item->id,

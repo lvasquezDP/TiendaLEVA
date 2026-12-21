@@ -12,6 +12,8 @@ interface E2EState {
     productSku: string;
     productName: string;
     deviceName: string;
+    cashierName: string;
+    cashierPin: string;
 }
 
 function loadState(): E2EState {
@@ -46,6 +48,13 @@ test('empareja una terminal y registra una venta en efectivo con ticket', async 
     await page.getByTestId('pos-pair-submit').click();
 
     await expect(page.getByRole('heading', { name: new RegExp(state.deviceName) })).toBeVisible();
+
+    const cashierOption = page.getByTestId('pos-cashier-option').filter({ hasText: state.cashierName });
+    await expect(cashierOption).toBeVisible({ timeout: 15_000 });
+    await cashierOption.click();
+    await page.getByTestId('pos-cashier-pin-input').fill(state.cashierPin);
+    await page.getByTestId('pos-cashier-unlock-submit').click();
+    await expect(page.getByTestId('pos-cashier-status')).toContainText(state.cashierName);
 
     await expect(page.getByTestId('pos-cash-opening-input')).toBeVisible();
     await page.getByTestId('pos-cash-opening-input').fill('500');

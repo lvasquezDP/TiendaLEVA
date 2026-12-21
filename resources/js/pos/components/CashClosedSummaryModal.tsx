@@ -30,6 +30,12 @@ export default function CashClosedSummaryModal({ session, currency, busy, onNewS
                 <p className="text-xs font-semibold tracking-[0.2em] text-emerald-400 uppercase">Sesión de caja</p>
                 <h2 className="mt-1 text-xl font-semibold">Caja cerrada</h2>
                 <p className="mt-1 text-xs text-neutral-500">Cerrada el {formatDateTime(session.closed_at)}</p>
+                {(session.opened_by_name || session.closed_by_name) && (
+                    <p className="mt-1 text-xs text-neutral-500">
+                        {session.opened_by_name ? `Abrió: ${session.opened_by_name}` : ''}
+                        {session.closed_by_name ? ` · Cerró: ${session.closed_by_name}` : ''}
+                    </p>
+                )}
 
                 <div className="mt-4 grid gap-2 rounded-xl border border-neutral-800 bg-neutral-950/60 p-4 text-sm">
                     <div className="flex justify-between text-neutral-400">

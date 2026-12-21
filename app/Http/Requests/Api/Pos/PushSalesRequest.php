@@ -41,6 +41,7 @@ class PushSalesRequest extends FormRequest
             'sales.*.number' => ['required', 'integer', 'min:1'],
             'sales.*.sold_at' => ['nullable', 'date'],
             'sales.*.cash_session_uuid' => ['nullable', 'uuid'],
+            'sales.*.cashier_uuid' => ['nullable', 'uuid'],
             'sales.*.notes' => ['nullable', 'string', 'max:1000'],
             'sales.*.totals' => ['nullable', 'array'],
             'sales.*.totals.subtotal' => ['nullable', 'numeric'],
@@ -89,6 +90,7 @@ class PushSalesRequest extends FormRequest
             'sales.*.items.*.tax_included.boolean' => 'El campo impuesto incluido debe ser verdadero o falso.',
             'sales.*.sold_at.date' => 'La fecha de venta no es válida.',
             'sales.*.cash_session_uuid.uuid' => 'El UUID de la sesión de caja no es válido.',
+            'sales.*.cashier_uuid.uuid' => 'El UUID del cajero no es válido.',
         ];
     }
 }

@@ -144,6 +144,7 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
             Route::get('team', [TeamController::class, 'index'])->name('team.index');
             Route::post('team', [TeamController::class, 'store'])->name('team.store');
             Route::put('team/{membership}', [TeamController::class, 'update'])->name('team.update');
+            Route::put('team/{membership}/pos-pin', [TeamController::class, 'updatePosPin'])->name('team.pos-pin.update');
             Route::delete('team/{membership}', [TeamController::class, 'destroy'])->name('team.destroy');
         });
     });

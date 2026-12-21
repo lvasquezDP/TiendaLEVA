@@ -48,6 +48,8 @@ interface SaleShowProps {
         device: { id: number; name: string } | null;
         branch: { id: number; name: string } | null;
         warehouse: { id: number; name: string } | null;
+        cashier: string | null;
+        cashier_uuid: string | null;
         reviewer: { id: number; name: string } | null;
         items: SaleItemRow[];
         payments: SalePaymentRow[];
@@ -117,6 +119,7 @@ export default function SaleShow({ sale }: SaleShowProps) {
                         <p className="text-muted-foreground text-sm">
                             {formatDateTime(sale.sold_at)}
                             {sale.device ? ` · ${sale.device.name}` : ''}
+                            {sale.cashier ? ` · Cajero: ${sale.cashier}` : ''}
                         </p>
                     </div>
                     <div className="flex flex-wrap gap-2">

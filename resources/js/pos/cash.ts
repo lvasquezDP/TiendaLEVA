@@ -34,7 +34,11 @@ export async function enqueueCashEvent(payload: PosCashSessionEventPayload): Pro
     });
 }
 
-export async function openLocalCashSession(openingAmount: string): Promise<PosCashSessionLocal> {
+export async function openLocalCashSession(
+    openingAmount: string,
+    cashierUuid: string | null = null,
+    cashierName: string | null = null,
+): Promise<PosCashSessionLocal> {
     const openedAt = new Date().toISOString();
     const amount = moneyString(parseMoney(openingAmount));
 
@@ -43,6 +47,7 @@ export async function openLocalCashSession(openingAmount: string): Promise<PosCa
         status: 'open',
         opening_amount: amount,
         opened_at: openedAt,
+        opened_by_name: cashierName,
         sync_status: 'pending',
         sync_error: null,
     };
@@ -55,6 +60,7 @@ export async function openLocalCashSession(openingAmount: string): Promise<PosCa
         type: 'opened',
         opened_at: openedAt,
         opening_amount: amount,
+        cashier_uuid: cashierUuid,
     });
 
     return session;
@@ -89,7 +95,13 @@ export async function calculateExpectedCash(session: PosCashSessionLocal): Promi
     return roundMoney(parseMoney(session.opening_amount) + (await calculateCashSalesTotal(session.uuid)));
 }
 
-export async function closeLocalCashSession(session: PosCashSessionLocal, countedAmount: string, notes: string): Promise<PosCashSessionLocal> {
+export async function closeLocalCashSession(
+    session: PosCashSessionLocal,
+    countedAmount: string,
+    notes: string,
+    cashierUuid: string | null = null,
+    cashierName: string | null = null,
+): Promise<PosCashSessionLocal> {
     const expected = await calculateExpectedCash(session);
     const counted = roundMoney(parseMoney(countedAmount));
     const closedAt = new Date().toISOString();
@@ -102,6 +114,7 @@ export async function closeLocalCashSession(session: PosCashSessionLocal, counte
         counted_amount: moneyString(counted),
         difference: moneyString(counted - expected),
         closed_at: closedAt,
+        closed_by_name: cashierName,
         notes: trimmedNotes !== '' ? trimmedNotes : null,
         sync_status: 'pending',
         sync_error: null,
@@ -114,6 +127,7 @@ export async function closeLocalCashSession(session: PosCashSessionLocal, counte
         type: 'closed',
         closed_at: closedAt,
         counted_amount: closed.counted_amount ?? undefined,
+        cashier_uuid: cashierUuid,
         notes: closed.notes ?? null,
     });
 
@@ -131,6 +145,8 @@ function localFromServer(server: PosCashSessionPayload, syncStatus: PosCashSessi
         closed_at: server.closed_at,
         notes: server.notes,
         difference: server.difference,
+        opened_by_name: server.opened_by?.name ?? null,
+        closed_by_name: server.closed_by?.name ?? null,
         sync_status: syncStatus,
         sync_error: null,
     };

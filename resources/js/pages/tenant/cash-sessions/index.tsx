@@ -25,6 +25,8 @@ interface CashSessionRow {
     device: string | null;
     branch: string | null;
     warehouse: string | null;
+    opened_by: string | null;
+    closed_by: string | null;
 }
 
 interface DeviceOption {
@@ -181,6 +183,7 @@ export default function CashSessionsIndex({ sessions, devices, statuses, filters
                                     <tr className="text-muted-foreground border-b text-left">
                                         <th className="px-3 py-2 font-medium">Sesión</th>
                                         <th className="px-3 py-2 font-medium">Terminal / almacén</th>
+                                        <th className="px-3 py-2 font-medium">Cajero(s)</th>
                                         <th className="px-3 py-2 font-medium">Apertura</th>
                                         <th className="px-3 py-2 font-medium">Cierre</th>
                                         <th className="px-3 py-2 text-right font-medium">Fondo</th>
@@ -208,6 +211,11 @@ export default function CashSessionsIndex({ sessions, devices, statuses, filters
                                                     <p className="text-muted-foreground text-xs">
                                                         {[session.branch, session.warehouse].filter(Boolean).join(' · ') || '—'}
                                                     </p>
+                                                </td>
+                                                <td className="px-3 py-3">
+                                                    {session.opened_by || session.closed_by
+                                                        ? [session.opened_by, session.closed_by].filter(Boolean).join(' → ')
+                                                        : '—'}
                                                 </td>
                                                 <td className="px-3 py-3">{formatDateTime(session.opened_at)}</td>
                                                 <td className="px-3 py-3">{formatDateTime(session.closed_at)}</td>
