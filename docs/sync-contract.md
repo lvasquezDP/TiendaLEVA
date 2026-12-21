@@ -1,10 +1,11 @@
 # Contrato de sincronización POS — v1
 
-> Estado: **Tandas 2A, 2B y 2C implementadas** (UUIDs, tombstones, emparejamiento/
+> Estado: **Tandas 2A-2C, 2D, 3A-3D implementadas** (UUIDs, tombstones, emparejamiento/
 > autenticación de terminales, `GET /api/pos/sync/pull` incremental, `POST /api/pos/sync/push`
-> idempotente de ventas con stock vía `StockManager`, y rangos de numeración por terminal con
-> `POST /api/pos/sync/numbering/claim`). La PWA POS offline y la UI de ventas/backoffice quedan
-> para las Fases 3 y 4.
+> idempotente de ventas con stock vía `StockManager`, rangos de numeración por terminal con
+> `POST /api/pos/sync/numbering/claim` y sesiones de caja con `POST /api/pos/sync/cash-sessions`).
+> La PWA POS en `/pos` y el backoffice de ventas/cajas ya existen; el endurecimiento offline y los
+> movimientos manuales de efectivo quedan para tandas posteriores.
 
 ## 1. Principios
 
@@ -74,6 +75,7 @@ Respuesta `201`:
     "claim_endpoint": "/api/pos/sync/numbering/claim",
     "ranges": []
   },
+  "cash_session": null,
   "server_time": "2026-12-17T10:00:00+00:00"
 }
 ```
@@ -96,9 +98,27 @@ Respuesta `200`:
     "claim_endpoint": "/api/pos/sync/numbering/claim",
     "ranges": [{ "series": "POS", "start": 1, "end": 100 }]
   },
+  "cash_session": {
+    "uuid": "660e8400-e29b-41d4-a716-446655440000",
+    "status": "open",
+    "status_label": "Abierta",
+    "branch_uuid": "…",
+    "warehouse_uuid": "…",
+    "device_uuid": "…",
+    "opening_amount": "500.00",
+    "expected_amount": "500.00",
+    "counted_amount": null,
+    "difference": null,
+    "opened_at": "2026-12-21T15:00:00+00:00",
+    "closed_at": null,
+    "notes": null
+  },
   "server_time": "2026-12-17T10:00:00+00:00"
 }
 ```
+
+- `cash_session` es la sesión de caja abierta de la terminal o `null` si no hay ninguna; el POS la
+  usa para recuperar la caja tras recargar/emparejar sin perder el fondo inicial.
 
 - El middleware `pos.device` busca el hash del token dentro del tenant activo, exige `paired_at`
   no nulo y `revoked_at` nulo, actualiza `last_seen_at` y expone la terminal en
@@ -122,6 +142,7 @@ Las siguientes tablas tienen columna `uuid` (UUID v4, único por `tenant_id`, í
 - `stocks`
 - `stock_movements`
 - `sales` (el UUID lo genera el cliente para idempotencia)
+- `cash_sessions` (el UUID lo genera el cliente y es la clave de idempotencia de apertura/cierre)
 
 Las terminales POS (`pos_devices`) también tienen `uuid` y se exponen por ese identificador.
 La migración de metadatos rellena UUIDs de registros existentes.
@@ -237,6 +258,7 @@ Request:
       "series": "POS",
       "number": 1,
       "sold_at": "2026-12-17T10:30:00-06:00",
+      "cash_session_uuid": "660e8400-e29b-41d4-a716-446655440000",
       "notes": "Venta mostrador",
       "items": [
         {
@@ -262,6 +284,10 @@ Request:
   mayúsculas.
 - `sold_at` es la fecha/hora local de la venta (se acepta `created_at` como alias si no viene
   `sold_at`; si faltan ambos se usa la hora del servidor).
+- `cash_session_uuid` es opcional para compatibilidad, pero el POS lo envía siempre con la sesión
+  de caja abierta. Si viene, la sesión debe existir, pertenecer a la misma terminal y estar
+  abierta; la venta queda vinculada por `cash_session_id` y sus pagos en efectivo suman al
+  esperado de la caja. Los eventos de caja deben enviarse en orden: apertura, ventas y cierre.
 - La sucursal y el almacén de la venta son los de la terminal autenticada (`PosDevice`); no se
   aceptan IDs de sucursal/almacén en el payload.
 - Cada línea referencia el producto por `product_uuid` del tenant. `tax_rate` y `tax_included` son
@@ -310,8 +336,8 @@ Estados por venta:
   - `payments_mismatch`: `{type, client, server}` si la suma de pagos difiere del total calculado.
 - `rejected`: la venta no se guarda ni mueve stock; `sale_status` y `totals` son `null` y
   `errors` contiene la lista de motivos. Motivos: folio fuera de un rango asignado a la terminal,
-  folio ya usado por otra venta del tenant, producto inexistente en el tenant, o datos de línea/
-  pago inválidos.
+  folio ya usado por otra venta del tenant, producto inexistente en el tenant, sesión de caja
+  inexistente/cerrada/de otra terminal, o datos de línea/pago inválidos.
 
 Stock y referencias:
 
@@ -365,6 +391,89 @@ Reglas:
 - `GET /api/pos/me` y `POST /api/pos/pair` incluyen la configuración de numeración y los últimos 20
   rangos de la terminal en el objeto `numbering` del handshake.
 
+### 5.4 `POST /api/pos/sync/cash-sessions` — apertura y cierre de caja (implementado en Tanda 3D)
+
+Requiere `Authorization: Bearer <token>` de una terminal emparejada (`tenant.required` +
+`pos.device`). Acepta hasta 200 eventos por lote y responde `200` con un resultado por evento;
+errores estructurales del request responden `422`.
+
+Request:
+
+```json
+{
+  "events": [
+    {
+      "uuid": "660e8400-e29b-41d4-a716-446655440000",
+      "type": "opened",
+      "opened_at": "2026-12-21T09:00:00-06:00",
+      "opening_amount": "500.00"
+    },
+    {
+      "uuid": "660e8400-e29b-41d4-a716-446655440000",
+      "type": "closed",
+      "closed_at": "2026-12-21T18:00:00-06:00",
+      "counted_amount": "620.00",
+      "notes": "Faltó cambio"
+    }
+  ]
+}
+```
+
+Respuesta `200`:
+
+```json
+{
+  "api_version": "1",
+  "server_time": "2026-12-21T18:01:00+00:00",
+  "results": [
+    {
+      "uuid": "660e8400-e29b-41d4-a716-446655440000",
+      "type": "closed",
+      "status": "accepted",
+      "session": {
+        "uuid": "660e8400-e29b-41d4-a716-446655440000",
+        "status": "closed",
+        "status_label": "Cerrada",
+        "branch_uuid": "…",
+        "warehouse_uuid": "…",
+        "device_uuid": "…",
+        "opening_amount": "500.00",
+        "expected_amount": "600.00",
+        "counted_amount": "620.00",
+        "difference": "20.00",
+        "opened_at": "2026-12-21T15:00:00+00:00",
+        "closed_at": "2026-12-22T00:00:00+00:00",
+        "notes": "Faltó cambio"
+      },
+      "errors": []
+    }
+  ]
+}
+```
+
+Reglas:
+
+- `uuid` identifica la sesión de caja (generado por el POS) y es la clave de idempotencia. La
+  sesión pertenece siempre a la sucursal, almacén y terminal autenticadas.
+- `type: "opened"`: crea la sesión `open` con `opening_amount` (>= 0) y `opened_at` opcional. Solo
+  puede existir una sesión `open` por terminal; un segundo intento abierto responde `rejected`
+  con `errors`. Repetir el mismo `opened` responde `duplicate` con la sesión existente.
+- `type: "closed"`: solo aplica a una sesión de la terminal autenticada. Calcula
+  `expected_amount = opening_amount + suma de pagos en efectivo de ventas vinculadas a la sesión`,
+  guarda `counted_amount` (>= 0), `difference = counted_amount - expected_amount`, `closed_at`,
+  `notes` opcional y marca `closed`. Repetir el mismo `closed` responde `duplicate`; una sesión
+  cerrada ya no acepta ventas nuevas.
+- El estado por evento es `accepted`, `duplicate` o `rejected`; en `rejected`, `session` es `null`
+  y `errors` explica el motivo (sin guardar cambios).
+- `GET /api/pos/me` y `POST /api/pos/pair` devuelven `cash_session` con la sesión abierta actual o
+  `null`.
+- Los movimientos manuales de efectivo (retiros, depósitos y ajustes) no forman parte de esta
+  tanda; cuando se agreguen se sumarán al `expected_amount` de la sesión sin cambiar el contrato
+  de apertura/cierre.
+- El backoffice expone `/app/cash-sessions` (`CashSessionController`) con filtros por estado,
+  terminal y fechas, y detalle con esperado/contado/diferencia y ventas vinculadas. Las sesiones se
+  aíslan por tenant; un miembro de otra tienda obtiene `404`.
+
 ## 6. Seguridad y operación
 
 - Los códigos y tokens se almacenan como HMAC-SHA256 con `app.key`; no se guardan en claro.
@@ -375,3 +484,5 @@ Reglas:
 - Los endpoints `tenant.required` y `pos.device` son obligatorios en toda ruta POS.
 - Las ventas no se pueden modificar por la API de push; el reintento con el mismo UUID es
   idempotente. Cancelaciones, devoluciones y notas de crédito se definirán en fases posteriores.
+- El arqueo de caja es responsabilidad de la terminal: la sesión se abre/cierra offline y el
+  servidor recalcula el esperado al cerrar; la diferencia no modifica stock ni ventas por sí sola.

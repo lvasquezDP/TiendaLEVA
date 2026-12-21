@@ -2,7 +2,9 @@
 
 namespace App\Services\Pos;
 
+use App\Enums\CashSessionStatus;
 use App\Enums\SaleStatus;
+use App\Models\CashSession;
 use App\Models\PosDevice;
 use App\Models\PosNumberRange;
 use App\Models\Product;
@@ -90,6 +92,26 @@ class SaleSyncService
                 $series,
                 $number,
             );
+        }
+
+        $cashSession = null;
+
+        if (isset($saleData['cash_session_uuid']) && trim((string) $saleData['cash_session_uuid']) !== '') {
+            $cashSessionUuid = Str::lower(trim((string) $saleData['cash_session_uuid']));
+
+            $cashSession = CashSession::query()
+                ->where('uuid', $cashSessionUuid)
+                ->where('pos_device_id', $device->id)
+                ->first();
+
+            if ($cashSession === null || $cashSession->status !== CashSessionStatus::Open) {
+                return $this->rejectedResult(
+                    $uuid,
+                    ['La sesión de caja no existe, está cerrada o no pertenece a esta terminal.'],
+                    $series,
+                    $number,
+                );
+            }
         }
 
         $itemsInput = is_array($saleData['items'] ?? null) ? $saleData['items'] : [];
@@ -291,6 +313,7 @@ class SaleSyncService
                 $device,
                 $uuid,
                 $range,
+                $cashSession,
                 $series,
                 $number,
                 $subtotal,
@@ -308,6 +331,7 @@ class SaleSyncService
                     'branch_id' => $device->branch_id,
                     'warehouse_id' => $device->warehouse_id,
                     'pos_device_id' => $device->id,
+                    'cash_session_id' => $cashSession?->id,
                     'pos_number_range_id' => $range->id,
                     'series' => $series,
                     'number' => $number,

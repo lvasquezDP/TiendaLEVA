@@ -45,6 +45,10 @@ del POS en construcción.**
 - Ventas en backoffice: `/app/sales` lista y detalla las ventas sincronizadas con filtros por
   estado, terminal y fechas; las ventas `needs_review` se pueden marcar como revisadas con
   auditoría (`reviewed_at`/`reviewed_by`).
+- Caja (Tanda 3D): sesiones de efectivo por terminal/sucursal/almacén con apertura, arqueo y
+  cierre; `/app/cash-sessions` lista y detalla sesiones con fondo inicial, ventas en efectivo,
+  esperado, contado y diferencia. Las ventas del POS se vinculan a la sesión abierta y el cierre
+  se sincroniza con `POST /api/pos/sync/cash-sessions`.
 - POS `/pos` (Tandas 3B/3C): shell PWA independiente por subdominio con emparejamiento por código,
   catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, carrito con búsqueda y
   escaneo, pagos mixtos con cambio, ventas en espera, folios por rango de terminal, cola local de
@@ -304,6 +308,7 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - `/app/inventory`, `/app/inventory/movements`: inventario real.
 - `/app/suppliers`, `/app/purchases`: proveedores y compras reales.
 - `/app/sales`: ventas sincronizadas desde las terminales POS, con revisión de `needs_review`.
+- `/app/cash-sessions`: sesiones de caja con filtros, detalle, arqueo y ventas vinculadas.
 - `/app/supplier-documents`: importación y revisión de facturas de proveedor.
 - `/app/pos-devices`: alta, emparejamiento, regeneración de código y revocación de terminales POS.
 - Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
@@ -314,7 +319,7 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - La configuración de la tienda se abre en `/stores/{tenant}/settings`; si hay un tenant resuelto,
   la página usa el layout del workspace y vuelve a `/app`.
 
-## Sincronización y terminales POS (Tandas 2A, 2B y 2C)
+## Sincronización y terminales POS (Tandas 2A-2C y 3D)
 
 La base técnica para el POS offline quedó documentada en
 [`docs/sync-contract.md`](docs/sync-contract.md). Lo implementado es:
@@ -362,6 +367,13 @@ La base técnica para el POS offline quedó documentada en
   consecutivo y disjunto por terminal y serie (`POS_NUMBERING_SERIES`, `POS_NUMBERING_RANGE_SIZE`,
   `POS_NUMBERING_MAX_RANGE_SIZE`). `GET /api/pos/me` y `POST /api/pos/pair` exponen la
   configuración y los últimos rangos en `numbering`.
+- **Caja por terminal (`POST /api/pos/sync/cash-sessions`)**: acepta lotes de hasta 200 eventos
+  `opened`/`closed` idempotentes por UUID de sesión. Solo puede haber una sesión abierta por
+  terminal; al cerrar calcula `expected_amount = opening_amount + pagos en efectivo de ventas
+  vinculadas`, guarda `counted_amount`, `difference` y notas, y rechaza ventas nuevas con una
+  sesión cerrada. Las ventas pueden enviar `cash_session_uuid` para vincularse a la sesión abierta
+  de la terminal. `GET /api/pos/me` y `POST /api/pos/pair` incluyen `cash_session` con la sesión
+  abierta actual. El detalle completo está en `docs/sync-contract.md`.
 - **Terminal POS (`/pos`)**: shell PWA standalone sobre el subdominio de la tienda (Blade +
   entrada Vite propia `resources/js/pos/main.tsx`, sin Inertia). Pide el código de emparejamiento
   en la primera visita, guarda el token/terminal en Dexie y sincroniza el catálogo con
@@ -383,9 +395,10 @@ La base técnica para el POS offline quedó documentada en
   `/pos/sw.js` con header `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`) desde `resources/pos/`
   para no crear una carpeta `public/pos` que tape la ruta `/pos`. El SW cachea el shell y assets de
   `/build/`; el outbox offline completo (carrito sin red + reintentos en background) es la Tanda 4A.
-- **Pendiente para Fases 3/4**: caja, devoluciones, descuentos con permiso, propina, roles/cajero,
-  pruebas offline intermitentes y outbox offline completo. El backend de sincronización, el
-  contrato v1, el listado/revisión de ventas en `/app/sales` y el POS `/pos` están listos en
+- **Pendiente para Fases 3/4**: movimientos manuales de efectivo (retiros/depósitos/ajustes),
+  devoluciones, descuentos con permiso, propina, roles/cajero, pruebas offline intermitentes y
+  outbox offline completo. El backend de sincronización, el contrato v1, el listado/revisión de
+  ventas en `/app/sales`, las cajas en `/app/cash-sessions` y el POS `/pos` están listos en
   `docs/sync-contract.md`.
 
 ## Catálogo
@@ -488,20 +501,20 @@ La base técnica para el POS offline quedó documentada en
 ```
 app/
   Console/Commands/         SendTrialEndingReminders
-  Enums/                    SubscriptionStatus, SaleStatus, SupplierDocumentStatus, SupplierDocumentSource
+  Enums/                    SubscriptionStatus, SaleStatus, CashSessionStatus, SupplierDocumentStatus, SupplierDocumentSource
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase controllers
-  Http/Controllers/Api/Pos/ PosAuthController (emparejamiento/me), SyncController (pull/push), NumberingController (rangos)
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, Sale, CashSession controllers
+  Http/Controllers/Api/Pos/ PosAuthController (emparejamiento/me), SyncController (pull/push/cash-sessions), NumberingController (rangos)
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, AuthenticatePosDevice, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request, Api/Pos/*
   Jobs/                     ProcessSupplierDocument
   Mail/                     Correos transaccionales
   Models/Concerns/          BelongsToTenant, Syncable
-  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, SyncTombstone
+  Models/                   Tenant, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, SyncTombstone
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
-  Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService
+  Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager
   Services/Purchasing/      PurchaseManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
   Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult

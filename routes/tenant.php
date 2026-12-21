@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Tenant\CashSessionController;
 use App\Http\Controllers\Tenant\CategoryController;
 use App\Http\Controllers\Tenant\InventoryController;
 use App\Http\Controllers\Tenant\LocationController;
@@ -62,6 +63,9 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::get('sales', [SaleController::class, 'index'])->name('sales.index');
         Route::get('sales/{sale}', [SaleController::class, 'show'])->name('sales.show');
         Route::post('sales/{sale}/review', [SaleController::class, 'review'])->name('sales.review');
+
+        Route::get('cash-sessions', [CashSessionController::class, 'index'])->name('cash-sessions.index');
+        Route::get('cash-sessions/{cashSession}', [CashSessionController::class, 'show'])->name('cash-sessions.show');
 
         Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');
         Route::post('inventory/adjustments', [InventoryController::class, 'adjust'])->name('inventory.adjust');

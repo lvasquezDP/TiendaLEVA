@@ -17,6 +17,7 @@ import {
     Tablet,
     Tags,
     Truck,
+    Wallet,
 } from 'lucide-react';
 
 interface TenantSharedData extends SharedData {
@@ -61,6 +62,11 @@ export function TenantSidebar() {
             title: 'Ventas',
             url: '/app/sales',
             icon: ReceiptText,
+        },
+        {
+            title: 'Cajas',
+            url: '/app/cash-sessions',
+            icon: Wallet,
         },
         {
             title: 'Sucursales',

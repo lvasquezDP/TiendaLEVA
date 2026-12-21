@@ -28,9 +28,10 @@ sincronizables, contrato en `docs/sync-contract.md`, emparejamiento/autenticaci�
 catálogo/stock/tombstones con cursor opaco/filtro/paginación, `POST /api/pos/sync/push` idempotente
 de ventas/líneas/pagos con descuento de stock vía `StockManager` y `POST /api/pos/sync/numbering/claim`
 para rangos de folios por terminal. La importación CSV de catálogo (Tanda 2D), el backoffice de
-ventas (3A) y el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C) también están
-hechos; faltan caja, devoluciones, roles/cajero, offline completo, validación con documentos
-reales/credenciales externas; reportes, empleados, chat y producción siguen pendientes.
+ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C) y las sesiones de
+caja por terminal con backoffice `/app/cash-sessions` y sync (Tanda 3D) también están hechos;
+faltan caja en el POS offline, devoluciones, roles/cajero, offline completo, validación con
+documentos reales/credenciales externas; reportes, empleados, chat y producción siguen pendientes.
 
 ---
 
@@ -334,9 +335,17 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       `POS_NUMBERING_SERIES` (POS), `POS_NUMBERING_RANGE_SIZE` (100) y
       `POS_NUMBERING_MAX_RANGE_SIZE` (1000). `/api/pos/pair` y `/api/pos/me` exponen `numbering`
       con defaults, endpoint de reclamo y últimos 20 rangos de la terminal.
-- [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): backend de sincronización listo;
-      falta construir el cliente IndexedDB/outbox, carrito, caja, tickets, devoluciones y pantallas
-      de ventas.
+- [x] Tanda 3D: sesiones de caja por terminal/sucursal/almacén (`CashSession`,
+      `CashSessionStatus`, `CashSessionManager`): `POST /api/pos/sync/cash-sessions` con eventos
+      `opened`/`closed` idempotentes por UUID, una sesión abierta por terminal, cierre con
+      `expected_amount = opening_amount + pagos en efectivo de ventas vinculadas`, contado,
+      diferencia y notas; las ventas aceptan `cash_session_uuid` de una sesión abierta de la misma
+      terminal. `/api/pos/me` y `/api/pos/pair` exponen `cash_session`; backoffice `/app/cash-sessions`
+      con filtros y detalle. Movimientos manuales de efectivo (retiros/depósitos/ajustes) quedan para
+      una tanda posterior.
+- [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
+      backoffice de ventas y cajas hechos; falta caja en el POS offline, devoluciones, descuentos,
+      roles/cajero, impresión silenciosa y endurecimiento offline.
 
 ## Fase 3 — POS online
 
@@ -352,7 +361,9 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       (requieren esquema en ventas y permisos de empleados).
 - [~] Pagos mixtos, cálculo de cambio y propina opcional: pagos mixtos (efectivo/tarjeta/
       transferencia) y cambio hechos; propina pendiente (requiere campo/regla en servidor).
-- [ ] Sesiones de caja: apertura, cierre, arqueo y movimientos de efectivo.
+- [x] Sesiones de caja (Tanda 3D): apertura, cierre y arqueo por terminal con backoffice
+      `/app/cash-sessions` y sync; movimientos manuales de efectivo (retiros/depósitos/ajustes)
+      pendientes para una tanda posterior.
 - [x] Numeración consecutiva por tienda/terminal (`PosNumberingService` + reclamo de rangos y
       consumo de folios en el POS).
 - [~] Ticket 58/80 mm: vista imprimible con ancho seleccionable y pie de ticket; impresión
@@ -510,9 +521,10 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
   validarlos con documentos reales; la descarga automática de XML desde el QR queda descartada por
   ahora por seguridad (SSRF).
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
-- **POS offline:** backend de sincronización 2A-2C y política de sobreventa offline (permite stock
-  negativo marcando `needs_review`) listos; falta definir hardware (PC/tablet), impresión, UI/PWA,
-  devoluciones/cancelaciones y revisión de ventas con `needs_review`.
+- **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A)
+  y caja por terminal con backoffice/sync (3D) listos; falta caja en el POS offline, endurecimiento
+  offline, definir hardware (PC/tablet), impresión silenciosa, movimientos manuales de efectivo,
+  devoluciones/cancelaciones y roles/cajero.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.

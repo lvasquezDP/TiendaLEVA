@@ -13,8 +13,11 @@ default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and invent
 `docs/sync-contract.md`, POS terminal pairing/Bearer auth (`/app/pos-devices`, `/api/pos/pair`,
 `/api/pos/me`), incremental pull (`GET /api/pos/sync/pull`), idempotent sales push
 (`POST /api/pos/sync/push`) with stock via `StockManager`, and per-device number ranges
-(`POST /api/pos/sync/numbering/claim`). Remaining: POS online/offline UI/PWA, real-document
-validation/credentials, catalog import, online payments and webhooks. `README.md` is the
+(`POST /api/pos/sync/numbering/claim`). Catalog CSV import (2D), sales backoffice (3A), the POS PWA
+at `/pos` (3B/3C) and cash sessions by terminal with backoffice `/app/cash-sessions` and sync
+events (3D) are done. Remaining: cash session UI in the offline POS, withdrawals/deposits/adjustments, returns/credit notes,
+roles/cashier attribution, discounts/tips, offline hardening, real-document supplier invoice
+validation/credentials, reports, automatic billing with webhooks. `README.md` is the
 architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
@@ -150,7 +153,17 @@ fail with `Vite manifest not found`.
   folio, invalid data); structural errors are 422. Stock is deducted only by
   `StockManager::recordSale` (type `sale`, negative quantity, reference `Sale`), skipping
   `track_stock=false`; oversell policy is allowed, can go negative and marks `needs_review` with
-  `review_reasons` (`insufficient_stock`, `totals_mismatch`, `payments_mismatch`).
+  `review_reasons` (`insufficient_stock`, `totals_mismatch`, `payments_mismatch`). Sales may carry
+  `cash_session_uuid`; it must reference an open `CashSession` of the same device, and the sale
+  links by `cash_session_id` (cash payments then count toward the session expected amount).
+- Cash sessions are `POST /api/pos/sync/cash-sessions` handled by `CashSessionManager`: idempotent
+  `opened`/`closed` events per client `uuid`, one open session per device (enforced under
+  `lockForUpdate`), and close computes `expected_amount = opening_amount + cash payments of linked
+  sales`, storing `counted_amount`, `difference = counted - expected`, `closed_at` and notes.
+  Sessions belong to the device's branch/warehouse and are `tenant_id`-scoped; closed sessions
+  reject new linked sales. Future manual cash movements (withdrawals/deposits/adjustments) must
+  add to `expected_amount`, not bypass it. `/api/pos/pair` and `/api/pos/me` expose `cash_session`
+  (open session or null). Backoffice is `/app/cash-sessions` (`CashSessionController`, read-only).
 - Numbering ranges are managed by `PosNumberingService`: `POST /api/pos/sync/numbering/claim`
   allocates consecutive, disjoint ranges per tenant/series/device using `pos_number_sequences` and
   `pos_number_ranges` (`lockForUpdate`), config `POS_NUMBERING_SERIES` (POS),
@@ -196,6 +209,9 @@ fail with `Vite manifest not found`.
 - Sales backoffice pages are `pages/tenant/sales/index.tsx` and `show.tsx`; they read `sales`/
   `sale_items`/`sale_payments` (shared labels in `lib/sales.ts`) and review `needs_review` sales via
   `SaleController@review` (`reviewed_at`/`reviewed_by`), never touching stock.
+- Cash session backoffice pages are `pages/tenant/cash-sessions/index.tsx` and `show.tsx`; they
+  are read-only summaries (opening, cash sales, expected, counted, difference, notes, linked
+  sales). Do not add stock or sale mutations there.
 - The POS PWA shell lives in `resources/js/pos/` (own Vite entry `resources/js/pos/main.tsx`, Blade
   `resources/views/pos.blade.php`, `App\Http\Controllers\Pos\PosShellController` at `/pos` behind
   `tenant.required`, no Inertia/Ziggy). Local data is Dexie in `resources/js/pos/db.ts` keyed by
@@ -291,7 +307,9 @@ fail with `Vite manifest not found`.
   incremental pull, tombstones, resource filtering, pagination/has_more, cursor validation and
   tenant isolation are covered in `PosSyncPullTest`; numbering ranges, sale push/idempotency,
   server totals, oversell/`needs_review` policy, rejections and tenant isolation are covered in
-  `PosSaleSyncTest`.
+  `PosSaleSyncTest`; cash session open/duplicate/second-open rejection, sale linkage, expected/
+  counted/difference close math, closed-session sale rejection, `/api/pos/me` cash session,
+  backoffice listing/filters and tenant isolation are covered in `PosCashSessionTest`.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails

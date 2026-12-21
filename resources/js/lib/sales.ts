@@ -31,3 +31,14 @@ export function saleStatusVariant(status: string): 'default' | 'secondary' | 'ou
             return 'outline';
     }
 }
+
+export function cashSessionStatusVariant(status: string): 'default' | 'secondary' | 'outline' | 'destructive' {
+    switch (status) {
+        case 'open':
+            return 'default';
+        case 'closed':
+            return 'secondary';
+        default:
+            return 'outline';
+    }
+}
