@@ -34,6 +34,10 @@ export interface SharedData {
     name: string;
     quote: { message: string; author: string };
     auth: Auth;
+    tenantRole?: string | null;
+    tenantPermissions?: string[];
+    isPlatformAdmin?: boolean;
+    errors?: Record<string, string>;
     [key: string]: unknown;
 }
 

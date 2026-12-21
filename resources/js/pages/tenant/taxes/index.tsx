@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router, useForm } from '@inertiajs/react';
 import { Pencil, Plus, Trash2, X } from 'lucide-react';
@@ -43,6 +44,8 @@ const breadcrumbs: BreadcrumbItem[] = [
 ];
 
 export default function TaxesIndex({ taxes }: TaxesProps) {
+    const { can } = useTenantPermissions();
+    const canManage = can('catalog.manage');
     const [editingId, setEditingId] = useState<number | null>(null);
     const { data, setData, post, put, processing, errors, reset } = useForm<TaxForm>({
         name: '',
@@ -102,82 +105,90 @@ export default function TaxesIndex({ taxes }: TaxesProps) {
                     <p className="text-muted-foreground text-sm">Configura las tasas que usarás en tus productos.</p>
                 </div>
 
-                <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>{editingId ? 'Editar impuesto' : 'Nuevo impuesto'}</CardTitle>
-                            <CardDescription>El nombre debe ser único en tu tienda.</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <form onSubmit={submit} className="grid gap-4">
-                                <div className="grid gap-2">
-                                    <Label htmlFor="name">Nombre</Label>
-                                    <Input
-                                        id="name"
-                                        value={data.name}
-                                        onChange={(event) => setData('name', event.target.value)}
-                                        disabled={processing}
-                                        required
-                                        maxLength={120}
-                                        placeholder="IVA 19%"
-                                    />
-                                    <InputError message={errors.name} />
-                                </div>
-
-                                <div className="grid gap-2">
-                                    <Label htmlFor="rate">Tasa (%)</Label>
-                                    <Input
-                                        id="rate"
-                                        type="number"
-                                        step="0.01"
-                                        min="0"
-                                        max="100"
-                                        value={data.rate}
-                                        onChange={(event) => setData('rate', event.target.value)}
-                                        disabled={processing}
-                                        required
-                                    />
-                                    <InputError message={errors.rate} />
-                                </div>
-
-                                <div className="grid gap-3">
-                                    <label className="flex items-center gap-2 text-sm">
-                                        <input
-                                            type="checkbox"
-                                            checked={data.is_included}
-                                            onChange={(event) => setData('is_included', event.target.checked)}
+                <div className={canManage ? 'grid gap-4 lg:grid-cols-[360px_1fr]' : 'grid gap-4'}>
+                    {canManage && (
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>{editingId ? 'Editar impuesto' : 'Nuevo impuesto'}</CardTitle>
+                                <CardDescription>El nombre debe ser único en tu tienda.</CardDescription>
+                            </CardHeader>
+                            <CardContent>
+                                <form onSubmit={submit} className="grid gap-4">
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="name">Nombre</Label>
+                                        <Input
+                                            id="name"
+                                            value={data.name}
+                                            onChange={(event) => setData('name', event.target.value)}
                                             disabled={processing}
-                                            className="border-input size-4 rounded"
+                                            required
+                                            maxLength={120}
+                                            placeholder="IVA 19%"
                                         />
-                                        El precio del producto ya incluye este impuesto
-                                    </label>
+                                        <InputError message={errors.name} />
+                                    </div>
 
-                                    <label className="flex items-center gap-2 text-sm">
-                                        <input
-                                            type="checkbox"
-                                            checked={data.is_active}
-                                            onChange={(event) => setData('is_active', event.target.checked)}
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="rate">Tasa (%)</Label>
+                                        <Input
+                                            id="rate"
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            max="100"
+                                            value={data.rate}
+                                            onChange={(event) => setData('rate', event.target.value)}
                                             disabled={processing}
-                                            className="border-input size-4 rounded"
+                                            required
                                         />
-                                        Impuesto activo
-                                    </label>
-                                </div>
+                                        <InputError message={errors.rate} />
+                                    </div>
 
-                                <div className="flex flex-wrap gap-2">
-                                    <Button type="submit" disabled={processing}>
-                                        {editingId ? 'Guardar cambios' : <><Plus className="size-4" /> Crear impuesto</>}
-                                    </Button>
-                                    {editingId && (
-                                        <Button type="button" variant="ghost" onClick={cancelEdit}>
-                                            <X className="size-4" />
-                                            Cancelar
+                                    <div className="grid gap-3">
+                                        <label className="flex items-center gap-2 text-sm">
+                                            <input
+                                                type="checkbox"
+                                                checked={data.is_included}
+                                                onChange={(event) => setData('is_included', event.target.checked)}
+                                                disabled={processing}
+                                                className="border-input size-4 rounded"
+                                            />
+                                            El precio del producto ya incluye este impuesto
+                                        </label>
+
+                                        <label className="flex items-center gap-2 text-sm">
+                                            <input
+                                                type="checkbox"
+                                                checked={data.is_active}
+                                                onChange={(event) => setData('is_active', event.target.checked)}
+                                                disabled={processing}
+                                                className="border-input size-4 rounded"
+                                            />
+                                            Impuesto activo
+                                        </label>
+                                    </div>
+
+                                    <div className="flex flex-wrap gap-2">
+                                        <Button type="submit" disabled={processing}>
+                                            {editingId ? (
+                                                'Guardar cambios'
+                                            ) : (
+                                                <>
+                                                    <Plus className="size-4" /> Crear impuesto
+                                                </>
+                                            )}
                                         </Button>
-                                    )}
-                                </div>
-                            </form>
-                        </CardContent>
-                    </Card>
+                                        {editingId && (
+                                            <Button type="button" variant="ghost" onClick={cancelEdit}>
+                                                <X className="size-4" />
+                                                Cancelar
+                                            </Button>
+                                        )}
+                                    </div>
+                                </form>
+                            </CardContent>
+                        </Card>
+                    )}
 
                     <Card>
                         <CardHeader>
@@ -209,21 +220,23 @@ export default function TaxesIndex({ taxes }: TaxesProps) {
                                                     {tax.products_count} {tax.products_count === 1 ? 'producto' : 'productos'}
                                                 </Badge>
                                             </div>
-                                            <div className="flex gap-1">
-                                                <Button variant="ghost" size="sm" onClick={() => startEdit(tax)}>
-                                                    <Pencil className="size-4" />
-                                                    <span className="sr-only">Editar</span>
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="sm"
-                                                    className="text-destructive hover:text-destructive"
-                                                    onClick={() => destroy(tax)}
-                                                >
-                                                    <Trash2 className="size-4" />
-                                                    <span className="sr-only">Eliminar</span>
-                                                </Button>
-                                            </div>
+                                            {canManage && (
+                                                <div className="flex gap-1">
+                                                    <Button variant="ghost" size="sm" onClick={() => startEdit(tax)}>
+                                                        <Pencil className="size-4" />
+                                                        <span className="sr-only">Editar</span>
+                                                    </Button>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="text-destructive hover:text-destructive"
+                                                        onClick={() => destroy(tax)}
+                                                    >
+                                                        <Trash2 className="size-4" />
+                                                        <span className="sr-only">Eliminar</span>
+                                                    </Button>
+                                                </div>
+                                            )}
                                         </div>
                                     ))}
                                 </div>

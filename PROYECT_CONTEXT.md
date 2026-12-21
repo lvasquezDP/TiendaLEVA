@@ -30,9 +30,10 @@ de ventas/líneas/pagos con descuento de stock vía `StockManager` y `POST /api/
 para rangos de folios por terminal. La importación CSV de catálogo (Tanda 2D), el backoffice de
 ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C) y las sesiones de
 caja por terminal con backoffice `/app/cash-sessions`, sync y apertura/cierre/arqueo offline en el
-POS (Tandas 3D/4A) también están hechos; faltan movimientos manuales de efectivo, devoluciones,
-roles/cajero, offline completo, validación con documentos reales/credenciales externas; reportes,
-empleados, chat y producción siguen pendientes.
+POS (Tandas 3D/4A) y los roles/permisos/equipo del backoffice (Tanda 3E) también están hechos;
+faltan movimientos manuales de efectivo, devoluciones, cajero/PIN y atribución en el POS, offline
+completo, validación con documentos reales/credenciales externas; reportes, empleados/cajero en POS,
+chat y producción siguen pendientes.
 
 ---
 
@@ -356,8 +357,9 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
 
 ## Fase 3 — POS online
 
-**Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera y caja offline;
-	faltan devoluciones, descuentos con permiso, propina y roles/cajero).**
+**Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera y caja offline; roles,
+permisos y equipo del backoffice hechos; faltan devoluciones, descuentos con permiso, propina y
+cajero/PIN con atribución en el POS).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
@@ -376,8 +378,14 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
 - [~] Ticket 58/80 mm: vista imprimible con ancho seleccionable y pie de ticket; impresión
       silenciosa (QZ Tray o app de escritorio) pendiente/opcional.
 - [ ] Devoluciones/notas de crédito.
-- [ ] Roles `owner`/`admin`/`cashier`/`warehouse` con permisos reales.
-- [ ] Turnos/ventas por empleado.
+- [x] Tanda 3E: roles `owner`/`admin`/`cashier`/`warehouse` (`MembershipRole`) con permisos por
+      módulo aplicados en rutas `/app` vía `tenant.can` (`EnsureTenantPermission` + `TenantAccess`),
+      props Inertia `tenantRole`/`tenantPermissions` y navegación/acciones adaptadas. Página
+      `/app/team` (`TeamController` + `TeamManager`) para agregar miembros nuevos o existentes,
+      cambiar roles y eliminar; solo dueños administran dueños, nadie se edita/elimina a sí mismo y
+      siempre queda al menos un dueño. Configuración sigue restringida a dueño/admin.
+- [~] Turnos/ventas por empleado: roles y equipo listos en backoffice; falta cajero/PIN en el POS
+      y atribuir ventas/cajas a un empleado (4B).
 - [x] Descuento de stock transaccional y control de sobreventa (en el push: sobreventa permitida
       con stock negativo y `needs_review`).
 - [~] Pruebas Playwright del flujo de venta: flujo de emparejamiento + venta en efectivo + ticket
@@ -459,14 +467,16 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       con terminales reales, movimientos manuales de efectivo y endurecimiento offline.
 - [~] POS online y offline: venta y caja offline operativas en `/pos`; faltan devoluciones,
       descuentos con permiso, roles/cajero, propina y pruebas de red intermitente.
-- [ ] Reportes, empleados/roles y chat.
+- [ ] Reportes, cajero/empleado en POS y chat.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 176 tests / 1934 assertions en la suite PHP al cierre de esta actualización; Playwright
+- [~] Tests: 181 tests / 2084 assertions en la suite PHP al cierre de esta actualización; Playwright
       E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
-- [~] Roles: existe `Membership.role` como string, pero solo se usa `owner`; falta UI/permisos.
+- [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
+      middleware `tenant.can`, props compartidos y `/app/team` (Tanda 3E). Falta cajero/PIN con
+      atribución en el POS (4B).
 
 ---
 
@@ -529,6 +539,11 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
     rechaza ventas nuevas. Los movimientos manuales de efectivo futuros deben sumar al esperado en
     el mismo servicio. En el POS, la cola local ordena apertura, ventas y cierre antes de enviar y
     nunca permite cobrar sin sesión abierta.
+22. Los permisos de tienda viven en `MembershipRole` y los evalúa `TenantAccess`; cada ruta de
+    módulo en `/app` debe llevar `tenant.can:<permiso>`. Los props `tenantRole`/`tenantPermissions`
+    solo controlan visibilidad en la UI. Los cambios de equipo pasan por `TeamManager`: un admin no
+    administra dueños, nadie se cambia/elimina a sí mismo y siempre debe quedar al menos un dueño;
+    las membresías se buscan siempre dentro del tenant activo y nunca se elimina el `User`.
 
 ---
 
@@ -546,9 +561,10 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
   ahora por seguridad (SSRF).
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
-  caja por terminal con backoffice/sync (3D) y caja offline en el POS (4A) listos; faltan
-  movimientos manuales de efectivo, devoluciones/cancelaciones, roles/cajero, endurecimiento
-  offline, definir hardware (PC/tablet) e impresión silenciosa.
+  caja por terminal con backoffice/sync (3D), caja offline en el POS (4A) y roles/equipo del
+  backoffice (3E) listos; faltan movimientos manuales de efectivo, devoluciones/cancelaciones,
+  cajero/PIN y atribución en el POS, endurecimiento offline, definir hardware (PC/tablet) e
+  impresión silenciosa.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
@@ -577,7 +593,8 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
 
 ## 9. Próximo paso recomendado
 
-1. Roles/empleados/cajero (3E): permisos reales por rol y atribución de ventas/cajas a un cajero.
+1. Cajero/PIN en el POS y atribución de ventas/cajas a un empleado (4B), reutilizando los roles y
+   el equipo de la Tanda 3E.
 2. Devoluciones/notas de crédito y movimientos manuales de efectivo (retiros/depósitos/ajustes),
    con inventario revertido solo vía `StockManager` y auditoría.
 3. Endurecimiento del POS offline (4C: reintentos en segundo plano, storage persistente, pruebas

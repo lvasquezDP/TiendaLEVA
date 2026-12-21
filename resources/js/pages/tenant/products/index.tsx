@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
@@ -53,6 +54,8 @@ const breadcrumbs: BreadcrumbItem[] = [
 
 export default function ProductsIndex({ products, filters }: ProductsIndexProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { can } = useTenantPermissions();
+    const canManage = can('catalog.manage');
     const [search, setSearch] = useState(filters.search ?? '');
 
     const money = new Intl.NumberFormat('es', {
@@ -83,20 +86,22 @@ export default function ProductsIndex({ products, filters }: ProductsIndexProps)
                         <h1 className="text-2xl font-semibold tracking-tight">Productos</h1>
                         <p className="text-muted-foreground text-sm">Catálogo, precios, impuestos y stock inicial.</p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                        <Button asChild variant="outline">
-                            <Link href={route('tenant.products.import.index')}>
-                                <Upload className="size-4" />
-                                Importar CSV
-                            </Link>
-                        </Button>
-                        <Button asChild>
-                            <Link href={route('tenant.products.create')}>
-                                <Plus className="size-4" />
-                                Nuevo producto
-                            </Link>
-                        </Button>
-                    </div>
+                    {canManage && (
+                        <div className="flex flex-wrap gap-2">
+                            <Button asChild variant="outline">
+                                <Link href={route('tenant.products.import.index')}>
+                                    <Upload className="size-4" />
+                                    Importar CSV
+                                </Link>
+                            </Button>
+                            <Button asChild>
+                                <Link href={route('tenant.products.create')}>
+                                    <Plus className="size-4" />
+                                    Nuevo producto
+                                </Link>
+                            </Button>
+                        </div>
+                    )}
                 </div>
 
                 <Card>
@@ -162,24 +167,26 @@ export default function ProductsIndex({ products, filters }: ProductsIndexProps)
                                                 </Badge>
                                             </td>
                                             <td className="px-3 py-3">
-                                                <div className="flex justify-end gap-1">
-                                                    <Button asChild variant="ghost" size="sm">
-                                                        <Link href={route('tenant.products.edit', product.id)}>
-                                                            <Pencil className="size-4" />
-                                                            <span className="sr-only">Editar</span>
-                                                        </Link>
-                                                    </Button>
-                                                    <Button
-                                                        type="button"
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        className="text-destructive hover:text-destructive"
-                                                        onClick={() => deleteProduct(product)}
-                                                    >
-                                                        <Trash2 className="size-4" />
-                                                        <span className="sr-only">Eliminar</span>
-                                                    </Button>
-                                                </div>
+                                                {canManage && (
+                                                    <div className="flex justify-end gap-1">
+                                                        <Button asChild variant="ghost" size="sm">
+                                                            <Link href={route('tenant.products.edit', product.id)}>
+                                                                <Pencil className="size-4" />
+                                                                <span className="sr-only">Editar</span>
+                                                            </Link>
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            className="text-destructive hover:text-destructive"
+                                                            onClick={() => deleteProduct(product)}
+                                                        >
+                                                            <Trash2 className="size-4" />
+                                                            <span className="sr-only">Eliminar</span>
+                                                        </Button>
+                                                    </div>
+                                                )}
                                             </td>
                                         </tr>
                                     ))}
@@ -190,7 +197,7 @@ export default function ProductsIndex({ products, filters }: ProductsIndexProps)
                         {products.data.length === 0 && (
                             <div className="text-muted-foreground rounded-lg border border-dashed p-8 text-center text-sm">
                                 {filters.search ? 'No hay productos que coincidan con la búsqueda.' : 'Todavía no hay productos.'}
-                                {!filters.search && (
+                                {!filters.search && canManage && (
                                     <div className="mt-3">
                                         <Button asChild size="sm">
                                             <Link href={route('tenant.products.create')}>Crear el primero</Link>

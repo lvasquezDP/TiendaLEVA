@@ -1,6 +1,7 @@
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
+import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type NavItem, type SharedData } from '@/types';
 import { Link, usePage } from '@inertiajs/react';
 import {
@@ -17,6 +18,7 @@ import {
     Tablet,
     Tags,
     Truck,
+    Users,
     Wallet,
 } from 'lucide-react';
 
@@ -30,6 +32,7 @@ interface TenantSharedData extends SharedData {
 
 export function TenantSidebar() {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { can } = useTenantPermissions();
 
     const workspaceNavItems: NavItem[] = [
         {
@@ -39,71 +42,96 @@ export function TenantSidebar() {
         },
     ];
 
-    const catalogNavItems: NavItem[] = [
-        {
-            title: 'Productos',
-            url: '/app/products',
-            icon: Package,
-        },
-        {
-            title: 'Categorías',
-            url: '/app/categories',
-            icon: Tags,
-        },
-        {
-            title: 'Impuestos',
-            url: '/app/taxes',
-            icon: Percent,
-        },
-    ];
+    if (can('team.manage')) {
+        workspaceNavItems.push({
+            title: 'Equipo',
+            url: '/app/team',
+            icon: Users,
+        });
+    }
 
-    const operationNavItems: NavItem[] = [
-        {
-            title: 'Ventas',
-            url: '/app/sales',
-            icon: ReceiptText,
-        },
-        {
-            title: 'Cajas',
-            url: '/app/cash-sessions',
-            icon: Wallet,
-        },
-        {
-            title: 'Sucursales',
-            url: '/app/locations',
-            icon: Building2,
-        },
-        {
-            title: 'Inventario',
-            url: '/app/inventory',
-            icon: Boxes,
-        },
-        {
-            title: 'Movimientos',
-            url: '/app/inventory/movements',
-            icon: History,
-        },
-        {
-            title: 'Proveedores',
-            url: '/app/suppliers',
-            icon: Truck,
-        },
-        {
-            title: 'Compras',
-            url: '/app/purchases',
-            icon: ShoppingCart,
-        },
-        {
-            title: 'Facturas',
-            url: '/app/supplier-documents',
-            icon: FileText,
-        },
-        {
-            title: 'Terminales POS',
-            url: '/app/pos-devices',
-            icon: Tablet,
-        },
-    ];
+    const catalogNavItems: NavItem[] = can('catalog.view')
+        ? [
+              {
+                  title: 'Productos',
+                  url: '/app/products',
+                  icon: Package,
+              },
+              {
+                  title: 'Categorías',
+                  url: '/app/categories',
+                  icon: Tags,
+              },
+              {
+                  title: 'Impuestos',
+                  url: '/app/taxes',
+                  icon: Percent,
+              },
+          ]
+        : [];
+
+    type OperationNavItem = NavItem & { permission?: string };
+
+    const operationNavItems: NavItem[] = (
+        [
+            {
+                title: 'Ventas',
+                url: '/app/sales',
+                icon: ReceiptText,
+                permission: 'sales.view',
+            },
+            {
+                title: 'Cajas',
+                url: '/app/cash-sessions',
+                icon: Wallet,
+                permission: 'cash-sessions.view',
+            },
+            {
+                title: 'Sucursales',
+                url: '/app/locations',
+                icon: Building2,
+                permission: 'locations.manage',
+            },
+            {
+                title: 'Inventario',
+                url: '/app/inventory',
+                icon: Boxes,
+                permission: 'inventory.view',
+            },
+            {
+                title: 'Movimientos',
+                url: '/app/inventory/movements',
+                icon: History,
+                permission: 'inventory.view',
+            },
+            {
+                title: 'Proveedores',
+                url: '/app/suppliers',
+                icon: Truck,
+                permission: 'purchasing.view',
+            },
+            {
+                title: 'Compras',
+                url: '/app/purchases',
+                icon: ShoppingCart,
+                permission: 'purchasing.view',
+            },
+            {
+                title: 'Facturas',
+                url: '/app/supplier-documents',
+                icon: FileText,
+                permission: 'purchasing.view',
+            },
+            {
+                title: 'Terminales POS',
+                url: '/app/pos-devices',
+                icon: Tablet,
+                permission: 'pos-devices.manage',
+            },
+        ] satisfies OperationNavItem[]
+    )
+        .filter((item) => item.permission === undefined || can(item.permission))
+        .map(({ permission: _permission, ...item }) => item);
 
     return (
         <Sidebar collapsible="icon" variant="inset">
@@ -127,8 +155,8 @@ export function TenantSidebar() {
 
             <SidebarContent>
                 <NavMain items={workspaceNavItems} label="Tienda" />
-                <NavMain items={catalogNavItems} label="Catálogo" />
-                <NavMain items={operationNavItems} label="Operación" />
+                {catalogNavItems.length > 0 && <NavMain items={catalogNavItems} label="Catálogo" />}
+                {operationNavItems.length > 0 && <NavMain items={operationNavItems} label="Operación" />}
             </SidebarContent>
 
             <SidebarFooter>

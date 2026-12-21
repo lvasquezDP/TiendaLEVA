@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import TenantLayout from '@/layouts/tenant-layout';
 import { paymentMethodLabel, reviewReasonLabel, saleStatusVariant } from '@/lib/sales';
+import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react';
@@ -70,6 +71,7 @@ function formatDateTime(iso: string | null): string {
 
 export default function SaleShow({ sale }: SaleShowProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { can } = useTenantPermissions();
 
     const breadcrumbs: BreadcrumbItem[] = [
         {
@@ -124,7 +126,7 @@ export default function SaleShow({ sale }: SaleShowProps) {
                                 Volver a ventas
                             </Link>
                         </Button>
-                        {isNeedsReview && (
+                        {isNeedsReview && can('sales.review') && (
                             <Button onClick={markReviewed}>
                                 <CheckCircle2 className="size-4" />
                                 Marcar como revisada

@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Tenancy\TenantAccess;
 use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Http\Request;
@@ -47,6 +48,10 @@ class HandleInertiaRequests extends Middleware
             ],
             'tenant' => fn (): ?array => app(TenantContext::class)->get()
                 ?->only(['id', 'name', 'slug', 'currency', 'timezone']),
+            'tenantRole' => fn (): ?string => app(TenantAccess::class)
+                ->role($request->user(), app(TenantContext::class)->get())?->value,
+            'tenantPermissions' => fn (): array => app(TenantAccess::class)
+                ->permissions($request->user(), app(TenantContext::class)->get()),
             'isPlatformAdmin' => fn (): bool => (bool) $request->user()?->is_platform_admin,
             'flash' => [
                 'success' => fn (): ?string => $request->session()->get('success'),

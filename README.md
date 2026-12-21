@@ -50,6 +50,10 @@ del POS en construcción.**
   esperado, contado y diferencia. El POS `/pos` abre y cierra la caja offline (bloquea el cobro sin
   sesión abierta), calcula el arqueo local y encola los eventos para sincronizarlos con
   `POST /api/pos/sync/cash-sessions` en orden apertura -> ventas -> cierre.
+- Equipo y permisos (Tanda 3E): roles `owner`/`admin`/`cashier`/`warehouse` con permisos por
+  módulo aplicados en el servidor (`tenant.can`), navegación y acciones adaptadas por rol, y
+  `/app/team` para agregar miembros nuevos o existentes, cambiar roles y eliminar miembros con
+  protección del último dueño.
 - POS `/pos` (Tandas 3B/3C/4A): shell PWA independiente por subdominio con emparejamiento por código,
   catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, carrito con búsqueda y
   escaneo, pagos mixtos con cambio, ventas en espera, caja offline con apertura/cierre/arqueo,
@@ -310,10 +314,19 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - `/app/suppliers`, `/app/purchases`: proveedores y compras reales.
 - `/app/sales`: ventas sincronizadas desde las terminales POS, con revisión de `needs_review`.
 - `/app/cash-sessions`: sesiones de caja con filtros, detalle, arqueo y ventas vinculadas.
+- `/app/team`: miembros, roles y permisos de la tienda (solo dueños/administradores).
 - `/app/supplier-documents`: importación y revisión de facturas de proveedor.
 - `/app/pos-devices`: alta, emparejamiento, regeneración de código y revocación de terminales POS.
 - Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
   tienda; los administradores de plataforma también pueden entrar para soporte.
+- **Roles y permisos**: `App\Enums\MembershipRole` define `owner`, `admin`, `cashier` y
+  `warehouse` con su mapa de permisos por módulo. Las rutas de `/app` añaden
+  `tenant.can:<permiso>` (`EnsureTenantPermission` + `TenantAccess`) y responden `403` si el rol no
+  alcanza; las páginas reciben `tenantRole`/`tenantPermissions` para ocultar navegación y acciones.
+  `/app/team` (`TeamController` + `TeamManager`) permite agregar usuarios nuevos o existentes,
+  cambiar roles y eliminar miembros; solo un dueño puede asignar/modificar/eliminar dueños, nadie
+  puede cambiarse/eliminarse a sí mismo y la tienda siempre conserva al menos un dueño. Los
+  administradores de plataforma tienen acceso total.
 - Cada tenant recibe una **Sucursal principal** y un **Almacén principal** al registrarse o al
   crearse desde `/admin`. Los tenants existentes se rellenan con la migración de backfill.
 - `App\Services\Tenancy\TenantProvisioner` es idempotente y centraliza esa creación.
@@ -509,11 +522,11 @@ La base técnica para el POS offline quedó documentada en
 ```
 app/
   Console/Commands/         SendTrialEndingReminders
-  Enums/                    SubscriptionStatus, SaleStatus, CashSessionStatus, SupplierDocumentStatus, SupplierDocumentSource
+  Enums/                    SubscriptionStatus, SaleStatus, CashSessionStatus, MembershipRole, SupplierDocumentStatus, SupplierDocumentSource
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, Sale, CashSession controllers
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, Sale, CashSession, Team controllers
   Http/Controllers/Api/Pos/ PosAuthController (emparejamiento/me), SyncController (pull/push/cash-sessions), NumberingController (rangos)
-  Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, AuthenticatePosDevice, Inertia
+  Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, EnsureTenantPermission, AuthenticatePosDevice, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request, Api/Pos/*
   Jobs/                     ProcessSupplierDocument
   Mail/                     Correos transaccionales
@@ -527,8 +540,8 @@ app/
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
   Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult
   Services/Purchasing/Extraction/Qr/ QrCodeDecoder, QrInvoicePayloadParser, QrInvoiceData
-  Services/Tenancy/         TenantProvisioner
-  Tenancy/                  TenantContext, PosDeviceContext
+  Services/Tenancy/         TenantProvisioner, TeamManager
+  Tenancy/                  TenantContext, TenantAccess, PosDeviceContext
 config/billing.php
 config/catalog.php
 config/pos.php

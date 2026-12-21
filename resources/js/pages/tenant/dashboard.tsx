@@ -2,6 +2,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, usePage } from '@inertiajs/react';
 import { ArrowUpRight, Boxes, Building2, Package, ReceiptText, Settings, ShoppingCart, Store, Truck, Warehouse } from 'lucide-react';
@@ -62,24 +63,28 @@ const modules = [
         description: 'Catálogo, precios, impuestos y códigos de barras.',
         href: '/app/products',
         icon: Package,
+        permission: 'catalog.view',
     },
     {
         title: 'Inventario',
         description: 'Stock por almacén, movimientos y transferencias.',
         href: '/app/inventory',
         icon: Boxes,
+        permission: 'inventory.view',
     },
     {
         title: 'Proveedores',
         description: 'Directorio de proveedores y compras.',
         href: '/app/suppliers',
         icon: Truck,
+        permission: 'purchasing.view',
     },
     {
         title: 'Compras',
         description: 'Órdenes de compra y recepción de mercancía.',
         href: '/app/purchases',
         icon: ShoppingCart,
+        permission: 'purchasing.view',
     },
 ];
 
@@ -107,7 +112,9 @@ function subscriptionVariant(status?: string): 'default' | 'secondary' | 'outlin
 
 export default function TenantDashboard({ branches, warehouses, subscription, lowStockCount }: DashboardProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { can } = useTenantPermissions();
     const settingsUrl = tenant ? route('tenant.settings.edit', tenant.id) : '/dashboard';
+    const visibleModules = modules.filter((module) => can(module.permission));
 
     return (
         <TenantLayout breadcrumbs={breadcrumbs}>
@@ -116,18 +123,12 @@ export default function TenantDashboard({ branches, warehouses, subscription, lo
                 <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-3">
                         <h1 className="text-2xl font-semibold tracking-tight">Panel de {tenant?.name ?? 'tu tienda'}</h1>
-                        {subscription && (
-                            <Badge variant={subscriptionVariant(subscription.status)}>
-                                {subscription.status_label}
-                            </Badge>
-                        )}
+                        {subscription && <Badge variant={subscriptionVariant(subscription.status)}>{subscription.status_label}</Badge>}
                     </div>
-                    <p className="text-muted-foreground text-sm">
-                        Administra el catálogo, el inventario y las compras de tu negocio.
-                    </p>
+                    <p className="text-muted-foreground text-sm">Administra el catálogo, el inventario y las compras de tu negocio.</p>
                 </div>
 
-                {lowStockCount > 0 && (
+                {lowStockCount > 0 && can('inventory.view') && (
                     <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
                         Hay {lowStockCount} {lowStockCount === 1 ? 'producto' : 'productos'} con stock bajo.{' '}
                         <Link href={route('tenant.inventory.index', { low_stock: 1 })} className="font-medium underline">
@@ -233,20 +234,22 @@ export default function TenantDashboard({ branches, warehouses, subscription, lo
                                     </div>
                                 </>
                             )}
-                            <Button asChild variant="outline" size="sm">
-                                <Link href={route('tenant.locations.index')}>Gestionar sucursales y almacenes</Link>
-                            </Button>
+                            {can('locations.manage') && (
+                                <Button asChild variant="outline" size="sm">
+                                    <Link href={route('tenant.locations.index')}>Gestionar sucursales y almacenes</Link>
+                                </Button>
+                            )}
                         </CardContent>
                     </Card>
 
                     <Card>
                         <CardHeader>
                             <CardTitle>Accesos rápidos</CardTitle>
-                            <CardDescription>Próximos módulos del sistema.</CardDescription>
+                            <CardDescription>Accesos a los módulos disponibles para tu rol.</CardDescription>
                         </CardHeader>
                         <CardContent>
                             <div className="grid gap-3 sm:grid-cols-2">
-                                {modules.map((module) => (
+                                {visibleModules.map((module) => (
                                     <Link
                                         key={module.title}
                                         href={module.href}
@@ -263,14 +266,16 @@ export default function TenantDashboard({ branches, warehouses, subscription, lo
                                 ))}
                             </div>
 
-                            <div className="mt-4 flex flex-wrap gap-2">
-                                <Button asChild variant="outline" size="sm">
-                                    <Link href={settingsUrl}>
-                                        <Settings className="size-4" />
-                                        Configurar tienda
-                                    </Link>
-                                </Button>
-                            </div>
+                            {can('settings.manage') && (
+                                <div className="mt-4 flex flex-wrap gap-2">
+                                    <Button asChild variant="outline" size="sm">
+                                        <Link href={settingsUrl}>
+                                            <Settings className="size-4" />
+                                            Configurar tienda
+                                        </Link>
+                                    </Button>
+                                </div>
+                            )}
                         </CardContent>
                     </Card>
                 </div>

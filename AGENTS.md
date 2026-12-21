@@ -14,11 +14,12 @@ default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and invent
 `/api/pos/me`), incremental pull (`GET /api/pos/sync/pull`), idempotent sales push
 (`POST /api/pos/sync/push`) with stock via `StockManager`, and per-device number ranges
 (`POST /api/pos/sync/numbering/claim`). Catalog CSV import (2D), sales backoffice (3A), the POS PWA
-at `/pos` (3B/3C) and cash sessions by terminal with backoffice `/app/cash-sessions`, sync and
-offline POS open/close/arqueo (3D/4A) are done. Remaining: cash withdrawals/deposits/adjustments,
-returns/credit notes, roles/cashier attribution, discounts/tips, offline hardening,
-real-document supplier invoice validation/credentials, reports, automatic billing with webhooks.
-`README.md` is the architecture/roadmap reference; keep it in sync when changing design.
+at `/pos` (3B/3C), cash sessions by terminal with backoffice `/app/cash-sessions`, sync and
+offline POS open/close/arqueo (3D/4A), and backoffice roles/permissions/team management (3E) are
+done. Remaining: cash withdrawals/deposits/adjustments, returns/credit notes, POS cashier/PIN
+attribution, discounts/tips, offline hardening, real-document supplier invoice
+validation/credentials, reports, automatic billing with webhooks. `README.md` is the
+architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -187,7 +188,19 @@ fail with `Vite manifest not found`.
 - Store settings use `App\Http\Requests\Settings\UpdateTenantSettingsRequest` and `TenantPolicy`
   (owner/admin only; platform admin allowed). The receipt footer lives in `tenant_settings` key
   `receipt.footer`; don't write tenant settings ad hoc.
-- `Membership.role` is a plain string (`owner`, etc.). spatie/laravel-permission is **not** installed.
+- `Membership.role` is a plain string constrained to `App\Enums\MembershipRole`: `owner`, `admin`,
+  `cashier`, `warehouse`. spatie/laravel-permission is **not** installed. `TenantAccess` centralizes
+  role/permission checks (platform admin = all permissions). Role permission maps live in
+  `MembershipRole::permissions()`; keep route middleware, controller checks and frontend visibility
+  aligned when adding a module. Every `/app` module route must declare `tenant.can:<permission>`;
+  `HandleInertiaRequests` shares `tenantRole` and `tenantPermissions`, and
+  `resources/js/lib/tenant-permissions.ts` exposes `useTenantPermissions()` for sidebar/actions.
+- Team management (`/app/team`) is `TeamController` + `App\Services\Tenancy\TeamManager`
+  (`StoreTeamMemberRequest`, `UpdateTeamMemberRoleRequest`). Adding by email attaches an existing user
+  or creates a new one (password required only for new users). Guards: nobody can change/remove
+  their own membership, only an owner (or platform admin) can assign/modify/remove owners, and the
+  tenant must always keep at least one owner. Membership changes are scoped to the active tenant;
+  never delete the `User`, only the `Membership`. `TenantPolicy` allows settings to owner/admin.
 - `Tenant` carries `currency` and `timezone`; use those for tenant-facing money/dates, not global config.
 
 ## Frontend / Inertia
@@ -212,6 +225,11 @@ fail with `Vite manifest not found`.
 - Cash session backoffice pages are `pages/tenant/cash-sessions/index.tsx` and `show.tsx`; they
   are read-only summaries (opening, cash sales, expected, counted, difference, notes, linked
   sales). Do not add stock or sale mutations there.
+- Team page is `pages/tenant/team/index.tsx` (`/app/team`): list members, add by email/role/password,
+  change role and remove with confirmation. It relies on shared `tenantPermissions`/`tenantRole`;
+  owner rows are locked for admins and self rows are locked for everyone. Sidebar, dashboard quick
+  links, catalog actions and sale review button are filtered with `useTenantPermissions()` — keep
+  those checks in sync with route permissions and never rely on UI hiding for security.
 - The POS PWA shell lives in `resources/js/pos/` (own Vite entry `resources/js/pos/main.tsx`, Blade
   `resources/views/pos.blade.php`, `App\Http\Controllers\Pos\PosShellController` at `/pos` behind
   `tenant.required`, no Inertia/Ziggy). Local data is Dexie in `resources/js/pos/db.ts` keyed by
@@ -322,6 +340,11 @@ fail with `Vite manifest not found`.
   backoffice listing/filters and tenant isolation are covered in `PosCashSessionTest`. The POS
   offline cash flow (`resources/js/pos/cash.ts`, `flushOutbox` ordering, modals) has no unit test
   harness; keep `npx tsc --noEmit` + build green and update the manual E2E when changing it.
+- Roles/permissions/team are covered in `TenantTeamManagementTest`: team page + adding new/existing
+  users, validation/duplicates, admin vs owner restrictions, self/last-owner guards, module route
+  permissions for cashier/warehouse/admin/platform admin, shared `tenantRole`/`tenantPermissions`,
+  and cross-tenant membership isolation. Update the permission matrix tests when adding routes or
+  roles.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
@@ -349,4 +372,9 @@ fail with `Vite manifest not found`.
 - Product delete is a hard delete, but it is blocked when the product has stock movements (the
   inventory history is append-only); deactivate it instead. Without stock history it cascades its
   stock row; purchase items keep snapshots. Consider soft deletes once sales exist.
+- Tenant routes are protected by `tenant.required` + `tenant.member` + per-route
+  `tenant.can:<permission>`. Don't add `/app` module routes without a permission, and use
+  `TenantAccess`/`MembershipRole` instead of hardcoding role strings in controllers. Team changes
+  must go through `TeamManager` (owner/self/last-owner guards); never create ad hoc memberships in
+  controllers. Platform admins bypass membership and permission checks.
 - Keep tenant isolation tests and Filament access tests passing when adding modules.

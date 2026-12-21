@@ -2,6 +2,7 @@
 
 namespace App\Policies;
 
+use App\Enums\MembershipRole;
 use App\Models\Tenant;
 use App\Models\User;
 
@@ -15,7 +16,7 @@ class TenantPolicy
 
         return $user->memberships()
             ->where('tenant_id', $tenant->id)
-            ->whereIn('role', ['owner', 'admin'])
+            ->whereIn('role', [MembershipRole::Owner->value, MembershipRole::Admin->value])
             ->exists();
     }
 }

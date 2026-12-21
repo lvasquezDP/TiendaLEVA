@@ -3,6 +3,7 @@
 use App\Http\Middleware\AuthenticatePosDevice;
 use App\Http\Middleware\EnsureTenant;
 use App\Http\Middleware\EnsureTenantMembership;
+use App\Http\Middleware\EnsureTenantPermission;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveTenant;
 use Illuminate\Foundation\Application;
@@ -29,6 +30,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'tenant.required' => EnsureTenant::class,
             'tenant.member' => EnsureTenantMembership::class,
+            'tenant.can' => EnsureTenantPermission::class,
             'pos.device' => AuthenticatePosDevice::class,
         ]);
     })
