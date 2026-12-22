@@ -121,6 +121,17 @@ export interface E2eState {
     inventoryAdjustProductId: number;
     inventoryAdjustProductName: string;
     inventoryAdjustProductSku: string;
+    suppliersUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    suppliersTenantId: number;
+    suppliersTenantSlug: string;
+    suppliersTenantName: string;
+    suppliersWithPurchasesId: number;
+    suppliersWithPurchasesName: string;
+    suppliersWithPurchasesDocument: string;
 }
 
 function readStateText(file: string): string {

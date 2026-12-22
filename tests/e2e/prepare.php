@@ -19,6 +19,7 @@ use App\Services\Billing\SubscriptionManager;
 use App\Services\Inventory\StockManager;
 use App\Services\Pos\CashSessionManager;
 use App\Services\Pos\PosDeviceManager;
+use App\Services\Purchasing\PurchaseManager;
 use App\Services\Tenancy\TenantProvisioner;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Hash;
@@ -410,6 +411,80 @@ $inventoryAdjustProduct = $inventoryTenant->products()->create([
 ]);
 $inventoryStockManager->recordInitial($inventoryAdjustProduct, $inventoryWarehouse, 10, 40, $inventoryUser, 2);
 
+$suppliersUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-suppliers@tiendaleva.test'],
+    [
+        'name' => 'Usuario Proveedores E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$suppliersTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-suppliers'],
+    [
+        'name' => 'Tienda Proveedores E2E',
+        'domain' => 'e2e-suppliers.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($suppliersTenant);
+app(SubscriptionManager::class)->startTrial($suppliersTenant, $plan);
+
+$suppliersTenant->memberships()->updateOrCreate(
+    ['user_id' => $suppliersUser->id],
+    ['role' => 'owner'],
+);
+
+$supplierProduct = $suppliersTenant->products()->updateOrCreate(
+    ['sku' => 'SUP-BASE-1'],
+    [
+        'name' => 'Producto Proveedores E2E',
+        'unit' => 'unit',
+        'price' => 150,
+        'cost' => 100,
+        'track_stock' => false,
+        'is_active' => true,
+    ],
+);
+
+$suppliersWarehouse = $suppliersTenant->warehouses()->where('is_default', true)->first()
+    ?? $suppliersTenant->warehouses()->orderBy('id')->firstOrFail();
+
+$suppliersWithPurchases = $suppliersTenant->suppliers()->updateOrCreate(
+    ['document' => 'RFC-SUP-E2E'],
+    [
+        'name' => 'Proveedor Con Compras E2E',
+        'contact_name' => 'Contacto Base',
+        'email' => 'proveedor-base@tiendaleva.test',
+        'phone' => '555-0000',
+        'address' => 'Calle Base 1',
+        'notes' => 'Proveedor con compra de ejemplo',
+        'is_active' => true,
+    ],
+);
+
+if ($suppliersWithPurchases->purchases()->doesntExist()) {
+    app(PurchaseManager::class)->create(
+        $suppliersTenant,
+        $suppliersWithPurchases,
+        $suppliersWarehouse,
+        $suppliersUser,
+        [
+            'document_number' => 'OC-SUP-BASE',
+            'purchased_at' => now()->toDateString(),
+        ],
+        [
+            ['product_id' => $supplierProduct->id, 'quantity' => 1, 'unit_cost' => 100],
+        ],
+    );
+}
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -633,4 +708,15 @@ echo json_encode([
     'inventoryAdjustProductId' => $inventoryAdjustProduct->id,
     'inventoryAdjustProductName' => $inventoryAdjustProduct->name,
     'inventoryAdjustProductSku' => $inventoryAdjustProduct->sku,
+    'suppliersUser' => [
+        'email' => $suppliersUser->email,
+        'name' => $suppliersUser->name,
+        'password' => $password,
+    ],
+    'suppliersTenantId' => $suppliersTenant->id,
+    'suppliersTenantSlug' => $suppliersTenant->slug,
+    'suppliersTenantName' => $suppliersTenant->name,
+    'suppliersWithPurchasesId' => $suppliersWithPurchases->id,
+    'suppliersWithPurchasesName' => $suppliersWithPurchases->name,
+    'suppliersWithPurchasesDocument' => $suppliersWithPurchases->document,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;
