@@ -17,11 +17,12 @@ default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and invent
 at `/pos` (3B/3C), cash sessions by terminal with backoffice `/app/cash-sessions`, sync and
 offline POS open/close/arqueo (3D/4A), backoffice roles/permissions/team management (3E), and POS
 cashier PIN/unlock with sale/cash-session attribution (4B), returns/credit notes (3F), line
-discounts/tips (3G), and offline hardening (4C: background retries, persistent storage,
-controlled PWA updates, queue maintenance and intermittent-network E2E) are done. Remaining:
-cash withdrawals/deposits/adjustments, real-document supplier invoice validation/credentials,
-reports (including per-cashier reports), automatic billing with webhooks. `README.md` is the
-architecture/roadmap reference; keep it in sync when changing design.
+discounts/tips (3G), offline hardening (4C: background retries, persistent storage,
+controlled PWA updates, queue maintenance and intermittent-network E2E), and basic reports (5A:
+sales, profit, products, cashiers, cash sessions) are done. Remaining: cash
+withdrawals/deposits/adjustments, advanced reports/exports, real-document supplier invoice
+validation/credentials, automatic billing with webhooks. `README.md` is the architecture/roadmap
+reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -260,6 +261,20 @@ fail with `Vite manifest not found`.
 - Cash session backoffice pages are `pages/tenant/cash-sessions/index.tsx` and `show.tsx`; they
   are read-only summaries (opening, cash sales, expected, counted, difference, notes, linked
   sales). Do not add stock or sale mutations there.
+- Reports live at `/app/reports` (`ReportController` + `App\Services\Reports\ReportService`,
+  page `pages/tenant/reports/index.tsx`) behind `tenant.can:reports.view` (owner/admin; cashier and
+  warehouse are forbidden). Filters are `from`/`to` (tenant timezone, converted to UTC for queries)
+  and `branch_id` validated against the tenant; default is the current month. The service is
+  read-only and aggregates: sales including `needs_review` (with count), credit notes by
+  `returned_at`, net sales = gross sales - returns total, tips separately; profit uses
+  `sale_items.unit_cost` snapshot (set by `SaleSyncService` from `products.cost`) and returns cost
+  from returned quantity × original `sale_items.unit_cost`; `gross_profit = (sales subtotal -
+  returns subtotal) - (sales cost - returns cost)`. Top products group by `product_uuid` with
+  name/SKU snapshots; cashiers group by `cashier_uuid` snapshot (null => "Sin cajero"); cash
+  sessions include open sessions with live expected amount; payment methods combine
+  `sale_payments.method` and `credit_notes.refund_method`. Keep money/quantity fields formatted as
+  decimal strings and preserve tenant isolation/filters. Historical `sale_items` before migration
+  `2026_12_21_000005_add_unit_cost_to_sale_items_table` have `unit_cost = 0`.
 - Returns/credit notes pages are `pages/tenant/credit-notes/index.tsx` and `show.tsx`; the sale
   detail page (`pages/tenant/sales/show.tsx`) hosts the return form (quantities per returnable
   sale item, refund method, notes), lists existing credit notes, and shows per-line discounts,
@@ -326,12 +341,13 @@ fail with `Vite manifest not found`.
   app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`; main workflow is `composer dev`, Docker
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`
-  and stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
-  tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
-  product, POS device code, a one-use password reset token, and a separate `e2e-settings` tenant +
-  owner for account/settings E2E specs. Workspace/POS specs send `X-Tenant` as a local/testing
-  shortcut and block service workers; auth/central/account/central-settings specs do not send
-  `X-Tenant`. The POS spec (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
+  and `locations`, and stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets
+  up the `pos-e2e` tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a
+  low-stock product, POS device code, a one-use password reset token, a separate `e2e-settings`
+  tenant + owner for account/settings specs, and an `e2e-locations` tenant + owner (with baseline
+  branch/warehouse default reset each run) for location CRUD specs. Workspace/locations/POS specs
+  send `X-Tenant` as a local/testing shortcut and block service workers; auth/central/account/
+  central-settings specs do not send `X-Tenant`. The POS spec (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks
   the service worker, so this tests the loaded SPA/IndexedDB path, not offline reload). If an E2E
@@ -445,8 +461,13 @@ fail with `Vite manifest not found`.
 - Offline hardening (4C: retries/backoff, queue modal, persistent storage, SW update banner,
   preclaimed numbering ranges) has no Vitest harness; keep `tsc` + build green and update the
   manual Playwright POS spec when changing it. `PosShellTest` still covers shell/manifest/SW route
-  headers. Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced
-  by CI.
+  headers.
+- Basic reports (5A) are covered in `TenantReportsTest`: sales/returns/tips aggregation, profit
+  using `unit_cost` snapshots, top products with returns, cashier grouping, payment methods, open
+  vs closed cash sessions, date/branch filters and cross-tenant isolation. `PosSaleSyncTest`
+  asserts the `unit_cost` snapshot on push and `TenantTeamManagementTest` checks report route
+  permissions (owner/admin allowed, cashier/warehouse forbidden). Frontend quality gate is `tsc` +
+  `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 

@@ -391,7 +391,8 @@ Stock y referencias:
 - Los productos con `track_stock = false` no generan stock ni movimiento; sí se guardan en la
   venta.
 - Las ventas se guardan en `sales`, las líneas snapshot en `sale_items` (nombre, SKU,
-  `product_uuid`, precio, impuesto y totales) y los pagos en `sale_payments`.
+  `product_uuid`, precio, impuesto, totales y `unit_cost` capturado del costo del producto al
+  sincronizar para reportes de utilidad) y los pagos en `sale_payments`.
 - Si la terminal reintenta un lote, las ventas ya aceptadas vuelven como `duplicate` y las
   rechazadas pueden reenviarse corregidas con el mismo `uuid` (no se persistieron).
 

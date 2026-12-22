@@ -32,11 +32,12 @@ ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C)
 caja por terminal con backoffice `/app/cash-sessions`, sync y apertura/cierre/arqueo offline en el
 POS (Tandas 3D/4A), los roles/permisos/equipo del backoffice (Tanda 3E), el cajero/PIN con
 atribución en el POS (Tanda 4B), las devoluciones/notas de crédito con backoffice y POS
-(Tanda 3F), los descuentos por línea con propina (Tanda 3G) y el endurecimiento offline del POS
+(Tanda 3F), los descuentos por línea con propina (Tanda 3G), el endurecimiento offline del POS
 (Tanda 4C: rangos pre-reclamados, reintentos con backoff, storage persistente, cola/mantenimiento,
-actualización controlada, pantalla completa y prueba Playwright de red intermitente) también están
-hechos; faltan movimientos manuales de efectivo, validación con documentos reales/credenciales
-externas; reportes (incluido por cajero), chat y producción siguen pendientes.
+actualización controlada, pantalla completa y prueba Playwright de red intermitente) y los reportes
+básicos (Tanda 5A: ventas, utilidad, productos, cajeros, cajas y métodos de pago en `/app/reports`)
+también están hechos; faltan movimientos manuales de efectivo, reportes avanzados/exportaciones,
+validación con documentos reales/credenciales externas; chat y producción siguen pendientes.
 
 ---
 
@@ -380,15 +381,15 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       notas de crédito; devoluciones aplican descuento proporcional por cantidad.
 - [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
       descuentos por línea y propina, caja offline, cajero/PIN y devoluciones; backoffice de
-      ventas/cajas/devoluciones/equipo y endurecimiento offline (4C) hechos; faltan movimientos
-      manuales de efectivo, impresión silenciosa y reportes.
+      ventas/cajas/devoluciones/equipo, endurecimiento offline (4C) y reportes básicos (5A)
+      hechos; faltan movimientos manuales de efectivo, impresión silenciosa y reportes avanzados.
 
 ## Fase 3 — POS online
 
 **Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera, caja offline,
 cajero/PIN con atribución, devoluciones, descuentos por línea, propina y endurecimiento offline;
-roles, permisos y equipo del backoffice hechos; faltan movimientos manuales de efectivo, reportes
-por cajero e impresión silenciosa).**
+roles, permisos, equipo del backoffice y reportes básicos por cajero hechos; faltan movimientos
+manuales de efectivo, reportes avanzados e impresión silenciosa).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
@@ -417,8 +418,8 @@ por cajero e impresión silenciosa).**
       cambiar roles y eliminar; solo dueños administran dueños, nadie se edita/elimina a sí mismo y
       siempre queda al menos un dueño. Configuración sigue restringida a dueño/admin.
 - [~] Turnos/ventas por cajero: cajero/PIN con desbloqueo/bloqueo en el POS, atribución de ventas y
-      cajero de apertura/cierre en cajas hechos (4B); falta reporte/exportación de ventas por
-      cajero en la Tanda 5A.
+      cajero de apertura/cierre en cajas hechos (4B); reporte de ventas por cajero en
+      `/app/reports` hecho (5A); exportación/descarga pendiente en reportes avanzados.
 - [x] Descuento de stock transaccional y control de sobreventa (en el push: sobreventa permitida
       con stock negativo y `needs_review`).
 - [~] Pruebas Playwright del flujo de venta: emparejamiento + venta en efectivo + ticket +
@@ -477,10 +478,15 @@ por cajero e impresión silenciosa).**
 
 ## Fase 5 — Reportes, empleados, chat y configuración avanzada
 
-**Estado: parcial (solo configuración inicial).**
+**Estado: parcial (configuración inicial y reportes básicos 5A hechos).**
 
 - [x] Configuración inicial: nombre, moneda, zona horaria y pie de ticket.
-- [ ] Reportes de ventas, utilidad, top productos, ventas por empleado, cierres de caja.
+- [x] Tanda 5A: reportes básicos en `/app/reports` (`ReportController` + `ReportService`, permiso
+      `reports.view` solo dueño/admin) con filtros de fecha (zona horaria del tenant) y sucursal:
+      ventas brutas/netas, descuentos, impuestos, propinas, devoluciones, costo de ventas y utilidad
+      bruta con snapshot `sale_items.unit_cost`; cobros/reembolsos por método; ventas por día; top
+      productos con devoluciones y utilidad; ventas por cajero; cierres de caja con esperado en
+      vivo para sesiones abiertas y diferencias. Sin exportaciones aún.
 - [ ] Inventario valorizado, rotación, compras y cuentas por pagar.
 - [ ] Exportaciones Excel/CSV y reportes programados.
 - [ ] Gestión de empleados y roles con permisos por módulo.
@@ -524,11 +530,12 @@ por cajero e impresión silenciosa).**
 - [~] POS online y offline: venta, caja, devoluciones, descuentos, propina, cajero/PIN y
       reintentos/storage/cola offline operativos en `/pos`; faltan impresión silenciosa, hardware
       real y bloqueo kiosco del sistema operativo.
-- [ ] Reportes (incluido ventas por cajero) y chat.
+- [~] Reportes: básicos 5A (ventas, utilidad, productos, cajeros, cajas) hechos; faltan
+      inventario valorizado/rotación, compras/CxP, exportaciones/programados. Chat pendiente.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 192 tests / 2482 assertions en la suite PHP al cierre de esta actualización; Playwright
+- [~] Tests: 194 tests / 2734 assertions en la suite PHP al cierre de esta actualización; Playwright
       E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
@@ -628,6 +635,12 @@ por cajero e impresión silenciosa).**
     solo ante actualizaciones y el almacenamiento persistente se solicita sin bloquear la operación
     si el navegador lo deniega. Mantener `tsc`, build y el spec manual del POS en verde al tocar
     esta capa (no hay Vitest).
+27. Los reportes viven en `ReportService` y `/app/reports` bajo `reports.view` (dueño/admin); son
+    de solo lectura y respetan tenant, sucursal y rango de fechas en zona horaria del tenant. La
+    utilidad usa el snapshot `sale_items.unit_cost` (copiado de `products.cost` al sincronizar la
+    venta) y el costo de devoluciones se calcula con la cantidad devuelta por el costo de la línea
+    original; las propinas nunca forman parte de ventas netas ni utilidad. Si se agregan campos de
+    costo o descuentos nuevos, actualizar `ReportService`, `TenantReportsTest` y estos invariantes.
 
 ---
 
@@ -647,9 +660,9 @@ por cajero e impresión silenciosa).**
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
   caja por terminal con backoffice/sync (3D), caja offline en el POS (4A), roles/equipo del
   backoffice (3E), cajero/PIN con atribución (4B), devoluciones/notas de crédito (3F),
-  descuentos/propina (3G) y endurecimiento offline (4C) listos; faltan movimientos manuales de
-  efectivo, cancelaciones, reportes por cajero, definir hardware (PC/tablet) e impresión
-  silenciosa/bloqueo kiosco del sistema operativo.
+  descuentos/propina (3G), endurecimiento offline (4C) y reportes básicos (5A) listos; faltan
+  movimientos manuales de efectivo, cancelaciones, reportes avanzados/exportaciones, definir
+  hardware (PC/tablet) e impresión silenciosa/bloqueo kiosco del sistema operativo.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
@@ -680,8 +693,8 @@ por cajero e impresión silenciosa).**
 
 1. Movimientos manuales de efectivo (retiros/depósitos/ajustes) con auditoría y efecto en el
    esperado de caja/POS.
-2. Reportes básicos (5A: ventas, cajas, productos, utilidad y ventas por cajero) y validación en
-   hardware real/impresión silenciosa del POS.
+2. Reportes avanzados (inventario valorizado/rotación, compras/CxP, exportaciones CSV/Excel y
+   programados) y validación en hardware real/impresión silenciosa del POS.
 3. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
    de Fase 1 (pasarela, suscripción recurrente, webhooks idempotentes).
 

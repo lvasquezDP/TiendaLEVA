@@ -5,7 +5,7 @@ import TenantLayout from '@/layouts/tenant-layout';
 import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, usePage } from '@inertiajs/react';
-import { ArrowUpRight, Boxes, Building2, Package, ReceiptText, Settings, ShoppingCart, Store, Truck, Warehouse } from 'lucide-react';
+import { ArrowUpRight, BarChart3, Boxes, Building2, Package, ReceiptText, Settings, ShoppingCart, Store, Truck, Warehouse } from 'lucide-react';
 
 interface BranchSummary {
     id: number;
@@ -85,6 +85,13 @@ const modules = [
         href: '/app/purchases',
         icon: ShoppingCart,
         permission: 'purchasing.view',
+    },
+    {
+        title: 'Reportes',
+        description: 'Ventas, utilidad, productos, cajeros y cierres de caja.',
+        href: '/app/reports',
+        icon: BarChart3,
+        permission: 'reports.view',
     },
 ];
 

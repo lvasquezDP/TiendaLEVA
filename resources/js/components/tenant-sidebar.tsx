@@ -5,6 +5,7 @@ import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type NavItem, type SharedData } from '@/types';
 import { Link, usePage } from '@inertiajs/react';
 import {
+    BarChart3,
     Boxes,
     Building2,
     FileText,
@@ -92,6 +93,12 @@ export function TenantSidebar() {
                 url: '/app/cash-sessions',
                 icon: Wallet,
                 permission: 'cash-sessions.view',
+            },
+            {
+                title: 'Reportes',
+                url: '/app/reports',
+                icon: BarChart3,
+                permission: 'reports.view',
             },
             {
                 title: 'Sucursales',

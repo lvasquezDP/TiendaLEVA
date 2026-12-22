@@ -173,6 +173,7 @@ class PosSaleSyncTest extends TestCase
         $this->assertSame('CAF-001', $item->sku);
         $this->assertEquals(2, (float) $item->quantity);
         $this->assertEquals(150, (float) $item->unit_price);
+        $this->assertEquals(100, (float) $item->unit_cost);
         $this->assertEquals(16, (float) $item->tax_rate);
         $this->assertFalse($item->tax_included);
         $this->assertEquals(300, (float) $item->line_subtotal);

@@ -9,6 +9,7 @@ use App\Http\Controllers\Tenant\PosDeviceController;
 use App\Http\Controllers\Tenant\ProductController;
 use App\Http\Controllers\Tenant\ProductImportController;
 use App\Http\Controllers\Tenant\PurchaseController;
+use App\Http\Controllers\Tenant\ReportController;
 use App\Http\Controllers\Tenant\SaleController;
 use App\Http\Controllers\Tenant\SupplierController;
 use App\Http\Controllers\Tenant\SupplierDocumentController;
@@ -139,6 +140,10 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
             Route::get('cash-sessions', [CashSessionController::class, 'index'])->name('cash-sessions.index');
             Route::get('cash-sessions/{cashSession}', [CashSessionController::class, 'show'])->name('cash-sessions.show');
         });
+
+        Route::get('reports', [ReportController::class, 'index'])
+            ->middleware('tenant.can:reports.view')
+            ->name('reports.index');
 
         Route::middleware('tenant.can:inventory.view')->group(function () {
             Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');

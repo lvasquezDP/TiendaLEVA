@@ -283,6 +283,7 @@ class SaleSyncService
                 'sku' => $product->sku,
                 'quantity' => number_format($quantity, 3, '.', ''),
                 'unit_price' => number_format($unitPrice, 2, '.', ''),
+                'unit_cost' => number_format((float) $product->cost, 2, '.', ''),
                 'discount_type' => $discountAmount > 0 ? $discountType : null,
                 'discount_value' => number_format($discountAmount > 0 ? $discountValue : 0, 2, '.', ''),
                 'discount_amount' => number_format($discountAmount, 2, '.', ''),

@@ -10,7 +10,8 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 **Fase 0 completada; Fase 1 con facturación manual (falta cobro automático); Fase 2 en curso
 (catálogo, inventario, compras, facturas de proveedor y backend de sincronización POS); Fases 3/4
 del POS operativas (ventas, caja, cajeros/PIN, devoluciones, descuentos/propina y endurecimiento
-offline de la Tanda 4C), con reportes y movimientos manuales de efectivo pendientes.**
+offline de la Tanda 4C); reportes básicos de la Tanda 5A hechos, con movimientos manuales de
+efectivo y reportes avanzados/exportaciones pendientes.**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,
@@ -76,6 +77,12 @@ offline de la Tanda 4C), con reportes y movimientos manuales de efectivo pendien
   También solicita almacenamiento persistente (`navigator.storage.persist`), cachea el shell y los
   assets versionados de Vite en el service worker, aplica actualizaciones solo con confirmación y
   ofrece pantalla completa para uso tipo kiosco.
+- Reportes básicos (Tanda 5A): `/app/reports` (permiso `reports.view`, dueño/admin) con filtros por
+  rango de fechas y sucursal; resume ventas brutas/netas, descuentos, impuestos, propinas,
+  devoluciones, costo de ventas y utilidad bruta, cobros/reembolsos por método, ventas por día, top
+  productos con cantidad devuelta y utilidad, ventas por cajero y cierres de caja con diferencias.
+  La utilidad usa el costo del producto capturado como snapshot (`sale_items.unit_cost`) al
+  sincronizar cada venta.
 - POS `/pos` (Tandas 3B/3C/4A/4B/3F/3G/4C): shell PWA independiente por subdominio con
   emparejamiento por código, catálogo/stock local en IndexedDB (Dexie) alimentado por pull
   incremental, carrito con búsqueda y escaneo, pagos mixtos con cambio, ventas en espera, caja
@@ -483,9 +490,42 @@ La base técnica para el POS offline quedó documentada en
   de pantalla completa como base de modo kiosco; el bloqueo dedicado del sistema operativo queda
   fuera de la app.
 - **Pendiente para Fases 3/4/5**: movimientos manuales de efectivo (retiros/depósitos/ajustes),
-  reportes por cajero, validación en hardware real e impresión silenciosa. El backend de
+  reportes avanzados (inventario valorizado/rotación, compras/cuentas por pagar, exportaciones y
+  reportes programados), validación en hardware real e impresión silenciosa. El backend de
   sincronización, el contrato v1, las ventas/cajas/devoluciones en `/app`, el equipo/PIN en
   `/app/team` y el POS `/pos` están documentados en `docs/sync-contract.md`.
+
+## Reportes (Tanda 5A)
+
+- Ruta `/app/reports` (`ReportController` + `App\Services\Reports\ReportService`), protegida con
+  `tenant.can:reports.view` (dueño/admin; cajero y almacén no tienen acceso). Página
+  `resources/js/pages/tenant/reports/index.tsx`.
+- Filtros por rango de fechas (`from`/`to`, por defecto el mes en curso) y sucursal (`branch_id`,
+  validada contra las sucursales del tenant). Los límites de fecha se interpretan en la zona horaria
+  del tenant y se convierten a UTC para consultar `sold_at`/`returned_at`.
+- **Ventas:** suma las ventas registradas (aceptadas y `needs_review`, con su conteo) y las notas de
+  crédito por fecha de devolución. `ventas netas = total de ventas − total de notas de crédito`.
+  Las propinas se muestran aparte y no forman parte de ventas netas ni de la utilidad.
+- **Utilidad:** `ventas netas sin impuestos = subtotal de ventas − subtotal de notas de crédito`;
+  `costo neto = Σ(cantidad vendida × unit_cost) − Σ(cantidad devuelta × unit_cost de la línea
+  original)`; `utilidad bruta = ventas netas sin impuestos − costo neto`. El `unit_cost` se guarda
+  como snapshot desde `products.cost` al procesar el push de la venta; los datos históricos previos
+  a la migración tienen costo 0 hasta que se vuelvan a vender. El margen se calcula sobre las ventas
+  netas sin impuestos.
+- **Productos:** top 10 por ingresos netos (subtotal sin impuestos menos devoluciones), con cantidad
+  vendida, devuelta, neta, costo neto y utilidad; se agrupan por `product_uuid` con snapshot de
+  nombre/SKU.
+- **Cajeros:** agrupa ventas y notas de crédito por `cashier_uuid`/snapshot de nombre; las ventas
+  sin cajero caen en “Sin cajero”. Muestra ventas, bruto, devoluciones, neto, propinas y ticket
+  promedio.
+- **Cajas:** lista las sesiones abiertas/cerradas del periodo con fondo, esperado (calculado en vivo
+  para sesiones abiertas), contado, diferencia y cajeros; resume sesiones, esperado total, contado,
+  diferencia total y cuántas tienen diferencia.
+- **Cobros por método:** cobros de `sale_payments` y reembolsos de `credit_notes.refund_method`
+  agrupados por método (`Efectivo`, `Tarjeta`, `Transferencia` y otros métodos presentes), con neto.
+- **Pendiente de reportes:** exportaciones CSV/Excel, reportes programados, inventario
+  valorizado/rotación, compras y cuentas por pagar. Los reportes son de solo lectura: no modifican
+  ventas, stock ni cajas.
 
 ## Catálogo
 
@@ -589,7 +629,7 @@ app/
   Console/Commands/         SendTrialEndingReminders
   Enums/                    SubscriptionStatus, SaleStatus, CashSessionStatus, MembershipRole, SupplierDocumentStatus, SupplierDocumentSource
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, Sale, CashSession, CreditNote, Team controllers
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, Sale, CashSession, CreditNote, Team, Report controllers
   Http/Controllers/Api/Pos/ PosAuthController (emparejamiento/me), SyncController (pull/push/cash-sessions), NumberingController (rangos)
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, EnsureTenantPermission, AuthenticatePosDevice, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request, Api/Pos/*
@@ -601,6 +641,7 @@ app/
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
   Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager, PosCashierResolver, PosDiscountPolicy
+  Services/Reports/         ReportService (ventas, utilidad, productos, cajeros, cajas, métodos de pago)
   Services/Sales/           CreditNoteManager
   Services/Purchasing/      PurchaseManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
@@ -618,7 +659,7 @@ database/migrations/        tenants, branches, warehouses, categories, taxes, pr
 resources/js/
   components/               UI compartida + tenant-sidebar + tenant/product-form + tenant/purchase-form + flash-messages
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents, pos-devices, ventas, cajas, devoluciones y equipo)
+  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents, pos-devices, ventas, cajas, devoluciones, reportes y equipo)
   pos/                      PWA POS (main.tsx, db.ts, sync.ts, cash.ts, cashier.ts, returns.ts, sales.ts, pricing.ts, componentes)
 resources/views/mail/       Plantillas de correo
 routes/
@@ -678,17 +719,18 @@ docker compose exec -T app php tests/e2e/prepare.php > tests/e2e/.state.json
 ```bash
 npm run test:e2e
 npx playwright test tests/e2e/specs/auth.spec.ts
-npx playwright test tests/e2e/specs/account.spec.ts
 npx playwright test tests/e2e/specs/workspace.spec.ts
+npx playwright test tests/e2e/specs/locations.spec.ts
 ```
 
-Specs actuales: `auth`, `central`, `account`, `settings`, `workspace` y `pos-sale` (se irán sumando
-por tanda).
+Specs actuales: `auth`, `central`, `account`, `settings`, `workspace`, `locations` y `pos-sale`
+(se irán sumando por tanda).
 
 `prepare.php` refresca el trial, el stock base, los PIN POS y los códigos de emparejamiento; vuelve a
 ejecutarlo antes de cada corrida completa (el token de recuperación de contraseña es de un solo uso).
 Playwright inicia sesión una vez por rol (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`)
-más `settings` (dueño del tenant `e2e-settings`) y guarda las sesiones en `tests/e2e/.auth/`. El estado (`tests/e2e/.state.json`), las sesiones y los
+más `settings` (dueño de `e2e-settings`) y `locations` (dueño de `e2e-locations`), y guarda las
+sesiones en `tests/e2e/.auth/`. El estado (`tests/e2e/.state.json`), las sesiones y los
 resultados (`test-results/`) están ignorados por git. Las pruebas de workspace/POS envían el header
 `X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS de subdominios. Las pruebas que
 descubren un bug se dejan fallando y se documentan en `docs/e2e-known-issues.md`. Playwright aún no
@@ -703,7 +745,7 @@ se ejecuta en CI.
 | 2 | En curso: workspace, sucursales/almacenes, catálogo (con importación CSV), inventario, compras (edición en borrador y deduplicación), lectura de facturas de proveedor (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A-1C) y sincronización POS 2A-2C; faltan catálogo maestro/variantes, validación real de facturas con credenciales y cierre de pendientes de Fases 3/4 |
 | 3 | POS online: carrito, pagos, tickets y ventas en espera hechos en `/pos`; faltan caja, devoluciones, descuentos con permiso, propina, roles/cajero y pruebas E2E en CI |
 | 4 | POS offline: PWA, IndexedDB, outbox/colas sin red, reintentos, storage persistente, actualización controlada, pantalla completa y prueba Playwright de red intermitente hechos; faltan hardware real, impresión silenciosa y bloqueo kiosco del sistema operativo |
-| 5 | Reportes, configuración por tienda, empleados/permisos y chat |
+| 5 | Reportes básicos (ventas, utilidad, productos, cajeros, cajas), configuración inicial y permisos hechos; faltan inventario valorizado/rotación, compras/CxP, exportaciones/programados y chat |
 | 6 | Endurecimiento, respaldos, monitoreo, migración del sistema anterior y beta |
 
 ## POS offline (decisión de arquitectura)

@@ -199,6 +199,7 @@ class TenantTeamManagementTest extends TestCase
         $this->actingAs($cashier)->get('/app/sales')->assertOk();
         $this->actingAs($cashier)->get('/app/credit-notes')->assertOk();
         $this->actingAs($cashier)->get('/app/cash-sessions')->assertOk();
+        $this->actingAs($cashier)->get('/app/reports')->assertForbidden();
         $this->actingAs($cashier)->get('/app/products/create')->assertForbidden();
         $this->actingAs($cashier)->post('/app/products', [])->assertForbidden();
         $this->actingAs($cashier)->get('/app/inventory')->assertForbidden();
@@ -225,6 +226,7 @@ class TenantTeamManagementTest extends TestCase
         $this->actingAs($warehouse)->get('/app/sales')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/credit-notes')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/cash-sessions')->assertForbidden();
+        $this->actingAs($warehouse)->get('/app/reports')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/team')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/pos-devices')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/locations')->assertForbidden();
@@ -239,6 +241,7 @@ class TenantTeamManagementTest extends TestCase
         $this->actingAs($admin)->get('/app/sales')->assertOk();
         $this->actingAs($admin)->get('/app/credit-notes')->assertOk();
         $this->actingAs($admin)->get('/app/cash-sessions')->assertOk();
+        $this->actingAs($admin)->get('/app/reports')->assertOk();
         $this->actingAs($admin)->get(route('tenant.settings.edit', $this->tenant))->assertOk();
 
         $platformAdmin = User::factory()->create(['is_platform_admin' => true]);
