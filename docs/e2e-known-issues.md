@@ -28,3 +28,11 @@ descripción clara del flujo y se documenta aquí para atacarlo en un cambio apa
 - **Comportamiento actual:** la página usa `AppLayout` (sin `FlashMessages`), así que el mensaje no se renderiza; solo aparece el aviso estático “Tu tienda está creada”.
 - **Test afectado:** `el registro valida slug y contraseña, crea la tienda y muestra el onboarding`.
 - **Estado:** abierto.
+
+### 3. El detalle de una venta por revisar deja la pantalla en blanco
+
+- **Módulo / spec:** `tests/e2e/specs/sales.spec.ts` — ventas por revisar.
+- **Comportamiento esperado:** `/app/sales/{id}` de una venta en estado `needs_review` muestra la cabecera, el aviso “Esta venta fue marcada para revisión”, la lista de motivos traducidos y el botón “Marcar como revisada” con confirmación.
+- **Comportamiento actual:** la página queda en blanco por un error de React: `Objects are not valid as a React child (found: object with keys {type, field, client, server})`. `SaleController@show` envía `review_reasons` como objetos crudos (los que guarda `SaleSyncService`: `type`, `field`, `client`, `server`, etc.) y `resources/js/pages/tenant/sales/show.tsx` los trata como strings (`reviewReasonLabel(reason)` devuelve el objeto). Además React avisa de claves duplicadas `[object Object]` en la lista de motivos. Afecta a cualquier venta con `review_reasons` no vacío, incluido el flujo de revisión desde el backoffice.
+- **Test afectado:** `muestra los motivos, pide confirmación y marca la venta como revisada` (se deja fallando intencionalmente).
+- **Estado:** abierto.

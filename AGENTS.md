@@ -433,7 +433,7 @@ fail with `Vite manifest not found`.
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
   `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers`, `purchases`,
-  `documents`, `posDevices`, `support`, `team` and `teamAdmin`, and
+  `documents`, `posDevices`, `support`, `team`, `teamAdmin`, `sales` and `salesCashier`, and
   stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
   tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
   product, POS device code, a one-use password reset token, a separate `e2e-settings` tenant +
@@ -453,9 +453,13 @@ fail with `Vite manifest not found`.
   one warehouse each) for POS terminal management specs, an `e2e-support` tenant + owner
   (support conversations/attachment files cleared each run) for support chat specs, and an
   `e2e-team` tenant + owner/admin baseline members plus an existing non-member user (extra
-  memberships deleted and baseline roles/PINs reset each run) for team specs.
+  memberships deleted and baseline roles/PINs reset each run) for team specs, and an `e2e-sales`
+  tenant + owner/cashier with two POS devices, two baseline products/stocks and two fixture sales
+  pushed through `SaleSyncService` (one accepted with discount/tip/payments and one
+  `needs_review` with totals/payment mismatches; sales, credit notes, ranges, devices and
+  products are cleared and recreated each run) for sales specs.
   Workspace/locations/catalog/
-  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/POS
+  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/POS
   specs
   send
   `X-Tenant` as a
@@ -480,7 +484,12 @@ fail with `Vite manifest not found`.
   adding new and existing users, duplicate member rejection, role changes, POS PIN setup/disabled
   state by role, delete confirmation, owner self/last-owner UI locks, adding/managing another
   owner, admin restrictions (no owner option, owners untouchable, non-owner CRUD), and
-  cashier/warehouse 403/sidebar hiding. The POS spec
+  cashier/warehouse 403/sidebar hiding. The sales spec (`specs/sales.spec.ts`) covers the history
+  table and review banner, filters by status/device/date, accepted-sale detail (discount, tip,
+  mixed payments, notes, return form with override methods), cashier access with original payment
+  methods and no review override, warehouse 403, and a `needs_review` detail/review flow that
+  intentionally fails and is tracked in `docs/e2e-known-issues.md` (#3: React receives
+  `review_reasons` objects instead of strings and renders a blank page). The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks

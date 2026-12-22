@@ -19,8 +19,11 @@ use App\Services\Billing\SubscriptionManager;
 use App\Services\Inventory\StockManager;
 use App\Services\Pos\CashSessionManager;
 use App\Services\Pos\PosDeviceManager;
+use App\Services\Pos\PosNumberingService;
+use App\Services\Pos\SaleSyncService;
 use App\Services\Purchasing\PurchaseManager;
 use App\Services\Tenancy\TenantProvisioner;
+use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -841,6 +844,204 @@ $teamTenant->memberships()->update([
     'pos_pin_set_at' => null,
 ]);
 
+$salesUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-sales@tiendaleva.test'],
+    [
+        'name' => 'Dueño Ventas E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$salesCashierUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-sales-cashier@tiendaleva.test'],
+    [
+        'name' => 'Cajera Ventas E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$salesTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-sales'],
+    [
+        'name' => 'Tienda Ventas E2E',
+        'domain' => 'e2e-sales.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($salesTenant);
+app(SubscriptionManager::class)->startTrial($salesTenant, $plan);
+
+$salesTenant->memberships()->updateOrCreate(
+    ['user_id' => $salesUser->id],
+    ['role' => 'owner'],
+);
+$salesCashierMembership = $salesTenant->memberships()->updateOrCreate(
+    ['user_id' => $salesCashierUser->id],
+    ['role' => 'cashier'],
+);
+
+$salesTenantContext = app(TenantContext::class);
+$salesPreviousTenant = $salesTenantContext->get();
+$salesTenantContext->set($salesTenant);
+
+DB::table('credit_note_items')->where('tenant_id', $salesTenant->id)->delete();
+DB::table('credit_notes')->where('tenant_id', $salesTenant->id)->delete();
+DB::table('cash_movements')->where('tenant_id', $salesTenant->id)->delete();
+DB::table('sales')->where('tenant_id', $salesTenant->id)->delete();
+$salesTenant->cashSessions()->delete();
+DB::table('pos_number_ranges')->where('tenant_id', $salesTenant->id)->delete();
+DB::table('pos_number_sequences')->where('tenant_id', $salesTenant->id)->delete();
+$salesTenant->posDevices()->get()->each->delete();
+$salesTenant->products()->get()->each->delete();
+
+$salesWarehouse = $salesTenant->warehouses()->where('is_default', true)->first()
+    ?? $salesTenant->warehouses()->orderBy('id')->firstOrFail();
+$salesBranch = $salesTenant->branches()->findOrFail($salesWarehouse->branch_id);
+
+$salesCategory = $salesTenant->categories()->updateOrCreate(
+    ['name' => 'Ventas E2E'],
+    ['is_active' => true],
+);
+$salesTax = $salesTenant->taxes()->updateOrCreate(
+    ['name' => 'IVA Ventas E2E'],
+    ['rate' => 16, 'is_included' => false, 'is_active' => true],
+);
+
+$salesProduct1 = $salesTenant->products()->create([
+    'name' => 'Producto Venta 1 E2E',
+    'sku' => 'VEN-001',
+    'category_id' => $salesCategory->id,
+    'tax_id' => $salesTax->id,
+    'unit' => 'unit',
+    'price' => 100,
+    'cost' => 60,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+
+$salesProduct2 = $salesTenant->products()->create([
+    'name' => 'Producto Venta 2 E2E',
+    'sku' => 'VEN-002',
+    'category_id' => $salesCategory->id,
+    'tax_id' => $salesTax->id,
+    'unit' => 'unit',
+    'price' => 50,
+    'cost' => 30,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+
+$salesStockManager = app(StockManager::class);
+$salesStockManager->recordInitial($salesProduct1, $salesWarehouse, 100, 60, $salesUser, 1);
+$salesStockManager->recordInitial($salesProduct2, $salesWarehouse, 50, 30, $salesUser, 2);
+
+$salesDeviceManager = app(PosDeviceManager::class);
+$salesDevice = $salesDeviceManager->create(
+    $salesTenant,
+    $salesBranch,
+    $salesWarehouse,
+    'Caja Ventas E2E',
+)['device'];
+$salesSecondDevice = $salesDeviceManager->create(
+    $salesTenant,
+    $salesBranch,
+    $salesWarehouse,
+    'Caja Ventas 2 E2E',
+)['device'];
+
+$salesRange = app(PosNumberingService::class)->claimRange($salesDevice, 'POS', 5);
+$salesSync = app(SaleSyncService::class);
+
+$salesRecentAt = now()->subDay()->setTime(12, 0);
+$salesOldAt = now()->subDays(8)->setTime(12, 0);
+
+$salesAcceptedResult = $salesSync->push($salesDevice, [[
+    'uuid' => (string) Str::uuid(),
+    'series' => 'POS',
+    'number' => $salesRange['start'],
+    'sold_at' => $salesRecentAt->toIso8601String(),
+    'notes' => 'Venta de mostrador con propina',
+    'cashier_uuid' => $salesCashierMembership->uuid,
+    'items' => [
+        [
+            'product_uuid' => $salesProduct1->uuid,
+            'quantity' => '2',
+            'unit_price' => '100.00',
+            'tax_rate' => '16.00',
+            'tax_included' => false,
+            'discount_type' => 'percent',
+            'discount_value' => '5',
+            'discount_reason' => 'Promoción mostrador',
+        ],
+        [
+            'product_uuid' => $salesProduct2->uuid,
+            'quantity' => '1',
+            'unit_price' => '50.00',
+            'tax_rate' => '16.00',
+            'tax_included' => false,
+        ],
+    ],
+    'tip_amount' => '15.00',
+    'payments' => [
+        ['method' => 'cash', 'amount' => '200.00'],
+        ['method' => 'card', 'amount' => '93.40', 'reference' => 'AUTH-VENTA-1'],
+    ],
+    'totals' => [
+        'subtotal' => '240.00',
+        'tax_total' => '38.40',
+        'total' => '278.40',
+    ],
+]]);
+
+if (($salesAcceptedResult['results'][0]['status'] ?? null) !== 'accepted') {
+    throw new RuntimeException('No se pudo preparar la venta aceptada: '.json_encode($salesAcceptedResult['results'][0] ?? $salesAcceptedResult, JSON_UNESCAPED_UNICODE));
+}
+
+$salesNeedsReviewResult = $salesSync->push($salesDevice, [[
+    'uuid' => (string) Str::uuid(),
+    'series' => 'POS',
+    'number' => $salesRange['start'] + 1,
+    'sold_at' => $salesOldAt->toIso8601String(),
+    'notes' => 'Venta con diferencias por revisar',
+    'cashier_uuid' => $salesCashierMembership->uuid,
+    'items' => [[
+        'product_uuid' => $salesProduct1->uuid,
+        'quantity' => '3',
+        'unit_price' => '100.00',
+        'tax_rate' => '16.00',
+        'tax_included' => false,
+    ]],
+    'payments' => [
+        ['method' => 'card', 'amount' => '100.00', 'reference' => 'AUTH-REVISAR'],
+    ],
+    'totals' => [
+        'subtotal' => '300.00',
+        'tax_total' => '50.00',
+        'total' => '400.00',
+    ],
+]]);
+
+if (($salesNeedsReviewResult['results'][0]['status'] ?? null) !== 'needs_review') {
+    throw new RuntimeException('No se pudo preparar la venta por revisar: '.json_encode($salesNeedsReviewResult['results'][0] ?? $salesNeedsReviewResult, JSON_UNESCAPED_UNICODE));
+}
+
+$salesAccepted = $salesTenant->sales()->where('series', 'POS')->where('number', $salesRange['start'])->firstOrFail();
+$salesNeedsReview = $salesTenant->sales()->where('series', 'POS')->where('number', $salesRange['start'] + 1)->firstOrFail();
+
+if ($salesPreviousTenant !== null) {
+    $salesTenantContext->set($salesPreviousTenant);
+} else {
+    $salesTenantContext->forget();
+}
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -1163,4 +1364,36 @@ echo json_encode([
     'teamTenantId' => $teamTenant->id,
     'teamTenantSlug' => $teamTenant->slug,
     'teamTenantName' => $teamTenant->name,
+    'salesUser' => [
+        'email' => $salesUser->email,
+        'name' => $salesUser->name,
+        'password' => $password,
+    ],
+    'salesCashierUser' => [
+        'email' => $salesCashierUser->email,
+        'name' => $salesCashierUser->name,
+        'password' => $password,
+    ],
+    'salesTenantId' => $salesTenant->id,
+    'salesTenantSlug' => $salesTenant->slug,
+    'salesTenantName' => $salesTenant->name,
+    'salesBranchId' => $salesBranch->id,
+    'salesBranchName' => $salesBranch->name,
+    'salesWarehouseId' => $salesWarehouse->id,
+    'salesWarehouseName' => $salesWarehouse->name,
+    'salesDeviceId' => $salesDevice->id,
+    'salesDeviceName' => $salesDevice->name,
+    'salesSecondDeviceId' => $salesSecondDevice->id,
+    'salesSecondDeviceName' => $salesSecondDevice->name,
+    'salesProduct1Name' => $salesProduct1->name,
+    'salesProduct1Sku' => $salesProduct1->sku,
+    'salesProduct2Name' => $salesProduct2->name,
+    'salesProduct2Sku' => $salesProduct2->sku,
+    'salesAcceptedId' => $salesAccepted->id,
+    'salesAcceptedFolio' => $salesAccepted->folio(),
+    'salesNeedsReviewId' => $salesNeedsReview->id,
+    'salesNeedsReviewFolio' => $salesNeedsReview->folio(),
+    'salesOldDate' => $salesOldAt->toDateString(),
+    'salesRecentDate' => $salesRecentAt->toDateString(),
+    'salesCashierName' => $salesCashierUser->name,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

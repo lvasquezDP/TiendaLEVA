@@ -220,6 +220,38 @@ export interface E2eState {
     teamTenantId: number;
     teamTenantSlug: string;
     teamTenantName: string;
+    salesUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    salesCashierUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    salesTenantId: number;
+    salesTenantSlug: string;
+    salesTenantName: string;
+    salesBranchId: number;
+    salesBranchName: string;
+    salesWarehouseId: number;
+    salesWarehouseName: string;
+    salesDeviceId: number;
+    salesDeviceName: string;
+    salesSecondDeviceId: number;
+    salesSecondDeviceName: string;
+    salesProduct1Name: string;
+    salesProduct1Sku: string;
+    salesProduct2Name: string;
+    salesProduct2Sku: string;
+    salesAcceptedId: number;
+    salesAcceptedFolio: string;
+    salesNeedsReviewId: number;
+    salesNeedsReviewFolio: string;
+    salesOldDate: string;
+    salesRecentDate: string;
+    salesCashierName: string;
 }
 
 function readStateText(file: string): string {
