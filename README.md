@@ -353,8 +353,11 @@ subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.p
     `ProcessBillingWebhook`, por lo que los reintentos son idempotentes.
   - Variables en `.env`: `BILLING_GRACE_DAYS=5`, `STRIPE_KEY`, `STRIPE_SECRET`,
     `STRIPE_WEBHOOK_SECRET`, `MERCADOPAGO_PUBLIC_KEY`, `MERCADOPAGO_ACCESS_TOKEN`,
-    `MERCADOPAGO_WEBHOOK_SECRET` (opcionales `*/BASE_URL` y `MERCADOPAGO_SANDBOX`). Las pruebas
-    usan `Http::fake` y no requieren credenciales reales.
+    `MERCADOPAGO_WEBHOOK_SECRET` (opcionales `*/BASE_URL`, `MERCADOPAGO_SANDBOX` y
+    `BILLING_CA_BUNDLE` para un bundle de certificados local en Windows). Las pruebas usan
+    `Http::fake` y no requieren credenciales reales. El gateway de Stripe soporta tanto los campos
+    de periodo en la raíz como la forma nueva de la API 2026 (`items.data[].current_period_*` e
+    invoices con `parent.subscription_details.subscription`).
 - **Dashboard central (`/dashboard`)**: cada tienda muestra su paquete (precio con IVA incluido),
   uso vs. límite de cada recurso y funciones. Solo el dueño (o un administrador de plataforma)
   puede iniciar checkout, abrir el portal de pagos o cancelar al final del periodo.

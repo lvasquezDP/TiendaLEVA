@@ -321,9 +321,17 @@ class MercadoPagoGateway implements BillingGateway
             throw new BillingException('MercadoPago no está configurado.');
         }
 
-        return Http::timeout(max(10, (int) config('billing.providers.mercadopago.timeout', 30)))
+        $request = Http::timeout(max(10, (int) config('billing.providers.mercadopago.timeout', 30)))
             ->acceptJson()
             ->withToken($token);
+
+        $caBundle = config('billing.ca_bundle');
+
+        if (is_string($caBundle) && trim($caBundle) !== '') {
+            $request = $request->withOptions(['verify' => trim($caBundle)]);
+        }
+
+        return $request;
     }
 
     private function accessToken(): string

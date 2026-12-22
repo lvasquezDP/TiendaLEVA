@@ -233,11 +233,13 @@ fail with `Vite manifest not found`.
 - Automatic billing: `BillingManager` chooses `StripeGateway` or `MercadoPagoGateway`
   (`BillingGateway`). Public signed webhooks live at `/webhooks/billing/{provider}` (CSRF exempt),
   store idempotently in `billing_webhook_events` unique `(provider, event_id)` and run through
-  `ProcessBillingWebhook`. Checkout/portal/cancel are owner-only (platform admin allowed) via
-  `TenantPolicy::manageBilling` on `/dashboard` (`BillingController`). Expired trials/failed
-  payments enter `past_due` for 5 days then suspend; cancel-at-period-end cancels at period end.
-  `billing:process-subscriptions` runs every 10 minutes via the scheduler. Prices are displayed with
-  IVA incluido; CFDI is deferred.
+  `ProcessBillingWebhook`. Stripe API 2026 period fields are read from `items.data[]` and invoices
+  resolve the subscription from `parent.subscription_details.subscription` (legacy shapes also
+  supported); an optional `BILLING_CA_BUNDLE` config points Guzzle to a local CA file on Windows.
+  Checkout/portal/cancel are owner-only (platform admin allowed) via `TenantPolicy::manageBilling`
+  on `/dashboard` (`BillingController`). Expired trials/failed payments enter `past_due` for 5 days
+  then suspend; cancel-at-period-end cancels at period end. `billing:process-subscriptions` runs
+  every 10 minutes via the scheduler. Prices are displayed with IVA incluido; CFDI is deferred.
 - Emails are queued through `App\Services\Billing\BillingNotifier` and the mailables in `app/Mail`
   (welcome, trial extended/ending, activated, payment received, payment failed/grace, cancelled,
   suspended). Keep the queue worker running (`composer dev` includes it); trial reminders run via

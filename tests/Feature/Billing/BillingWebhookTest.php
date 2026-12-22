@@ -203,6 +203,92 @@ class BillingWebhookTest extends TestCase
         $this->assertSame($periodEnd->timestamp, $tenant->fresh()->subscription->current_period_end?->timestamp);
     }
 
+    public function test_stripe_new_api_item_periods_and_invoice_parent_subscription_are_supported(): void
+    {
+        [$tenant, , $plan] = $this->tenantWithPlan();
+        $periodStart = now()->subMinute()->startOfSecond();
+        $periodEnd = now()->addMonth()->startOfSecond();
+
+        $this->postStripeWebhook([
+            'id' => 'evt_new_checkout_1',
+            'type' => 'checkout.session.completed',
+            'data' => [
+                'object' => [
+                    'customer' => 'cus_new',
+                    'subscription' => 'sub_new',
+                    'client_reference_id' => (string) $tenant->id,
+                    'metadata' => [
+                        'tenant_id' => (string) $tenant->id,
+                        'plan_id' => (string) $plan->id,
+                    ],
+                ],
+            ],
+        ])->assertOk();
+
+        $this->postStripeWebhook([
+            'id' => 'evt_new_sub_created_1',
+            'type' => 'customer.subscription.created',
+            'data' => [
+                'object' => [
+                    'id' => 'sub_new',
+                    'customer' => 'cus_new',
+                    'status' => 'active',
+                    'cancel_at_period_end' => false,
+                    'metadata' => [
+                        'tenant_id' => (string) $tenant->id,
+                        'plan_id' => (string) $plan->id,
+                    ],
+                    'items' => [
+                        'data' => [[
+                            'current_period_start' => $periodStart->timestamp,
+                            'current_period_end' => $periodEnd->timestamp,
+                        ]],
+                    ],
+                ],
+            ],
+        ])->assertOk();
+
+        $subscription = $tenant->fresh()->subscription;
+
+        $this->assertSame('active', $subscription->status->value);
+        $this->assertSame($periodStart->timestamp, $subscription->current_period_start?->timestamp);
+        $this->assertSame($periodEnd->timestamp, $subscription->current_period_end?->timestamp);
+        Mail::assertQueued(SubscriptionActivatedMail::class, 1);
+
+        Mail::fake();
+        $renewalStart = now()->startOfSecond();
+        $renewalEnd = $renewalStart->copy()->addMonth();
+
+        $this->postStripeWebhook([
+            'id' => 'evt_new_invoice_paid_1',
+            'type' => 'invoice.paid',
+            'data' => [
+                'object' => [
+                    'id' => 'in_new',
+                    'parent' => [
+                        'subscription_details' => [
+                            'subscription' => 'sub_new',
+                        ],
+                    ],
+                    'lines' => [
+                        'data' => [[
+                            'period' => [
+                                'start' => $renewalStart->timestamp,
+                                'end' => $renewalEnd->timestamp,
+                            ],
+                        ]],
+                    ],
+                ],
+            ],
+        ])->assertOk();
+
+        $renewed = $tenant->fresh()->subscription;
+
+        $this->assertSame('active', $renewed->status->value);
+        $this->assertSame($renewalEnd->timestamp, $renewed->current_period_end?->timestamp);
+        Mail::assertQueued(PaymentReceivedMail::class, 1);
+    }
+
     public function test_stripe_webhook_rejects_invalid_signatures_and_unknown_providers(): void
     {
         [$tenant] = $this->tenantWithPlan();

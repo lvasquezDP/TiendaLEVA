@@ -21,6 +21,10 @@ return [
 
     'grace_days' => (int) env('BILLING_GRACE_DAYS', 5),
 
+    // Ruta opcional a un bundle de certificados CA para cURL/Guzzle. En Windows
+    // con PHP sin curl.cainfo configurado, apunta a un cacert.pem local.
+    'ca_bundle' => env('BILLING_CA_BUNDLE') ?: null,
+
     'providers' => [
 
         'stripe' => [

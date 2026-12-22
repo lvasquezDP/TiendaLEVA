@@ -268,8 +268,9 @@ class StripeGateway implements BillingGateway
         );
 
         $status = strtolower((string) ($data['status'] ?? ''));
-        $periodStart = $this->timestamp($data['current_period_start'] ?? null) ?? $local->current_period_start ?? now();
-        $periodEnd = $this->timestamp($data['current_period_end'] ?? null) ?? $local->current_period_end ?? now()->addMonthNoOverflow();
+        [$stripeStart, $stripeEnd] = $this->subscriptionPeriod($data);
+        $periodStart = $stripeStart ?? $local->current_period_start ?? now();
+        $periodEnd = $stripeEnd ?? $local->current_period_end ?? now()->addMonthNoOverflow();
         $cancelAtEnd = (bool) ($data['cancel_at_period_end'] ?? false);
         $plan = $local->plan;
 
@@ -340,7 +341,7 @@ class StripeGateway implements BillingGateway
      */
     private function handleInvoicePaid(array $invoice, SubscriptionManager $subscriptions): void
     {
-        $subscriptionId = $this->normalizeId($invoice['subscription'] ?? data_get($invoice, 'subscription_details.subscription'));
+        $subscriptionId = $this->subscriptionIdFromInvoice($invoice);
 
         if ($subscriptionId === null) {
             return;
@@ -368,7 +369,7 @@ class StripeGateway implements BillingGateway
      */
     private function handleInvoiceFailed(array $invoice, SubscriptionManager $subscriptions): void
     {
-        $subscriptionId = $this->normalizeId($invoice['subscription'] ?? data_get($invoice, 'subscription_details.subscription'));
+        $subscriptionId = $this->subscriptionIdFromInvoice($invoice);
 
         if ($subscriptionId === null) {
             return;
@@ -379,6 +380,43 @@ class StripeGateway implements BillingGateway
         if ($local !== null) {
             $subscriptions->markPastDue($local, 'past_due');
         }
+    }
+
+    /**
+     * Stripe API 2026+ moved the subscription billing period to items.data[].
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{0: Carbon|null, 1: Carbon|null}
+     */
+    private function subscriptionPeriod(array $data): array
+    {
+        $start = $this->timestamp($data['current_period_start'] ?? null);
+        $end = $this->timestamp($data['current_period_end'] ?? null);
+        $items = $data['items']['data'] ?? null;
+
+        if (is_array($items)) {
+            foreach ($items as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+
+                $start ??= $this->timestamp($item['current_period_start'] ?? null);
+                $end ??= $this->timestamp($item['current_period_end'] ?? null);
+            }
+        }
+
+        return [$start, $end];
+    }
+
+    /**
+     * @param  array<string, mixed>  $invoice
+     */
+    private function subscriptionIdFromInvoice(array $invoice): ?string
+    {
+        return $this->normalizeId($invoice['subscription'] ?? null)
+            ?? $this->normalizeId(data_get($invoice, 'subscription_details.subscription'))
+            ?? $this->normalizeId(data_get($invoice, 'parent.subscription_details.subscription'))
+            ?? $this->normalizeId(data_get($invoice, 'lines.data.0.parent.subscription_item_details.subscription'));
     }
 
     /**
@@ -427,9 +465,17 @@ class StripeGateway implements BillingGateway
             throw new BillingException('Stripe no está configurado.');
         }
 
-        return Http::timeout(30)
+        $request = Http::timeout(30)
             ->acceptJson()
             ->withToken($secret);
+
+        $caBundle = config('billing.ca_bundle');
+
+        if (is_string($caBundle) && trim($caBundle) !== '') {
+            $request = $request->withOptions(['verify' => trim($caBundle)]);
+        }
+
+        return $request;
     }
 
     private function secret(): string
