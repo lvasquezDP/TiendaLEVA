@@ -7,7 +7,9 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 
 ## Estado actual
 
-**Fase 0 completada; Fase 1 con facturación manual (falta cobro automático); Fase 2 en curso
+**Fase 0 completada; Fase 1 con cobro automático de suscripciones vía Stripe o MercadoPago
+(seleccionable por `.env`) y paquetes administrables con precios IVA incluido, límites y funciones,
+además de activación manual; Fase 2 en curso
 (catálogo, inventario, compras, facturas de proveedor y backend de sincronización POS); Fases 3/4
 del POS operativas (ventas, caja, cajeros/PIN, devoluciones, descuentos/propina y endurecimiento
 offline de la Tanda 4C); reportes básicos/avanzados con exportación CSV/Excel, reportes
@@ -18,8 +20,9 @@ soporte en tiempo real con IA de primera línea y escalamiento humano hechos.**
 - Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,
   pero no es obligatoria).
 - Registro que crea usuario, tienda, prueba de 14 días y membresía de dueño.
-- Planes y suscripciones con estados y activación manual desde `/admin`.
-- Correos de bienvenida, cambios de suscripción y recordatorio de fin de prueba.
+- Paquetes/planes y suscripciones con límites, funciones, cobro automático con Stripe o MercadoPago
+  (o activación manual), portal de pagos, cancelación al final del periodo y 5 días de gracia.
+- Correos de bienvenida, pago recibido, pago fallido, cancelación y recordatorio de fin de prueba.
 - Configuración inicial de la tienda (nombre, moneda, zona horaria y pie de ticket). Las tiendas
   nuevas usan **MXN** y **America/Mexico_City** por defecto.
 - Fase 2 en curso: workspace de tienda, sucursal principal y almacén principal.
@@ -302,22 +305,67 @@ El slug se normaliza con `Str::slug`, se valida contra `config('tenancy.reserved
 único. Tras registrarse, el usuario va al dashboard central, donde ve sus tiendas y el enlace al
 subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.php`.
 
-## Planes y suscripciones
+## Paquetes y suscripciones
 
-- `plans`: catálogo editable en `/admin/plans` (nombre, slug, precio, moneda, periodicidad y activo).
+- `plans` (rebautizados **paquetes** en `/admin/plans`): nombre, slug, precio mensual con **IVA
+  incluido**, moneda, periodicidad mensual, `stripe_price_id`, límites numéricos (`max_employees`,
+  `max_pos_devices`, `max_warehouses`, `max_branches`, `max_products`, `max_suppliers`; `null` =
+  ilimitado, `0` = no permitido) y `features` JSON (`supplier_documents`, `advanced_reports`,
+  `scheduled_reports`, `support_chat`). Un `plans.features = null` legado equivale a todas las
+  funciones habilitadas; un arreglo vacío deshabilita todas.
 - `subscriptions`: una por tienda (`tenant_id` único). Estados en `App\Enums\SubscriptionStatus`:
-  `trialing`, `active`, `past_due`, `suspended`, `canceled`.
+  `trialing`, `active`, `past_due`, `suspended`, `canceled`. También guarda `billing_provider`
+  (`stripe`/`mercadopago`), `provider_customer_id`, `provider_subscription_id`, `provider_status`,
+  `cancel_at_period_end`, `grace_ends_at`, `last_payment_at`, `last_payment_failed_at` y
+  `canceled_at`.
 - Al registrarse se crea la suscripción en `trialing` con el plan por defecto
   (`BILLING_DEFAULT_PLAN_SLUG`, el seeder crea `basico`) y el trial de `BILLING_TRIAL_DAYS` (14).
-- `App\Services\Billing\SubscriptionManager` centraliza `startTrial`, `extendTrial`, `activate` y
-  `suspend`; no se modifica el estado a mano en los controladores.
-- En `/admin/tenants` hay acciones por fila:
-  - **Extender prueba**: agrega días desde el final actual (o desde hoy si ya venció).
-  - **Activar**: elige un plan y abre un periodo de un mes.
-  - **Suspender**: bloquea el acceso porque `ResolveTenant` solo resuelve tiendas activas.
-- `tenants.status` es el estado operativo; `subscriptions.status` es el estado de facturación.
-  `past_due` y `canceled` quedan listos para los webhooks de pago de la siguiente parte de la fase.
-- El plan del seeder tiene precio 0 como marcador: edítalo en `/admin/plans` antes de producción.
+- `App\Services\Billing\SubscriptionManager` centraliza `startTrial`, `extendTrial`, `activate`,
+  `suspend`, `attachProviderDetails`, `activateFromProvider`, `renewFromProvider`, `markPastDue`,
+  `markCancelAtPeriodEnd`, `markCanceled` y `processScheduledBilling`; no se modifica el estado a
+  mano en los controladores.
+- **Límites de paquete**: `App\Services\Billing\PlanAccess` expone límites, funciones y resumen de
+  uso. Se aplican al crear empleados (`TeamManager`, el dueño no cuenta), terminales POS
+  (`PosDeviceManager`), sucursales/almacenes (`LocationController`), productos
+  (`ProductController`), proveedores (`SupplierController`), productos nuevos por CSV
+  (`CatalogImportService`) y productos creados desde facturas (`SupplierDocumentManager`). Bajar de
+  límite nunca borra datos existentes: solo bloquea nuevas creaciones; editar/actualizar sigue
+  permitido. Un `PlanLimitException` responde 422 JSON o redirige con flash de error.
+- **Funciones de paquete**: el middleware `tenant.feature:<feature>` (alias `tenant.feature`)
+  bloquea con 403 `supplier_documents` (rutas de facturas), `advanced_reports` (exportaciones y
+  secciones avanzadas de reportes), `scheduled_reports` (rutas y envío programado) y `support_chat`
+  (rutas de soporte). Los administradores de plataforma conservan acceso para soporte; el sidebar,
+  accesos rápidos y el dashboard reciben `tenantFeatures`/`features` para ocultar lo no incluido.
+- En `/admin/tenants` siguen disponibles las acciones manuales por fila: **Extender prueba**,
+  **Activar** con un plan y **Suspender**. `tenants.status` es el estado operativo;
+  `subscriptions.status` es el estado de facturación.
+- **Cobro automático**: `BILLING_GATEWAY=manual|stripe|mercadopago` (por defecto `manual`).
+  `App\Services\Billing\BillingManager` elige el driver (`StripeGateway` o
+  `MercadoPagoGateway`, implementaciones de `BillingGateway`).
+  - Stripe: Checkout Session en modo `subscription`, portal de facturación, cancelación al final
+    del periodo y webhooks `checkout.session.completed`, `customer.subscription.*`, `invoice.paid`
+    e `invoice.payment_failed` (firma `Stripe-Signature` HMAC con tolerancia).
+  - MercadoPago: `preapproval` recurrente mensual, cancelación (`PUT /preapproval/{id}`) y webhook
+    con verificación `x-signature` + consulta a `preapproval`/`authorized_payments`.
+  - Webhooks públicos en `POST /webhooks/billing/stripe` y
+    `POST /webhooks/billing/mercadopago` (CSRF exento, firma obligatoria). Se guardan en
+    `billing_webhook_events` con índice único `(provider, event_id)` y se procesan mediante el job
+    `ProcessBillingWebhook`, por lo que los reintentos son idempotentes.
+  - Variables en `.env`: `BILLING_GRACE_DAYS=5`, `STRIPE_KEY`, `STRIPE_SECRET`,
+    `STRIPE_WEBHOOK_SECRET`, `MERCADOPAGO_PUBLIC_KEY`, `MERCADOPAGO_ACCESS_TOKEN`,
+    `MERCADOPAGO_WEBHOOK_SECRET` (opcionales `*/BASE_URL` y `MERCADOPAGO_SANDBOX`). Las pruebas
+    usan `Http::fake` y no requieren credenciales reales.
+- **Dashboard central (`/dashboard`)**: cada tienda muestra su paquete (precio con IVA incluido),
+  uso vs. límite de cada recurso y funciones. Solo el dueño (o un administrador de plataforma)
+  puede iniciar checkout, abrir el portal de pagos o cancelar al final del periodo.
+- **Gracia y suspensión**: al vencer la prueba o fallar un cobro, la suscripción pasa a `past_due`
+  con `grace_ends_at = vencimiento + BILLING_GRACE_DAYS` (5 por defecto); el scheduler
+  (`billing:process-subscriptions`, cada 10 minutos) suspende la tienda al expirar la gracia o
+  cuando termina un periodo marcado con `cancel_at_period_end`. Un pago exitoso reactiva la tienda
+  y limpia la gracia.
+- El plan del seeder tiene precio 0 como marcador: edítalo en `/admin/plans` (paquetes) antes de
+  producción. CFDI/PAC queda para un sistema de facturación fiscal separado; los precios se manejan
+  con IVA incluido.
 
 ## Correos
 
@@ -325,8 +373,9 @@ Los correos se encolan (`ShouldQueue`) y se envían con el worker de colas:
 
 - **Bienvenida** al registrarse, con la URL de la tienda, el plan y el fin de la prueba.
 - **Prueba extendida**, **suscripción activada** y **tienda suspendida** desde las acciones de
-  `/admin/tenants`.
-- **Recordatorio de fin de prueba** a los dueños cuando faltan 3 días o menos.
+  `/admin/tenants` y de los webhooks.
+- **Pago recibido** en renovaciones, **pago fallido** (con los días de gracia), **cancelación** y
+  **recordatorio de fin de prueba** a los dueños cuando faltan 3 días o menos.
 - **Reportes programados** con los adjuntos CSV/Excel configurados por cada tienda.
 
 El recordatorio se programa a diario a las 09:00 y los reportes programados se revisan cada minuto;
@@ -711,20 +760,20 @@ La base técnica para el POS offline quedó documentada en
 
 ```
 app/
-  Console/Commands/         SendTrialEndingReminders, SendScheduledReports
+  Console/Commands/         SendTrialEndingReminders, SendScheduledReports, ProcessBillingSubscriptions
   Enums/                    SubscriptionStatus, SaleStatus, CashSessionStatus, MembershipRole, SupplierDocumentStatus, SupplierDocumentSource
   Filament/                 Panel de plataforma + página SupportInbox (`/admin/soporte`)
   Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, PurchasePayment, Sale, CashSession, CreditNote, Team, Report, ReportSchedule, Support controllers
-  Http/Controllers/         SupportAttachmentController (descarga/preview privada de adjuntos de soporte)
+  Http/Controllers/         BillingController, BillingWebhookController, DashboardController, SupportAttachmentController (descarga/preview privada de adjuntos de soporte)
   Http/Controllers/Api/Pos/ PosAuthController (emparejamiento/me), SyncController (pull/push/cash-sessions), NumberingController (rangos)
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, EnsureTenantPermission, AuthenticatePosDevice, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request, Api/Pos/*
-  Jobs/                     ProcessSupplierDocument, GenerateSupportAiReply
-  Mail/                     Correos transaccionales y ScheduledReportMail
+  Jobs/                     ProcessSupplierDocument, GenerateSupportAiReply, ProcessBillingWebhook
+  Mail/                     Correos transaccionales, PaymentFailedMail, PaymentReceivedMail, SubscriptionCanceledMail y ScheduledReportMail
   Models/Concerns/          BelongsToTenant, Syncable
   Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PurchasePayment, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, CashMovement, CreditNote, CreditNoteItem, SyncTombstone, ReportSchedule, ReportScheduleRun, SupportConversation, SupportMessage, SupportAttachment, SupportConversationRead
   Policies/                 TenantPolicy
-  Services/Billing/         SubscriptionManager, BillingNotifier
+  Services/Billing/         SubscriptionManager, BillingNotifier, BillingManager, PlanAccess, StripeGateway, MercadoPagoGateway, Contracts/BillingGateway
   Services/Inventory/       StockManager
   Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager, PosCashierResolver, PosDiscountPolicy
   Services/Reports/         ReportService (ventas, utilidad, productos, cajeros, cajas, métodos de pago, inventario, compras/pagos), exportadores CSV/Excel (SpreadsheetML) y ReportScheduleManager/ReportScheduleService
@@ -829,12 +878,13 @@ npx playwright test tests/e2e/specs/sales.spec.ts
 npx playwright test tests/e2e/specs/returns.spec.ts
 npx playwright test tests/e2e/specs/cash-sessions.spec.ts
 npx playwright test tests/e2e/specs/reports.spec.ts
+npx playwright test tests/e2e/specs/report-schedules.spec.ts
 ```
 
 Specs actuales: `auth`, `central`, `account`, `settings`, `workspace`, `locations`, `categories`,
 `taxes`, `products`, `products-import`, `inventory`, `suppliers`, `purchases`, `supplier-documents`,
-`pos-devices`, `support`, `team`, `sales`, `returns`, `cash-sessions`, `reports` y `pos-sale` (se
-irán sumando por tanda).
+`pos-devices`, `support`, `team`, `sales`, `returns`, `cash-sessions`, `reports`,
+`report-schedules` y `pos-sale` (se irán sumando por tanda).
 
 `prepare.php` refresca el trial, el stock base, los PIN POS y los códigos de emparejamiento; vuelve a
 ejecutarlo antes de cada corrida completa (el token de recuperación de contraseña es de un solo uso).
@@ -847,13 +897,14 @@ más `settings` (dueño de `e2e-settings`), `locations` (dueño de `e2e-location
 (administrador de `e2e-team`), `sales` (dueño de `e2e-sales`), `salesCashier` (cajera de
 `e2e-sales`), `returns` (dueño de `e2e-returns`), `returnsCashier` (cajera de `e2e-returns`),
 `cashSessions` (dueño de `e2e-cash-sessions`), `cashSessionsCashier` (cajera de
-`e2e-cash-sessions`) y `reports` (dueño de `e2e-reports`), y
+`e2e-cash-sessions`), `reports` (dueño de `e2e-reports`) y `reportSchedules` (dueño de
+`e2e-report-schedules`), y
 guarda las sesiones en
 `tests/e2e/.auth/`. El estado
 (`tests/e2e/.state.json`), las sesiones y los
 resultados (`test-results/`) están ignorados por git. Las pruebas de workspace/POS/facturas de
-proveedor/terminales POS/soporte de tienda/equipo/ventas/devoluciones/cajas/reportes envían el
-header
+proveedor/terminales POS/soporte de tienda/equipo/ventas/devoluciones/cajas/reportes/reportes
+programados envían el header
 `X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS de subdominios. Las pruebas que
 descubren un bug se dejan fallando y se documentan en `docs/e2e-known-issues.md`. Playwright aún no
 se ejecuta en CI.
@@ -863,7 +914,7 @@ se ejecuta en CI.
 | Fase | Contenido |
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
-| 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
+| 1 | Registro/onboarding y facturación automática (hecho: usuario + tienda + trial + dueño + paquetes con límites/funciones y precios IVA incluido + Stripe/MercadoPago/webhooks + gracia de 5 días + portal/cancelación + correos + configuración inicial); pendiente facturación fiscal CFDI/PAC y credenciales reales de producción |
 | 2 | En curso: workspace, sucursales/almacenes, catálogo (con importación CSV), inventario, compras (edición en borrador y deduplicación), lectura de facturas de proveedor (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A-1C) y sincronización POS 2A-2C; faltan catálogo maestro/variantes, validación real de facturas con credenciales y cierre de pendientes de Fases 3/4 |
 | 3 | POS online: carrito, pagos, tickets y ventas en espera hechos en `/pos`; faltan caja, devoluciones, descuentos con permiso, propina, roles/cajero y pruebas E2E en CI |
 | 4 | POS offline: PWA, IndexedDB, outbox/colas sin red, reintentos, storage persistente, actualización controlada, pantalla completa y prueba Playwright de red intermitente hechos; faltan hardware real, impresión silenciosa y bloqueo kiosco del sistema operativo |

@@ -34,6 +34,11 @@ const sessions: Array<{ key: string; email: string; password: string }> = [
         password: state.cashSessionsCashierUser.password,
     },
     { key: 'reports', email: state.reportsUser.email, password: state.reportsUser.password },
+    {
+        key: 'reportSchedules',
+        email: state.reportSchedulesUser.email,
+        password: state.reportSchedulesUser.password,
+    },
 ];
 
 for (const session of sessions) {

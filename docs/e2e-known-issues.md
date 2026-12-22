@@ -46,3 +46,11 @@ Las incidencias 1 a 4 ya están corregidas; se conservan como referencia del flu
 - **Comportamiento actual:** `CreditNoteController@index` y `CreditNoteController@show` hacen eager loading de la relación `cashier` con `cashier:id,name`, pero `CreditNote::cashier()` es una relación `belongsTo(Membership::class)` y `memberships` no tiene columna `name`. En cuanto existe una nota, `/app/credit-notes` y `/app/credit-notes/{id}` devuelven 500 con `SQLSTATE[42S22]: Column not found: 1054 Unknown column 'name' in 'SELECT' ... from memberships`. La devolución sí se persiste (nota y reposición de stock), pero el formulario queda con la petición colgada/`nprogress-busy` sin redirigir. La lista vacía sí carga porque no ejecuta el eager load.
 - **Test afectado:** `registra una devolución parcial con método distinto al original, muestra la nota y repone stock` (se deja fallando intencionalmente).
 - **Estado:** corregido (se eliminó el eager load inválido de `cashier:id,name`; se usan los snapshots de la nota).
+
+### 5. Validación personalizada de reportes programados muestra `validation.required`
+
+- **Módulo / spec:** `tests/e2e/specs/report-schedules.spec.ts` — reportes programados.
+- **Comportamiento esperado:** al elegir “Personalizado” sin marcar secciones y guardar, se muestra el mensaje `Selecciona al menos una sección para el reporte personalizado.`
+- **Comportamiento actual:** el formulario muestra literalmente `validation.required`. `SaveReportScheduleRequest` define `sections.required_if` y `sections.min`, pero al enviar `sections: []` con `content_mode=custom` la regla `required` falla y no hay mensaje `sections.required` ni archivos de traducción de validación en `lang/`, por lo que se renderiza la clave cruda (misma causa de fondo que la incidencia #1).
+- **Test afectado:** `valida que el reporte personalizado requiera al menos una sección` (se deja fallando intencionalmente).
+- **Estado:** abierto.

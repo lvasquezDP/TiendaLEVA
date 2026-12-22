@@ -348,6 +348,19 @@ export interface E2eState {
     reportsToDate: string;
     reportsOwnerName: string;
     reportsCashierName: string;
+    reportSchedulesUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    reportSchedulesTenantId: number;
+    reportSchedulesTenantSlug: string;
+    reportSchedulesTenantName: string;
+    reportSchedulesBranch1Id: number;
+    reportSchedulesBranch1Name: string;
+    reportSchedulesBranch2Id: number;
+    reportSchedulesBranch2Name: string;
+    reportSchedulesOwnerEmail: string;
 }
 
 function readStateText(file: string): string {

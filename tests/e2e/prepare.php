@@ -1774,6 +1774,45 @@ if ($reportsPreviousTenant !== null) {
     $reportsContext->forget();
 }
 
+$reportSchedulesUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-report-schedules@tiendaleva.test'],
+    [
+        'name' => 'Dueño Programados E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$reportSchedulesTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-report-schedules'],
+    [
+        'name' => 'Tienda Programados E2E',
+        'domain' => 'e2e-report-schedules.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($reportSchedulesTenant);
+app(SubscriptionManager::class)->startTrial($reportSchedulesTenant, $plan);
+
+$reportSchedulesTenant->memberships()->updateOrCreate(
+    ['user_id' => $reportSchedulesUser->id],
+    ['role' => 'owner'],
+);
+
+$reportSchedulesBranch1 = $reportSchedulesTenant->branches()->orderBy('id')->firstOrFail();
+$reportSchedulesBranch2 = $reportSchedulesTenant->branches()->updateOrCreate(
+    ['name' => 'Sucursal Programados 2'],
+    ['is_active' => true],
+);
+
+DB::table('report_schedule_runs')->where('tenant_id', $reportSchedulesTenant->id)->delete();
+DB::table('report_schedules')->where('tenant_id', $reportSchedulesTenant->id)->delete();
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -2224,4 +2263,17 @@ echo json_encode([
     'reportsToDate' => $reportsToDate,
     'reportsOwnerName' => $reportsUser->name,
     'reportsCashierName' => $reportsCashierUser->name,
+    'reportSchedulesUser' => [
+        'email' => $reportSchedulesUser->email,
+        'name' => $reportSchedulesUser->name,
+        'password' => $password,
+    ],
+    'reportSchedulesTenantId' => $reportSchedulesTenant->id,
+    'reportSchedulesTenantSlug' => $reportSchedulesTenant->slug,
+    'reportSchedulesTenantName' => $reportSchedulesTenant->name,
+    'reportSchedulesBranch1Id' => $reportSchedulesBranch1->id,
+    'reportSchedulesBranch1Name' => $reportSchedulesBranch1->name,
+    'reportSchedulesBranch2Id' => $reportSchedulesBranch2->id,
+    'reportSchedulesBranch2Name' => $reportSchedulesBranch2->name,
+    'reportSchedulesOwnerEmail' => $reportSchedulesUser->email,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

@@ -2,8 +2,9 @@
 
 TiendaLEVA is a multi-tenant POS SaaS in early build-out. **Phase 0 plus Phase 1 onboarding
 exists**: auth, tenant foundation, Filament admin, Reverb, `/register` creating a user + store +
-14-day trial + owner membership, plans/subscriptions with manual billing actions, transactional
-emails, and initial store settings. **Phase 2 has started**: branches/warehouses, automatic default
+14-day trial + owner membership, packages/subscriptions with manual and automatic billing (Stripe
+or MercadoPago via `BILLING_GATEWAY`), plan limits/features, transactional emails, and initial store
+settings. **Phase 2 has started**: branches/warehouses, automatic default
 provisioning, a tenant workspace under `/app`, a catalog (categories, taxes, products with
 SKU/barcode and initial stock), inventory (adjustments, transfers, low-stock alerts, movement
 history), and suppliers/purchases (draft, receive into stock, cancel). Supplier invoice reading
@@ -22,8 +23,10 @@ controlled PWA updates, queue maintenance and intermittent-network E2E), basic r
 sales, profit, products, cashiers, cash sessions), manual cash movements (withdrawals, deposits,
 adjustments), advanced reports (inventory valuation/estimated rotation, purchases/suppliers with
 real payments/AP, CSV and Excel exports), scheduled reports by email, supplier payments, and
-real-time support chat (AI first line with human escalation) are done. Remaining:
-real-document supplier invoice validation/credentials, automatic billing with webhooks.
+real-time support chat (AI first line with human escalation), supplier payments, and automatic
+billing/paquetes (Stripe + MercadoPago, webhooks, 5-day grace, limits/features) are done.
+Remaining: real-document supplier invoice validation/credentials, production billing credentials,
+and CFDI/PAC fiscal invoicing (deferred).
 `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
@@ -209,15 +212,38 @@ fail with `Vite manifest not found`.
   user, the tenant and the `owner` membership, then calls `SubscriptionManager::startTrial()`. Slugs
   are normalized in the request and validated against `config('tenancy.reserved_slugs')`.
 - Billing lives in `App\Services\Billing\SubscriptionManager` (`startTrial`, `extendTrial`,
-  `activate`, `suspend`). Use it instead of mutating tenant/subscription status ad hoc.
-- Plans are managed in `/admin/plans`. `/admin/tenants` row actions are the manual activation surface
-  (extend trial, activate with a plan, suspend); they are covered by Livewire tests.
+  `activate`, `suspend`, `attachProviderDetails`, `activateFromProvider`, `renewFromProvider`,
+  `markPastDue`, `markCancelAtPeriodEnd`, `markCanceled`, `processScheduledBilling`). Use it
+  instead of mutating tenant/subscription status ad hoc.
+- Packages (`plans` table, labeled paquetes in `/admin/plans`) carry monthly price with **IVA
+  incluido**, `stripe_price_id`, numeric limits (`max_employees`, `max_pos_devices`, `max_warehouses`,
+  `max_branches`, `max_products`, `max_suppliers`; null unlimited, 0 not allowed) and `features`
+  JSON (`supplier_documents`, `advanced_reports`, `scheduled_reports`, `support_chat`; null legacy
+  = all enabled, [] = none). Downgrades never delete data; only new creations are blocked.
+- Enforce limits centrally via `PlanAccess::ensureWithinLimit` (TeamManager, PosDeviceManager,
+  location/product/supplier controllers, CatalogImportService new rows, SupplierDocumentManager
+  product creation). Feature-gated routes use `tenant.feature:<feature>` (platform admin bypasses).
+  Frontend uses shared `tenantFeatures`/`useTenantFeatures()` and report `advancedEnabled`.
+- `/admin/tenants` row actions remain the manual activation surface (extend trial, activate with a
+  plan, suspend); covered by Livewire tests.
 - `tenants.status` is operational (suspension blocks tenant resolution); `subscriptions.status` is
-  billing. `trial_days` and the default plan slug come from `config/billing.php` (`BILLING_*`).
-- Emails are queued through `App\Services\Billing\BillingNotifier` and the mailables in `app/Mail`.
-  Keep the queue worker running (`composer dev` includes it); trial reminders run via the scheduler
-  or `php artisan tenants:send-trial-reminders`, and scheduled reports every minute via
-  `php artisan reports:send-scheduled`.
+  billing (`trialing`, `active`, `past_due`, `suspended`, `canceled`). `trial_days`,
+  `BILLING_GATEWAY=manual|stripe|mercadopago`, `BILLING_GRACE_DAYS=5` and provider credentials live
+  in `config/billing.php`/`.env` (`STRIPE_*`, `MERCADOPAGO_*`).
+- Automatic billing: `BillingManager` chooses `StripeGateway` or `MercadoPagoGateway`
+  (`BillingGateway`). Public signed webhooks live at `/webhooks/billing/{provider}` (CSRF exempt),
+  store idempotently in `billing_webhook_events` unique `(provider, event_id)` and run through
+  `ProcessBillingWebhook`. Checkout/portal/cancel are owner-only (platform admin allowed) via
+  `TenantPolicy::manageBilling` on `/dashboard` (`BillingController`). Expired trials/failed
+  payments enter `past_due` for 5 days then suspend; cancel-at-period-end cancels at period end.
+  `billing:process-subscriptions` runs every 10 minutes via the scheduler. Prices are displayed with
+  IVA incluido; CFDI is deferred.
+- Emails are queued through `App\Services\Billing\BillingNotifier` and the mailables in `app/Mail`
+  (welcome, trial extended/ending, activated, payment received, payment failed/grace, cancelled,
+  suspended). Keep the queue worker running (`composer dev` includes it); trial reminders run via
+  the scheduler or `php artisan tenants:send-trial-reminders`, scheduled reports every minute via
+  `php artisan reports:send-scheduled`, and billing lifecycle via `php artisan
+  billing:process-subscriptions`.
 - Store settings use `App\Http\Requests\Settings\UpdateTenantSettingsRequest` and `TenantPolicy`
   (owner/admin only; platform admin allowed). The receipt footer lives in `tenant_settings` key
   `receipt.footer`; don't write tenant settings ad hoc.
@@ -434,7 +460,7 @@ fail with `Vite manifest not found`.
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
   `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers`, `purchases`,
   `documents`, `posDevices`, `support`, `team`, `teamAdmin`, `sales`, `salesCashier`, `returns`,
-  `returnsCashier`, `cashSessions`, `cashSessionsCashier` and `reports`, and
+  `returnsCashier`, `cashSessions`, `cashSessionsCashier`, `reports` and `reportSchedules`, and
   stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
   tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
   product, POS device code, a one-use password reset token, a separate `e2e-settings` tenant +
@@ -469,9 +495,11 @@ fail with `Vite manifest not found`.
   two products/stocks (one low stock), two devices, a closed/open cash session, three fixture
   sales with discount/tip/mixed payments, a cash return, received/draft/canceled purchases from
   two suppliers and a purchase payment (all cleared and recreated each run; publishes fixture
-  date range/branch ids) for reports specs.
+  date range/branch ids) for reports specs, and an `e2e-report-schedules` tenant + owner with two
+  branches and no schedules/runs at start (schedules/runs cleared each run) for scheduled-report
+  specs.
   Workspace/locations/catalog/
-  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/returns/cash-sessions/reports/POS
+  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/returns/cash-sessions/reports/report-schedules/POS
   specs
   send
   `X-Tenant` as a
@@ -499,14 +527,14 @@ fail with `Vite manifest not found`.
   cashier/warehouse 403/sidebar hiding. The sales spec (`specs/sales.spec.ts`) covers the history
   table and review banner, filters by status/device/date, accepted-sale detail (discount, tip,
   mixed payments, notes, return form with override methods), cashier access with original payment
-  methods and no review override, warehouse 403, and a `needs_review` detail/review flow that
-  intentionally fails and is tracked in `docs/e2e-known-issues.md` (#3: React receives
-  `review_reasons` objects instead of strings and renders a blank page). The returns spec
+  methods and no review override, warehouse 403, and a `needs_review` detail/review flow
+  (fixed known issue #3: React receives `review_reasons` objects and `reviewReasonLabel` now
+  supports structured objects). The returns spec
   (`specs/returns.spec.ts`) covers browser max-quantity validation without creating a credit
   note, the empty credit-notes list, original-method restriction for cashiers vs owner override
-  methods, warehouse 403/sidebar hiding, and a full owner partial-return flow that intentionally
-  fails and is tracked in `docs/e2e-known-issues.md` (#4: credit-notes index/show eager-load
-  `cashier:id,name` on a membership relation without `name`, returning 500). The cash-sessions spec
+  methods, warehouse 403/sidebar hiding, and a full owner partial-return flow (fixed known issue
+  #4: credit-note index/show no longer eager-load the invalid `cashier:id,name` membership
+  relation). The cash-sessions spec
   (`specs/cash-sessions.spec.ts`) covers the session history with open/closed rows, expected/
   counted/difference amounts and opened/closed-by names, filters by status/device/date, closed
   session detail (audit cards, notes, four movement types and their signed effects, linked sale),
@@ -516,7 +544,13 @@ fail with `Vite manifest not found`.
   low stock/rotation, purchases/payables, supplier totals and supplier payments; branch and date
   range filters plus reset and empty-period messages; CSV/XLS export links with BOM, content
   headers, filenames and filtered data (plus 404 for unknown section/format); cashier/warehouse
-  403 and sidebar hiding. The POS spec
+  403 and sidebar hiding. The report-schedules spec (`specs/report-schedules.spec.ts`) covers
+  empty state, frequency-dependent fields, recipient chip validation/removal, required name and
+  recipient rules, creating monthly custom schedules with branch/sections/formats, editing
+  frequency/recipients/branch/content/formats, test-send confirmation/queue run history,
+  delete confirmation, and cashier/warehouse 403; the custom-sections validation test fails
+  intentionally and is tracked in `docs/e2e-known-issues.md` (#5: `validation.required` raw key
+  missing `sections.required` message/translations). The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks
