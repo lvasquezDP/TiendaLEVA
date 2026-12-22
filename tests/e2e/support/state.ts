@@ -64,6 +64,28 @@ export interface E2eState {
     locationsTenantName: string;
     locationsBranchName: string;
     locationsWarehouseName: string;
+    catalogUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    catalogTenantId: number;
+    catalogTenantSlug: string;
+    catalogTenantName: string;
+    productsUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    productsTenantId: number;
+    productsTenantSlug: string;
+    productsTenantName: string;
+    productsCategoryId: number;
+    productsCategoryName: string;
+    productsTaxId: number;
+    productsTaxName: string;
+    productsWarehouseId: number;
+    productsWarehouseName: string;
 }
 
 function readStateText(file: string): string {

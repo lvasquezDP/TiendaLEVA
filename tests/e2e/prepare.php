@@ -204,6 +204,84 @@ $locationsTenant->warehouses()->updateOrCreate(
     ['code' => null, 'is_default' => true],
 );
 
+$catalogUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-catalog@tiendaleva.test'],
+    [
+        'name' => 'Usuario Catálogo E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$catalogTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-catalog'],
+    [
+        'name' => 'Tienda Catálogo E2E',
+        'domain' => 'e2e-catalog.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($catalogTenant);
+app(SubscriptionManager::class)->startTrial($catalogTenant, $plan);
+
+$catalogTenant->memberships()->updateOrCreate(
+    ['user_id' => $catalogUser->id],
+    ['role' => 'owner'],
+);
+
+$catalogTenant->categories()->get()->each->delete();
+$catalogTenant->taxes()->get()->each->delete();
+
+$productsUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-products@tiendaleva.test'],
+    [
+        'name' => 'Usuario Productos E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$productsTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-products'],
+    [
+        'name' => 'Tienda Productos E2E',
+        'domain' => 'e2e-products.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($productsTenant);
+app(SubscriptionManager::class)->startTrial($productsTenant, $plan);
+
+$productsTenant->memberships()->updateOrCreate(
+    ['user_id' => $productsUser->id],
+    ['role' => 'owner'],
+);
+
+$productsTenant->products()->get()->each->delete();
+
+$productsCategory = $productsTenant->categories()->updateOrCreate(
+    ['name' => 'Bebidas Productos E2E'],
+    ['is_active' => true],
+);
+
+$productsTax = $productsTenant->taxes()->updateOrCreate(
+    ['name' => 'IVA Productos E2E'],
+    ['rate' => 16, 'is_included' => false, 'is_active' => true],
+);
+
+$productsWarehouse = $productsTenant->warehouses()->where('is_default', true)->first()
+    ?? $productsTenant->warehouses()->orderBy('id')->firstOrFail();
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -370,4 +448,26 @@ echo json_encode([
     'locationsTenantName' => $locationsTenant->name,
     'locationsBranchName' => $locationsBranch->name,
     'locationsWarehouseName' => 'Almacén principal',
+    'catalogUser' => [
+        'email' => $catalogUser->email,
+        'name' => $catalogUser->name,
+        'password' => $password,
+    ],
+    'catalogTenantId' => $catalogTenant->id,
+    'catalogTenantSlug' => $catalogTenant->slug,
+    'catalogTenantName' => $catalogTenant->name,
+    'productsUser' => [
+        'email' => $productsUser->email,
+        'name' => $productsUser->name,
+        'password' => $password,
+    ],
+    'productsTenantId' => $productsTenant->id,
+    'productsTenantSlug' => $productsTenant->slug,
+    'productsTenantName' => $productsTenant->name,
+    'productsCategoryId' => $productsCategory->id,
+    'productsCategoryName' => $productsCategory->name,
+    'productsTaxId' => $productsTax->id,
+    'productsTaxName' => $productsTax->name,
+    'productsWarehouseId' => $productsWarehouse->id,
+    'productsWarehouseName' => $productsWarehouse->name,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;
