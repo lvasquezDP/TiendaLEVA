@@ -327,6 +327,89 @@ $importTax = $importTenant->taxes()->updateOrCreate(
 $importWarehouse = $importTenant->warehouses()->where('is_default', true)->first()
     ?? $importTenant->warehouses()->orderBy('id')->firstOrFail();
 
+$inventoryUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-inventory@tiendaleva.test'],
+    [
+        'name' => 'Usuario Inventario E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$inventoryTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-inventory'],
+    [
+        'name' => 'Tienda Inventario E2E',
+        'domain' => 'e2e-inventory.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($inventoryTenant);
+app(SubscriptionManager::class)->startTrial($inventoryTenant, $plan);
+
+$inventoryTenant->memberships()->updateOrCreate(
+    ['user_id' => $inventoryUser->id],
+    ['role' => 'owner'],
+);
+
+$inventoryTenant->products()->get()->each->delete();
+
+$inventoryBranch = $inventoryTenant->branches()->orderBy('id')->firstOrFail();
+$inventoryWarehouse = $inventoryTenant->warehouses()
+    ->where('branch_id', $inventoryBranch->id)
+    ->where('is_default', true)
+    ->firstOrFail();
+
+$inventorySecondBranch = $inventoryTenant->branches()->updateOrCreate(
+    ['name' => 'Sucursal Inventario 2'],
+    ['is_active' => true],
+);
+
+$inventorySecondWarehouse = $inventoryTenant->warehouses()->updateOrCreate(
+    ['branch_id' => $inventorySecondBranch->id, 'name' => 'Almacén Inventario 2'],
+    ['code' => 'INV-2', 'is_default' => false],
+);
+
+$inventoryStockManager = app(StockManager::class);
+
+$inventoryTransferProduct = $inventoryTenant->products()->create([
+    'name' => 'Producto Transferencia E2E',
+    'sku' => 'INV-TRANSFER',
+    'unit' => 'unit',
+    'price' => 100,
+    'cost' => 60,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+$inventoryStockManager->recordInitial($inventoryTransferProduct, $inventoryWarehouse, 50, 60, $inventoryUser, 5);
+
+$inventoryLowProduct = $inventoryTenant->products()->create([
+    'name' => 'Producto Stock Bajo Inventario E2E',
+    'sku' => 'INV-LOW',
+    'unit' => 'unit',
+    'price' => 50,
+    'cost' => 30,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+$inventoryStockManager->recordInitial($inventoryLowProduct, $inventoryWarehouse, 2, 30, $inventoryUser, 5);
+
+$inventoryAdjustProduct = $inventoryTenant->products()->create([
+    'name' => 'Producto Ajuste E2E',
+    'sku' => 'INV-ADJ',
+    'unit' => 'unit',
+    'price' => 80,
+    'cost' => 40,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+$inventoryStockManager->recordInitial($inventoryAdjustProduct, $inventoryWarehouse, 10, 40, $inventoryUser, 2);
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -529,4 +612,25 @@ echo json_encode([
     'importTaxName' => $importTax->name,
     'importWarehouseId' => $importWarehouse->id,
     'importWarehouseName' => $importWarehouse->name,
+    'inventoryUser' => [
+        'email' => $inventoryUser->email,
+        'name' => $inventoryUser->name,
+        'password' => $password,
+    ],
+    'inventoryTenantId' => $inventoryTenant->id,
+    'inventoryTenantSlug' => $inventoryTenant->slug,
+    'inventoryTenantName' => $inventoryTenant->name,
+    'inventoryWarehouseId' => $inventoryWarehouse->id,
+    'inventoryWarehouseName' => $inventoryWarehouse->name,
+    'inventorySecondWarehouseId' => $inventorySecondWarehouse->id,
+    'inventorySecondWarehouseName' => $inventorySecondWarehouse->name,
+    'inventoryTransferProductId' => $inventoryTransferProduct->id,
+    'inventoryTransferProductName' => $inventoryTransferProduct->name,
+    'inventoryTransferProductSku' => $inventoryTransferProduct->sku,
+    'inventoryLowProductId' => $inventoryLowProduct->id,
+    'inventoryLowProductName' => $inventoryLowProduct->name,
+    'inventoryLowProductSku' => $inventoryLowProduct->sku,
+    'inventoryAdjustProductId' => $inventoryAdjustProduct->id,
+    'inventoryAdjustProductName' => $inventoryAdjustProduct->name,
+    'inventoryAdjustProductSku' => $inventoryAdjustProduct->sku,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

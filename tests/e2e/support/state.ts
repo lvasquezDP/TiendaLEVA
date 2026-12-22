@@ -100,6 +100,27 @@ export interface E2eState {
     importTaxName: string;
     importWarehouseId: number;
     importWarehouseName: string;
+    inventoryUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    inventoryTenantId: number;
+    inventoryTenantSlug: string;
+    inventoryTenantName: string;
+    inventoryWarehouseId: number;
+    inventoryWarehouseName: string;
+    inventorySecondWarehouseId: number;
+    inventorySecondWarehouseName: string;
+    inventoryTransferProductId: number;
+    inventoryTransferProductName: string;
+    inventoryTransferProductSku: string;
+    inventoryLowProductId: number;
+    inventoryLowProductName: string;
+    inventoryLowProductSku: string;
+    inventoryAdjustProductId: number;
+    inventoryAdjustProductName: string;
+    inventoryAdjustProductSku: string;
 }
 
 function readStateText(file: string): string {
