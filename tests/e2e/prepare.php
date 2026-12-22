@@ -778,6 +778,69 @@ $supportTenant->memberships()->updateOrCreate(
 $supportTenant->supportConversations()->get()->each->delete();
 Storage::disk((string) config('support.disk', 'local'))->deleteDirectory('support/'.$supportTenant->id);
 
+$teamOwner = User::query()->updateOrCreate(
+    ['email' => 'e2e-team@tiendaleva.test'],
+    [
+        'name' => 'Dueño Equipo E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$teamAdmin = User::query()->updateOrCreate(
+    ['email' => 'e2e-team-admin@tiendaleva.test'],
+    [
+        'name' => 'Admin Equipo E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$teamExistingUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-team-existing@tiendaleva.test'],
+    [
+        'name' => 'Usuario Existente E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$teamTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-team'],
+    [
+        'name' => 'Tienda Equipo E2E',
+        'domain' => 'e2e-team.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($teamTenant);
+app(SubscriptionManager::class)->startTrial($teamTenant, $plan);
+
+$teamTenant->memberships()
+    ->whereNotIn('user_id', [$teamOwner->id, $teamAdmin->id])
+    ->delete();
+
+$teamTenant->memberships()->updateOrCreate(
+    ['user_id' => $teamOwner->id],
+    ['role' => 'owner'],
+);
+$teamTenant->memberships()->updateOrCreate(
+    ['user_id' => $teamAdmin->id],
+    ['role' => 'admin'],
+);
+$teamTenant->memberships()->update([
+    'pos_pin_salt' => null,
+    'pos_pin_hash' => null,
+    'pos_pin_set_at' => null,
+]);
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -1082,4 +1145,22 @@ echo json_encode([
     'supportTenantId' => $supportTenant->id,
     'supportTenantSlug' => $supportTenant->slug,
     'supportTenantName' => $supportTenant->name,
+    'teamUser' => [
+        'email' => $teamOwner->email,
+        'name' => $teamOwner->name,
+        'password' => $password,
+    ],
+    'teamAdminUser' => [
+        'email' => $teamAdmin->email,
+        'name' => $teamAdmin->name,
+        'password' => $password,
+    ],
+    'teamExistingUser' => [
+        'email' => $teamExistingUser->email,
+        'name' => $teamExistingUser->name,
+        'password' => $password,
+    ],
+    'teamTenantId' => $teamTenant->id,
+    'teamTenantSlug' => $teamTenant->slug,
+    'teamTenantName' => $teamTenant->name,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

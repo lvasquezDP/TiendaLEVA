@@ -202,6 +202,24 @@ export interface E2eState {
     supportTenantId: number;
     supportTenantSlug: string;
     supportTenantName: string;
+    teamUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    teamAdminUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    teamExistingUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    teamTenantId: number;
+    teamTenantSlug: string;
+    teamTenantName: string;
 }
 
 function readStateText(file: string): string {

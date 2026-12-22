@@ -433,8 +433,7 @@ fail with `Vite manifest not found`.
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
   `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers`, `purchases`,
-  `documents`, `posDevices` and
-  `support`, and
+  `documents`, `posDevices`, `support`, `team` and `teamAdmin`, and
   stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
   tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
   product, POS device code, a one-use password reset token, a separate `e2e-settings` tenant +
@@ -451,10 +450,13 @@ fail with `Vite manifest not found`.
   owner (documents/purchases/products cleared each run; supplier, category, 16% tax, warehouse and
   two baseline products with SKUs `FAC-001`/`FAC-002`) for supplier invoice specs, an
   `e2e-pos-devices` tenant + owner (POS number ranges cleared before devices, two branches with
-  one warehouse each) for POS terminal management specs, and an `e2e-support` tenant + owner
-  (support conversations/attachment files cleared each run) for support chat specs.
+  one warehouse each) for POS terminal management specs, an `e2e-support` tenant + owner
+  (support conversations/attachment files cleared each run) for support chat specs, and an
+  `e2e-team` tenant + owner/admin baseline members plus an existing non-member user (extra
+  memberships deleted and baseline roles/PINs reset each run) for team specs.
   Workspace/locations/catalog/
-  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/POS specs
+  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/POS
+  specs
   send
   `X-Tenant` as a
   local/testing
@@ -473,7 +475,12 @@ fail with `Vite manifest not found`.
   Filament `/admin/soporte` inbox (search/status/assignment filters, unread counts, assignment and
   reply with attachment), tenant unread/sidebar badge + mark-read, closed/reopened conversation,
   cross-tenant conversation/attachment isolation, all tenant roles accessing support, and
-  platform-admin-only inbox access (AI disabled by default locally). The POS spec
+  platform-admin-only inbox access (AI disabled by default locally). The team spec
+  (`specs/team.spec.ts`) covers member form validation (native email validity + server messages),
+  adding new and existing users, duplicate member rejection, role changes, POS PIN setup/disabled
+  state by role, delete confirmation, owner self/last-owner UI locks, adding/managing another
+  owner, admin restrictions (no owner option, owners untouchable, non-owner CRUD), and
+  cashier/warehouse 403/sidebar hiding. The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks

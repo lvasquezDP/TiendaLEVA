@@ -21,6 +21,8 @@ const sessions: Array<{ key: string; email: string; password: string }> = [
     { key: 'documents', email: state.documentsUser.email, password: state.documentsUser.password },
     { key: 'posDevices', email: state.posDevicesUser.email, password: state.posDevicesUser.password },
     { key: 'support', email: state.supportUser.email, password: state.supportUser.password },
+    { key: 'team', email: state.teamUser.email, password: state.teamUser.password },
+    { key: 'teamAdmin', email: state.teamAdminUser.email, password: state.teamAdminUser.password },
 ];
 
 for (const session of sessions) {
