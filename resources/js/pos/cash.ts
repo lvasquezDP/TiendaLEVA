@@ -1,5 +1,5 @@
-import { db, getMeta, nextQueueSeq, removeMeta, setMeta } from './db';
-import type { PosCashSessionEventPayload, PosCashSessionLocal, PosCashSessionPayload } from './types';
+import { db, getMeta, nextQueueSeq, removeMeta, setMeta, type PosCashMovementLocal } from './db';
+import type { PosCashMovementType, PosCashSessionEventPayload, PosCashSessionLocal, PosCashSessionPayload } from './types';
 
 const CASH_SESSION_KEY = 'cash_session';
 const CASH_SESSION_ERROR_KEY = 'cash_session_error';
@@ -98,8 +98,143 @@ export async function calculateCashSalesTotal(sessionUuid: string): Promise<numb
     return roundMoney(total);
 }
 
+export function cashMovementTypeLabel(type: PosCashMovementType): string {
+    switch (type) {
+        case 'withdrawal':
+            return 'Retiro';
+        case 'deposit':
+            return 'Depósito';
+        case 'adjustment':
+            return 'Ajuste';
+    }
+}
+
+/**
+ * Efecto firmado del movimiento sobre el efectivo esperado. Retiros restan
+ * (monto positivo), depósitos suman (monto positivo) y ajustes usan el signo
+ * del monto capturado. Debe coincidir con CashMovement::effectAmount en PHP.
+ */
+export function cashMovementEffect(type: PosCashMovementType, amount: string | number): number {
+    const raw = typeof amount === 'string' ? amount.replace(',', '.') : amount;
+    const value = roundMoney(Number(raw));
+
+    if (!Number.isFinite(value)) {
+        return 0;
+    }
+
+    if (type === 'withdrawal') {
+        return roundMoney(-Math.abs(value));
+    }
+
+    if (type === 'deposit') {
+        return roundMoney(Math.abs(value));
+    }
+
+    return value;
+}
+
+export async function getLocalCashMovements(sessionUuid: string): Promise<PosCashMovementLocal[]> {
+    const rows = await db.cash_movements.where('session_uuid').equals(sessionUuid).toArray();
+
+    return rows.sort((left, right) => left.seq - right.seq || left.occurred_at.localeCompare(right.occurred_at));
+}
+
+export async function calculateCashMovementsTotal(sessionUuid: string): Promise<number> {
+    const rows = await db.cash_movements
+        .where('session_uuid')
+        .equals(sessionUuid)
+        .filter((movement) => movement.status !== 'rejected')
+        .toArray();
+
+    return roundMoney(rows.reduce((total, movement) => total + cashMovementEffect(movement.type, movement.amount), 0));
+}
+
+export async function createLocalCashMovement(params: {
+    sessionUuid: string;
+    type: PosCashMovementType;
+    amount: string;
+    reason: string;
+    cashierUuid: string;
+    cashierName: string;
+}): Promise<PosCashMovementLocal> {
+    const rawAmount = Number(params.amount.trim().replace(',', '.'));
+
+    if (!Number.isFinite(rawAmount)) {
+        throw new Error('El monto del movimiento no es válido.');
+    }
+
+    let amount = roundMoney(rawAmount);
+    const reason = params.reason.trim();
+
+    if (params.type === 'withdrawal' || params.type === 'deposit') {
+        if (amount <= 0) {
+            throw new Error('El monto debe ser mayor que cero.');
+        }
+
+        amount = Math.abs(amount);
+    } else if (Math.abs(amount) < 0.005) {
+        throw new Error('El ajuste no puede ser cero.');
+    }
+
+    if (reason === '') {
+        throw new Error('El motivo del movimiento es obligatorio.');
+    }
+
+    const occurredAt = new Date().toISOString();
+    const seq = await nextQueueSeq();
+    const movement: PosCashMovementLocal = {
+        uuid: crypto.randomUUID(),
+        session_uuid: params.sessionUuid,
+        type: params.type,
+        amount: moneyString(amount),
+        reason: reason.slice(0, 255),
+        occurred_at: occurredAt,
+        cashier_uuid: params.cashierUuid,
+        cashier_name: params.cashierName,
+        status: 'pending',
+        error: null,
+        seq,
+    };
+
+    await db.cash_movements.put(movement);
+
+    return movement;
+}
+
+export async function markCashMovementAccepted(uuid: string): Promise<void> {
+    const movement = await db.cash_movements.get(uuid);
+
+    if (movement === undefined) {
+        return;
+    }
+
+    await db.cash_movements.put({
+        ...movement,
+        status: 'accepted',
+        error: null,
+    });
+}
+
+export async function markCashMovementRejected(uuid: string, errors: string[]): Promise<void> {
+    const movement = await db.cash_movements.get(uuid);
+
+    if (movement === undefined) {
+        return;
+    }
+
+    await db.cash_movements.put({
+        ...movement,
+        status: 'rejected',
+        error: errors.join(' ') || 'El servidor rechazó el movimiento de caja.',
+    });
+}
+
 export async function calculateExpectedCash(session: PosCashSessionLocal): Promise<number> {
-    return roundMoney(parseMoney(session.opening_amount) + (await calculateCashSalesTotal(session.uuid)));
+    return roundMoney(
+        parseMoney(session.opening_amount) +
+            (await calculateCashSalesTotal(session.uuid)) +
+            (await calculateCashMovementsTotal(session.uuid)),
+    );
 }
 
 export async function closeLocalCashSession(

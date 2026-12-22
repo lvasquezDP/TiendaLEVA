@@ -1,6 +1,7 @@
 import { AlertTriangle, Clock, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { db, type PosCashEvent, type PosOutboxEntry, type PosReturnOutboxEntry } from '../db';
+import { cashMovementEffect, cashMovementTypeLabel } from '../cash';
+import { db, type PosCashEvent, type PosCashMovementLocal, type PosOutboxEntry, type PosReturnOutboxEntry } from '../db';
 import {
     dismissReceipt,
     getStorageStatus,
@@ -26,7 +27,9 @@ interface QueueModalProps {
 interface QueueData {
     pendingSales: PosOutboxEntry[];
     pendingCash: PosCashEvent[];
+    pendingMovements: PosCashMovementLocal[];
     pendingReturns: PosReturnOutboxEntry[];
+    rejectedMovements: PosCashMovementLocal[];
     rejected: PosReceipt[];
     needsReview: PosReceipt[];
     acceptedCount: number;
@@ -36,7 +39,9 @@ interface QueueData {
 const emptyData: QueueData = {
     pendingSales: [],
     pendingCash: [],
+    pendingMovements: [],
     pendingReturns: [],
+    rejectedMovements: [],
     rejected: [],
     needsReview: [],
     acceptedCount: 0,
@@ -68,20 +73,24 @@ export default function QueueModal({ currency, online, syncStatus, refreshKey, o
         setLoading(true);
 
         try {
-            const [pendingSales, pendingCash, pendingReturns, receipts, storage] = await Promise.all([
+            const [pendingSales, pendingCash, movements, pendingReturns, receipts, storage] = await Promise.all([
                 db.outbox.orderBy('created_at').toArray(),
                 db.cash_events.orderBy('created_at').toArray(),
+                db.cash_movements.toArray(),
                 db.return_outbox.orderBy('created_at').toArray(),
                 db.receipts.toArray(),
                 getStorageStatus(),
             ]);
 
             const sortedReceipts = [...receipts].sort((left, right) => right.sold_at.localeCompare(left.sold_at));
+            const sortedMovements = [...movements].sort((left, right) => left.seq - right.seq);
 
             setData({
                 pendingSales,
                 pendingCash,
+                pendingMovements: sortedMovements.filter((movement) => movement.status === 'pending'),
                 pendingReturns,
+                rejectedMovements: sortedMovements.filter((movement) => movement.status === 'rejected'),
                 rejected: sortedReceipts.filter((receipt) => receipt.status === 'rejected'),
                 needsReview: sortedReceipts.filter((receipt) => receipt.status === 'needs_review'),
                 acceptedCount: sortedReceipts.filter((receipt) => receipt.status === 'accepted').length,
@@ -164,7 +173,8 @@ export default function QueueModal({ currency, online, syncStatus, refreshKey, o
         });
     };
 
-    const pendingTotal = data.pendingSales.length + data.pendingCash.length + data.pendingReturns.length;
+    const pendingTotal =
+        data.pendingSales.length + data.pendingCash.length + data.pendingMovements.length + data.pendingReturns.length;
     const retrySeconds =
         syncStatus.retrying && syncStatus.nextRetryAt ? Math.max(0, Math.ceil((syncStatus.nextRetryAt - now) / 1000)) : null;
 
@@ -231,7 +241,7 @@ export default function QueueModal({ currency, online, syncStatus, refreshKey, o
                             <p className="text-sm text-neutral-500">Cargando cola local…</p>
                         ) : pendingTotal === 0 ? (
                             <p className="rounded-lg border border-dashed border-neutral-800 p-4 text-sm text-neutral-500">
-                                No hay ventas, devoluciones ni eventos de caja en cola.
+                                No hay ventas, devoluciones, movimientos ni eventos de caja en cola.
                             </p>
                         ) : (
                             <div className="space-y-2">
@@ -271,9 +281,55 @@ export default function QueueModal({ currency, online, syncStatus, refreshKey, o
                                         {data.pendingCash.length} {data.pendingCash.length === 1 ? 'evento de caja pendiente' : 'eventos de caja pendientes'}
                                     </div>
                                 )}
+
+                                {data.pendingMovements.map((movement) => (
+                                    <div
+                                        key={movement.uuid}
+                                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-800 bg-neutral-950/40 p-3 text-sm"
+                                    >
+                                        <div className="flex items-center gap-2">
+                                            <Clock className="size-4 text-amber-300" />
+                                            <span className="font-medium">
+                                                {cashMovementTypeLabel(movement.type)} · {movement.reason}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-3 text-xs text-neutral-400">
+                                            <span>{formatDateTime(movement.occurred_at)}</span>
+                                            <span className="font-medium text-neutral-200">
+                                                {money(cashMovementEffect(movement.type, movement.amount))}
+                                            </span>
+                                        </div>
+                                    </div>
+                                ))}
                             </div>
                         )}
                     </section>
+
+                    {data.rejectedMovements.length > 0 && (
+                        <section>
+                            <h3 className="mb-2 text-sm font-semibold text-neutral-200">
+                                Movimientos de efectivo rechazados ({data.rejectedMovements.length})
+                            </h3>
+                            <div className="space-y-2">
+                                {data.rejectedMovements.map((movement) => (
+                                    <div key={movement.uuid} className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-sm">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex items-center gap-2">
+                                                <AlertTriangle className="size-4 text-red-300" />
+                                                <span className="font-medium">
+                                                    {cashMovementTypeLabel(movement.type)} · {movement.reason}
+                                                </span>
+                                            </div>
+                                            <span className="text-xs text-neutral-400">{formatDateTime(movement.occurred_at)}</span>
+                                        </div>
+                                        <p className="mt-1 text-xs text-red-300">
+                                            {movement.error ?? 'El servidor rechazó el movimiento de caja.'}
+                                        </p>
+                                    </div>
+                                ))}
+                            </div>
+                        </section>
+                    )}
 
                     <section>
                         <div className="mb-2 flex items-center justify-between gap-2">

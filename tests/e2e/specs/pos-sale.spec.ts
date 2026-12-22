@@ -38,6 +38,17 @@ test('empareja una terminal, vende, devuelve y sincroniza una venta offline', as
 
     await expect(cashStatus).toBeVisible();
 
+    await page.getByTestId('pos-cash-movement-open').click();
+    await page.getByTestId('pos-cash-movement-type').selectOption('deposit');
+    await page.getByTestId('pos-cash-movement-amount').fill('50');
+    await page.getByTestId('pos-cash-movement-reason').fill('Cambio extra E2E');
+    await page.getByTestId('pos-cash-movement-submit').click();
+    await expect(page.getByTestId('pos-cash-movement-submit')).toBeHidden();
+
+    await page.getByTestId('pos-cash-movement-open').click();
+    await expect(page.getByText('Cambio extra E2E')).toBeVisible();
+    await page.getByTestId('pos-cash-movement-close').click();
+
     const product = page.getByTestId(`pos-product-${state.productSku}`);
     await expect(product).toBeVisible({ timeout: 15_000 });
     await product.click();

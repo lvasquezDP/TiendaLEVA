@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { FormEventHandler, useEffect, useState } from 'react';
-import { calculateCashSalesTotal, calculateExpectedCash, roundMoney } from '../cash';
+import { calculateCashMovementsTotal, calculateCashSalesTotal, calculateExpectedCash, roundMoney } from '../cash';
 import { formatDateTime, formatMoney } from '../pricing';
 import type { PosCashSessionLocal } from '../types';
 
@@ -15,6 +15,7 @@ interface CloseCashSessionModalProps {
 export default function CloseCashSessionModal({ session, currency, busy, onClose, onConfirm }: CloseCashSessionModalProps) {
     const [expected, setExpected] = useState<number | null>(null);
     const [cashSales, setCashSales] = useState<number | null>(null);
+    const [movementsNet, setMovementsNet] = useState<number | null>(null);
     const [counted, setCounted] = useState('');
     const [notes, setNotes] = useState('');
     const [error, setError] = useState<string | null>(null);
@@ -25,10 +26,12 @@ export default function CloseCashSessionModal({ session, currency, busy, onClose
         (async () => {
             const expectedAmount = await calculateExpectedCash(session);
             const salesAmount = await calculateCashSalesTotal(session.uuid);
+            const movementAmount = await calculateCashMovementsTotal(session.uuid);
 
             if (!cancelled) {
                 setExpected(expectedAmount);
                 setCashSales(salesAmount);
+                setMovementsNet(movementAmount);
             }
         })();
 
@@ -86,8 +89,12 @@ export default function CloseCashSessionModal({ session, currency, busy, onClose
                             <span>{formatMoney(Number(session.opening_amount), currency)}</span>
                         </div>
                         <div className="flex justify-between text-neutral-400">
-                            <span>Ventas en efectivo</span>
+                            <span>Ventas en efectivo (netas)</span>
                             <span>{cashSales === null ? 'Calculando…' : formatMoney(cashSales, currency)}</span>
+                        </div>
+                        <div className="flex justify-between text-neutral-400">
+                            <span>Movimientos de efectivo</span>
+                            <span>{movementsNet === null ? 'Calculando…' : formatMoney(movementsNet, currency)}</span>
                         </div>
                         <div className="flex justify-between border-t border-neutral-800 pt-2 font-semibold text-neutral-100">
                             <span>Esperado en caja</span>

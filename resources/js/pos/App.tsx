@@ -152,6 +152,7 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
 
                 let queuedSynced = 0;
                 let cashProcessed = 0;
+                let movementsProcessed = 0;
                 let returnsProcessed = 0;
                 let flushError: unknown = null;
 
@@ -159,6 +160,7 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
                     const outcome = await flushOutbox(activeToken);
                     queuedSynced = outcome.synced.length;
                     cashProcessed = outcome.cashProcessed;
+                    movementsProcessed = outcome.cashMovementsProcessed;
                     returnsProcessed = outcome.returnsSynced.length + outcome.returnsRejected.length;
                 } catch (error) {
                     if (isUnauthorized(error)) {
@@ -184,6 +186,14 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
 
                 if (cashProcessed > 0) {
                     parts.push(cashProcessed === 1 ? '1 evento de caja enviado' : `${cashProcessed} eventos de caja enviados`);
+                }
+
+                if (movementsProcessed > 0) {
+                    parts.push(
+                        movementsProcessed === 1
+                            ? '1 movimiento de efectivo enviado'
+                            : `${movementsProcessed} movimientos de efectivo enviados`,
+                    );
                 }
 
                 if (returnsProcessed > 0) {

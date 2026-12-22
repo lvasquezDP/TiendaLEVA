@@ -18,11 +18,11 @@ at `/pos` (3B/3C), cash sessions by terminal with backoffice `/app/cash-sessions
 offline POS open/close/arqueo (3D/4A), backoffice roles/permissions/team management (3E), and POS
 cashier PIN/unlock with sale/cash-session attribution (4B), returns/credit notes (3F), line
 discounts/tips (3G), offline hardening (4C: background retries, persistent storage,
-controlled PWA updates, queue maintenance and intermittent-network E2E), and basic reports (5A:
-sales, profit, products, cashiers, cash sessions) are done. Remaining: cash
-withdrawals/deposits/adjustments, advanced reports/exports, real-document supplier invoice
-validation/credentials, automatic billing with webhooks. `README.md` is the architecture/roadmap
-reference; keep it in sync when changing design.
+controlled PWA updates, queue maintenance and intermittent-network E2E), basic reports (5A:
+sales, profit, products, cashiers, cash sessions), and manual cash movements (withdrawals,
+deposits, adjustments) are done. Remaining: advanced reports/exports, real-document supplier
+invoice validation/credentials, automatic billing with webhooks. `README.md` is the
+architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -163,11 +163,25 @@ fail with `Vite manifest not found`.
 - Cash sessions are `POST /api/pos/sync/cash-sessions` handled by `CashSessionManager`: idempotent
   `opened`/`closed` events per client `uuid`, one open session per device (enforced under
   `lockForUpdate`), and close computes `expected_amount = opening_amount + cash payments of linked
-  sales`, storing `counted_amount`, `difference = counted - expected`, `closed_at` and notes.
-  Sessions belong to the device's branch/warehouse and are `tenant_id`-scoped; closed sessions
-  reject new linked sales. Future manual cash movements (withdrawals/deposits/adjustments) must
-  add to `expected_amount`, not bypass it. `/api/pos/pair` and `/api/pos/me` expose `cash_session`
-  (open session or null). Backoffice is `/app/cash-sessions` (`CashSessionController`, read-only).
+  sales - cash refunds of linked credit notes + net manual cash movements`, storing
+  `counted_amount`, `difference = counted - expected`, `closed_at` and notes. Sessions belong to
+  the device's branch/warehouse and are `tenant_id`-scoped; closed sessions reject new linked
+  sales/returns/movements. `/api/pos/pair` and `/api/pos/me` expose `cash_session` (open session
+  or null). Backoffice is `/app/cash-sessions` (`CashSessionController`, read-only summaries that
+  now list movements and movement net; it never mutates stock/sales).
+- Manual cash movements are `POST /api/pos/sync/cash-movements` handled by
+  `CashSessionManager::pushMovements`: batch up to 200, idempotent by movement `uuid` (duplicate
+  returns existing movement + current session without double effect), requires an open session of
+  the authenticated device, `type` in `withdrawal`/`deposit`/`adjustment`, `reason` required,
+  `cashier_uuid` validated via `PosCashierResolver`, optional `occurred_at` normalized to UTC.
+  Withdrawals/deposits require amount > 0 and are stored positive with signed effect (-/+);
+  adjustments use the signed amount (non-zero). Persist in `cash_movements` with tenant, session,
+  type, amount, reason, cashier FK/UUID/name snapshots, `occurred_at`, `synced_at`. Effect must
+  always be included in `CashSessionManager::expectedAmount` (`movementsNet`) and never bypass it.
+  POS stores them in Dexie `cash_movements` with `pending`/`accepted`/`rejected`; `flushOutbox`
+  orders them with sales/cash/returns by `seq`, retries by UUID and marks rejects with error.
+  `CashMovementTest` covers expected math, idempotency, validation, device/tenant isolation,
+  closed-session rejection, backoffice detail and reports.
 - Numbering ranges are managed by `PosNumberingService`: `POST /api/pos/sync/numbering/claim`
   allocates consecutive, disjoint ranges per tenant/series/device using `pos_number_sequences` and
   `pos_number_ranges` (`lockForUpdate`), config `POS_NUMBERING_SERIES` (POS),
@@ -289,37 +303,45 @@ fail with `Vite manifest not found`.
   `resources/views/pos.blade.php`, `App\Http\Controllers\Pos\PosShellController` at `/pos` behind
   `tenant.required`, no Inertia/Ziggy). Local data is Dexie in `resources/js/pos/db.ts` keyed by
   UUID (catalog, stocks, `cashiers`, `outbox`, `receipts`, `meta`, `cash_events`, `credit_notes`,
-  `return_outbox`), incremental pull in `resources/js/pos/sync.ts` (cursor advances only when
-  `has_more=false`; applies `cashiers` bulkPut and `cashiers` tombstones), tax/cart math in
-  `pricing.ts` (must match `SaleSyncService` and `CreditNoteManager`), sale flow in `sales.ts`
-  (`ensureNumberingRange` preclaims a folio range on sync, `reserveNextFolio`, `queueSale`,
-  `flushOutbox` with a single active flush merging sales/cash/returns by `seq`, local stock
-  update, `getPendingQueueSummary`), cash session logic in `cash.ts` (local expected subtracts
-  pending/accepted cash refunds), cashier/PIN logic in `cashier.ts` (Web Crypto SHA-256
-  `${pin_salt}:${pin}`, `getPosCashiers`, active cashier in `meta` key `active_cashier`), returns
-  logic in `returns.ts` (`getReturnedQuantities`, `createLocalReturn`, local stock restore on
-  sync), and local maintenance in `maintenance.ts` (receipt retention 30 days, rejected receipt
-  purge/discard, `requestPersistentStorage`/`getStorageStatus`).
+  `return_outbox`, `cash_movements`), incremental pull in `resources/js/pos/sync.ts` (cursor
+  advances only when `has_more=false`; applies `cashiers` bulkPut and `cashiers` tombstones),
+  tax/cart math in `pricing.ts` (must match `SaleSyncService` and `CreditNoteManager`), sale flow
+  in `sales.ts` (`ensureNumberingRange` preclaims a folio range on sync, `reserveNextFolio`,
+  `queueSale`, `flushOutbox` with a single active flush merging sales/cash/movements/returns by
+  `seq`, local stock update, `getPendingQueueSummary`), cash session logic in `cash.ts` (local
+  expected subtracts pending/accepted cash refunds and adds local cash movement effects;
+  `createLocalCashMovement`, `markCashMovementAccepted`/`Rejected`, `calculateCashMovementsTotal`,
+  `cashMovementEffect` matches PHP `CashMovement::effectAmount`), cashier/PIN logic in
+  `cashier.ts` (Web Crypto SHA-256 `${pin_salt}:${pin}`, `getPosCashiers`, active cashier in
+  `meta` key `active_cashier`), returns logic in `returns.ts` (`getReturnedQuantities`,
+  `createLocalReturn`, local stock restore on sync), and local maintenance in `maintenance.ts`
+  (receipt retention 30 days, rejected receipt purge/discard,
+  `requestPersistentStorage`/`getStorageStatus`).
   Components: `PosSaleScreen`, `PaymentModal`, `ReceiptModal`, `NumericKeypad`, `PairingScreen`,
   `OpenCashSessionModal`, `CloseCashSessionModal`, `CashClosedSummaryModal`, `CashierUnlockModal`,
-  `ReturnModal`, `QueueModal`.
+  `CashMovementModal`, `ReturnModal`, `QueueModal`.
   Held sales live in `meta` key `held_sales`; the active/closed cash session lives in `meta` key
   `cash_session` with `cash_events` queued in Dexie. The POS requires a selected cashier unlocked
   with PIN (re-locks on reload; header lets lock/change cashier) before opening cash or charging,
   and requires an open cash session before charging; sale payloads carry `cash_session_uuid` and
   `cashier_uuid`, cash events carry `cashier_uuid`, and receipts store the cashier name. Local
-  expected cash = opening amount + cash payments of receipts/outbox entries for that session. On
-  load/pair it adopts the server's open `cash_session` when local state has none. Closed session
-  summary blocks selling until a new session is opened; do not add a path that sells without an
-  unlocked cashier and an open session. Cart lines support per-line discounts (`%`/`$` + reason)
+  expected cash = opening amount + cash payments of receipts/outbox entries - pending/accepted
+  cash refunds + effects of non-rejected local `cash_movements` for that session. On load/pair it
+  adopts the server's open `cash_session` when local state has none. Closed session summary blocks
+  selling until a new session is opened; do not add a path that sells without an unlocked cashier
+  and an open session. `CashMovementModal` creates movements offline, shows the session movement
+  history and previews expected-after; `CloseCashSessionModal` shows the movements net separately
+  from net cash sales. `QueueModal` lists pending/rejected cash movements; rejected movements stay
+  local with their error. Cart lines support per-line discounts (`%`/`$` + reason)
   validated client-side against `meta.discounts`/cashier role and again server-side; payment modal
   manages optional tip (`PaymentSubmission.tipAmount`), validates payments against total+tip, and
   receipts store discount/tip snapshots. POS returns (`ReturnModal`) only accept synced local
   receipts, compute refunds with `calculateLine` using the line's proportional `discount_amount`
   (excluding tip), queue in `return_outbox`, and restore local stock after server acceptance; local
   returned quantities come from non-rejected `credit_notes` and refunds in cash reduce local
-  expected cash. `flushOutbox` merges sales, cash events and returns by `seq` so the server receives
-  opened -> sales/returns -> closed; cash events and returns are idempotent by UUID. If `flushOutbox`
+  expected cash. `flushOutbox` merges sales, cash events, cash movements and returns by `seq` so
+  the server receives opened -> movements/sales/returns -> closed; cash events, movements and
+  returns are idempotent by UUID. If `flushOutbox`
   fails after a sale/return was queued, the UI still shows the queued receipt/return (never keeps
   the cart/return form reusable), and rejected sales are stored as local `rejected` receipts with
   `rejection_errors` visible in `QueueModal`. App-level sync retries failures in the background
@@ -340,14 +362,18 @@ fail with `Vite manifest not found`.
   `tests/e2e/prepare.php` first to write `tests/e2e/.state.json` (gitignored) and expect a running
   app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`; main workflow is `composer dev`, Docker
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
-  logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`
-  and `locations`, and stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets
-  up the `pos-e2e` tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a
-  low-stock product, POS device code, a one-use password reset token, a separate `e2e-settings`
-  tenant + owner for account/settings specs, and an `e2e-locations` tenant + owner (with baseline
-  branch/warehouse default reset each run) for location CRUD specs. Workspace/locations/POS specs
-  send `X-Tenant` as a local/testing shortcut and block service workers; auth/central/account/
-  central-settings specs do not send `X-Tenant`. The POS spec (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
+  logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
+  `locations`, `catalog` and `products`, and stores `storageState` in `tests/e2e/.auth/`
+  (gitignored). `prepare.php` sets up the `pos-e2e` tenant, users/PINs (owner/cashier PIN `1234`),
+  base branch/warehouses, catalog, a low-stock product, POS device code, a one-use password reset
+  token, a separate `e2e-settings` tenant + owner for account/settings specs, an `e2e-locations`
+  tenant + owner (baseline branch/warehouse default reset each run) for location CRUD specs, an
+  `e2e-catalog` tenant + owner with categories/taxes cleared each run for catalog base specs, and
+  an `e2e-products` tenant + owner (products cleared each run, baseline category/tax/warehouse) for
+  product/import specs. Workspace/locations/catalog/products/POS specs send `X-Tenant` as a
+  local/testing shortcut and block service workers; auth/central/account/central-settings specs do
+  not send `X-Tenant`. The POS spec
+  (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks
   the service worker, so this tests the loaded SPA/IndexedDB path, not offline reload). If an E2E
@@ -433,9 +459,12 @@ fail with `Vite manifest not found`.
   server totals, oversell/`needs_review` policy, rejections and tenant isolation are covered in
   `PosSaleSyncTest`; cash session open/duplicate/second-open rejection, sale linkage, expected/
   counted/difference close math, closed-session sale rejection, `/api/pos/me` cash session,
-  backoffice listing/filters and tenant isolation are covered in `PosCashSessionTest`. The POS
-  offline cash flow (`resources/js/pos/cash.ts`, `flushOutbox` ordering, modals) has no unit test
-  harness; keep `npx tsc --noEmit` + build green and update the manual E2E when changing it.
+  backoffice listing/filters and tenant isolation are covered in `PosCashSessionTest`. Manual cash
+  movements (deposit/withdrawal/adjustment expected math, idempotency, validation, open/closed
+  session rules, device/tenant isolation, backoffice movement detail and open-session report
+  expected) are covered in `CashMovementTest`. The POS offline cash flow (`resources/js/pos/cash.ts`,
+  `flushOutbox` ordering, modals) has no unit test harness; keep `npx tsc --noEmit` + build green
+  and update the manual E2E when changing it.
 - Roles/permissions/team are covered in `TenantTeamManagementTest`: team page + adding new/existing
   users, validation/duplicates, admin vs owner restrictions, self/last-owner guards, module route
   permissions for cashier/warehouse/admin/platform admin, shared `tenantRole`/`tenantPermissions`,

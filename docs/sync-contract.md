@@ -1,15 +1,15 @@
 # Contrato de sincronización POS — v1
 
-> Estado: **Tandas 2A-2C, 2D, 3A-3D, 3F, 3G, 4A, 4B y 4C implementadas** (UUIDs, tombstones,
-> emparejamiento/autenticación de terminales, `GET /api/pos/sync/pull` incremental —incluidos
-> cajeros/PIN—, `POST /api/pos/sync/push` idempotente de ventas con descuentos por línea, propina,
-> stock vía `StockManager`, rangos de numeración por terminal con
-> `POST /api/pos/sync/numbering/claim`, sesiones de caja con `POST /api/pos/sync/cash-sessions`,
-> atribución de cajero en ventas/cajas, devoluciones/notas de crédito con
-> `POST /api/pos/sync/returns` y endurecimiento offline de la terminal). La PWA POS en `/pos`
-> (caja offline, cajero/PIN, devoluciones, descuentos, propina y cola/reintentos offline) y el
-> backoffice de ventas/cajas/equipo/devoluciones ya existen; los movimientos manuales de efectivo
-> quedan para tandas posteriores.
+> Estado: **Tandas 2A-2C, 2D, 3A-3D, 3F, 3G, 4A, 4B, 4C y movimientos manuales de efectivo
+> implementadas** (UUIDs, tombstones, emparejamiento/autenticación de terminales,
+> `GET /api/pos/sync/pull` incremental —incluidos cajeros/PIN—, `POST /api/pos/sync/push`
+> idempotente de ventas con descuentos por línea, propina y stock vía `StockManager`, rangos de
+> numeración por terminal con `POST /api/pos/sync/numbering/claim`, sesiones de caja con
+> `POST /api/pos/sync/cash-sessions`, movimientos manuales de efectivo con
+> `POST /api/pos/sync/cash-movements`, atribución de cajero en ventas/cajas, devoluciones/notas de
+> crédito con `POST /api/pos/sync/returns` y endurecimiento offline de la terminal). La PWA POS en
+> `/pos` (caja offline, cajero/PIN, devoluciones, descuentos, propina, movimientos manuales y
+> cola/reintentos offline) y el backoffice de ventas/cajas/equipo/devoluciones ya existen.
 
 ## 1. Principios
 
@@ -509,10 +509,11 @@ Reglas:
   con `errors`. Repetir el mismo `opened` responde `duplicate` con la sesión existente.
 - `type: "closed"`: solo aplica a una sesión de la terminal autenticada. Calcula
   `expected_amount = opening_amount + suma de pagos en efectivo de ventas vinculadas a la sesión -
-  reembolsos en efectivo de notas de crédito vinculadas a la misma sesión`, guarda
-  `counted_amount` (>= 0), `difference = counted_amount - expected_amount`, `closed_at`,
-  `notes` opcional y marca `closed`. Repetir el mismo `closed` responde `duplicate`; una sesión
-  cerrada ya no acepta ventas ni devoluciones nuevas vinculadas.
+  reembolsos en efectivo de notas de crédito vinculadas a la misma sesión + efecto neto de
+  movimientos manuales de efectivo` (sección 5.7), guarda `counted_amount` (>= 0),
+  `difference = counted_amount - expected_amount`, `closed_at`, `notes` opcional y marca
+  `closed`. Repetir el mismo `closed` responde `duplicate`; una sesión cerrada ya no acepta
+  ventas, devoluciones ni movimientos manuales nuevos vinculados.
 - `cashier_uuid` es opcional en ambos eventos (el POS lo envía): se valida como membresía del
   tenant con rol habilitado para POS y se guarda snapshot de apertura (`opened_by_uuid/name`, FK
   `opened_by_membership_id`) y cierre (`closed_by_uuid/name`, FK `closed_by_membership_id`). Un
@@ -526,12 +527,13 @@ Reglas:
   por una secuencia local para enviar apertura -> ventas -> cierre. Al recargar o reemparejar,
   adopta la sesión abierta que devuelve `GET /api/pos/me`/`POST /api/pos/pair` si no tiene estado
   local; el cierre pendiente se reintenta al reconectar o al pulsar Sincronizar.
-- Los movimientos manuales de efectivo (retiros, depósitos y ajustes) no forman parte de esta
-  tanda; cuando se agreguen se sumarán al `expected_amount` de la sesión sin cambiar el contrato
-  de apertura/cierre.
+- Los movimientos manuales de efectivo (retiros, depósitos y ajustes) usan el endpoint dedicado
+  `POST /api/pos/sync/cash-movements` (sección 5.7) y su efecto neto se suma al `expected_amount`
+  de la sesión; no cambian el contrato de apertura/cierre.
 - El backoffice expone `/app/cash-sessions` (`CashSessionController`) con filtros por estado,
-  terminal y fechas, y detalle con esperado/contado/diferencia y ventas vinculadas. Las sesiones se
-  aíslan por tenant; un miembro de otra tienda obtiene `404`.
+  terminal y fechas, y detalle con esperado/contado/diferencia, ventas vinculadas y movimientos
+  manuales (tipo, monto, efecto, motivo, cajero y fecha). Las sesiones se aíslan por tenant; un
+  miembro de otra tienda obtiene `404`.
 
 ### 5.5 `POST /api/pos/sync/returns` — devoluciones y notas de crédito (implementado en Tanda 3F)
 
@@ -640,10 +642,11 @@ Reglas:
 
 No agrega endpoints nuevos; endurece el comportamiento del cliente `/pos` sobre el mismo contrato:
 
-- **Cola y orden:** `outbox` (ventas), `cash_events` (caja) y `return_outbox` (devoluciones) se
-  ordenan por `seq` y se vacían con un solo proceso activo a la vez. Ventas se envían en lotes de
-  hasta 200; cualquier fallo de red/5xx deja lo no procesado en Dexie para reintentar por UUID
-  (idempotencia del servidor) sin duplicar ventas, eventos de caja ni notas de crédito.
+- **Cola y orden:** `outbox` (ventas), `cash_events` (caja), `cash_movements` (movimientos
+  manuales pendientes) y `return_outbox` (devoluciones) se ordenan por `seq` y se vacían con un
+  solo proceso activo a la vez. Ventas se envían en lotes de hasta 200; cualquier fallo de
+  red/5xx deja lo no procesado en Dexie para reintentar por UUID (idempotencia del servidor) sin
+  duplicar ventas, eventos de caja, movimientos ni notas de crédito.
 - **Reintentos en segundo plano:** al fallar la sincronización o el vaciado, o si queda cola
   pendiente, la terminal reintenta automáticamente con backoff exponencial de 5 s a 60 s (intento
   1, 2, 3...); al volver `online` reintenta de inmediato, al tener éxito reinicia el contador y
@@ -665,6 +668,81 @@ No agrega endpoints nuevos; endurece el comportamiento del cliente `/pos` sobre 
   en espera y solo se activan cuando el usuario pulsa **Actualizar ahora** (`pos-update-available` /
   `pos-apply-update`), sin recargar en la primera instalación.
 
+### 5.7 `POST /api/pos/sync/cash-movements` — movimientos manuales de efectivo
+
+Requiere `Authorization: Bearer <token>` de una terminal emparejada (`tenant.required` +
+`pos.device`). Acepta hasta 200 movimientos por lote y responde `200` con un resultado por
+movimiento; los errores estructurales del request responden `422`.
+
+Request:
+
+```json
+{
+  "movements": [
+    {
+      "uuid": "aa0e8400-e29b-41d4-a716-446655440000",
+      "cash_session_uuid": "660e8400-e29b-41d4-a716-446655440000",
+      "type": "withdrawal",
+      "amount": "150.00",
+      "reason": "Retiro a bóveda",
+      "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000",
+      "occurred_at": "2026-12-21T13:00:00-06:00"
+    }
+  ]
+}
+```
+
+Respuesta `200`:
+
+```json
+{
+  "api_version": "1",
+  "server_time": "2026-12-21T19:00:01+00:00",
+  "results": [
+    {
+      "uuid": "aa0e8400-e29b-41d4-a716-446655440000",
+      "type": "withdrawal",
+      "status": "accepted",
+      "movement": {
+        "uuid": "aa0e8400-e29b-41d4-a716-446655440000",
+        "cash_session_uuid": "660e8400-e29b-41d4-a716-446655440000",
+        "type": "withdrawal",
+        "type_label": "Retiro",
+        "amount": "150.00",
+        "effect_amount": "-150.00",
+        "reason": "Retiro a bóveda",
+        "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000",
+        "cashier_name": "Cajera Ana",
+        "occurred_at": "2026-12-21T19:00:00+00:00",
+        "synced_at": "2026-12-21T19:00:01+00:00"
+      },
+      "session": { "uuid": "660e8400-e29b-41d4-a716-446655440000", "status": "open", "expected_amount": "350.00" },
+      "errors": []
+    }
+  ]
+}
+```
+
+Reglas:
+
+- `uuid` del movimiento es la clave de idempotencia por tenant; repetir el mismo UUID responde
+  `duplicate` con el movimiento existente y la sesión actual, sin volver a afectar el esperado. Un
+  UUID existente de otra terminal se rechaza.
+- `cash_session_uuid` debe referenciar una sesión `open` de la terminal autenticada; una sesión
+  cerrada, inexistente o de otra terminal/tenant responde `rejected` sin guardar nada.
+- `type` es `withdrawal` (retiro), `deposit` (depósito) o `adjustment` (ajuste).
+  `withdrawal`/`deposit` requieren `amount > 0` y su efecto se guarda con signo: retiro `-amount`,
+  depósito `+amount`. `adjustment` usa el signo capturado (positivo suma, negativo resta) y no
+  puede ser cero. `reason` es obligatorio (máx. 255) y `cashier_uuid` se valida con
+  `PosCashierResolver`, guardando FK nullable + snapshot de UUID/nombre.
+- `occurred_at` es opcional y se normaliza a UTC; si falta se usa la hora del servidor.
+- El estado por movimiento es `accepted`, `duplicate` o `rejected`; en `rejected`, `movement` y
+  `session` son `null` y `errors` explica el motivo. `session.expected_amount` de la respuesta ya
+  incluye el efecto del movimiento.
+- El POS guarda los movimientos en Dexie (`cash_movements`) con estado `pending`/`accepted`/
+  `rejected`, los ordena con la cola por `seq` y los reintenta igual que ventas/caja/notas. El
+  esperado local suma movimientos no rechazados y el cierre calcula la diferencia con ese esperado.
+
 ## 6. Seguridad y operación
 
 - Los códigos y tokens se almacenan como HMAC-SHA256 con `app.key`; no se guardan en claro.
@@ -677,7 +755,8 @@ No agrega endpoints nuevos; endurece el comportamiento del cliente `/pos` sobre 
   idempotente. Las devoluciones/notas de crédito se crean solo con `POST /api/pos/sync/returns`
   (sección 5.5); las cancelaciones de venta siguen pendientes.
 - El arqueo de caja es responsabilidad de la terminal: la sesión se abre/cierra offline y el
-  servidor recalcula el esperado al cerrar; la diferencia no modifica stock ni ventas por sí sola.
+  servidor recalcula el esperado al cerrar incluyendo ventas en efectivo, devoluciones y
+  movimientos manuales; la diferencia no modifica stock ni ventas por sí sola.
 - El PIN POS se guarda en BD como hash SHA-256 con sal aleatoria por membresía y se descarga en el
   pull para verificación offline; nunca se guarda ni transmite el PIN en claro. Los endpoints de
   push confían en el `cashier_uuid` enviado por la terminal autenticada (el Bearer token sigue

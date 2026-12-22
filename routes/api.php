@@ -26,6 +26,10 @@ Route::prefix('pos')->group(function (): void {
         ->middleware(['tenant.required', 'pos.device'])
         ->name('api.pos.sync.cash-sessions');
 
+    Route::post('sync/cash-movements', [SyncController::class, 'pushCashMovements'])
+        ->middleware(['tenant.required', 'pos.device'])
+        ->name('api.pos.sync.cash-movements');
+
     Route::post('sync/returns', [SyncController::class, 'pushReturns'])
         ->middleware(['tenant.required', 'pos.device'])
         ->name('api.pos.sync.returns');

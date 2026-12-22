@@ -1,12 +1,20 @@
-import { List, Maximize2, Minimize2, PauseCircle, Percent, Plus, RefreshCw, RotateCcw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
+import { ArrowDownUp, List, Maximize2, Minimize2, PauseCircle, Percent, Plus, RefreshCw, RotateCcw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { clearClosedLocalCashSession, closeLocalCashSession, getCashSessionError, getLocalCashSession, openLocalCashSession } from '../cash';
+import {
+    clearClosedLocalCashSession,
+    closeLocalCashSession,
+    createLocalCashMovement,
+    getCashSessionError,
+    getLocalCashSession,
+    openLocalCashSession,
+} from '../cash';
 import { getActiveCashier, getPosCashiers, setActiveCashier as persistActiveCashier } from '../cashier';
 import { db, getMeta, setMeta } from '../db';
 import { buildCartLine, calculateCart, formatDateTime, formatQuantity, quantityToApi, round3, type CartLine } from '../pricing';
 import { buildReceipt, flushOutbox, isUnauthorized, queueSale, reserveNextFolio } from '../sales';
 import type {
     PosCashier,
+    PosCashMovementType,
     PosCashSessionLocal,
     PosDeviceInfo,
     PosDiscountsInfo,
@@ -18,6 +26,7 @@ import type {
 } from '../types';
 import CashClosedSummaryModal from './CashClosedSummaryModal';
 import CashierUnlockModal from './CashierUnlockModal';
+import CashMovementModal from './CashMovementModal';
 import CloseCashSessionModal from './CloseCashSessionModal';
 import OpenCashSessionModal from './OpenCashSessionModal';
 import PaymentModal, { type PaymentSubmission } from './PaymentModal';
@@ -88,6 +97,7 @@ export default function PosSaleScreen({
     const [cashError, setCashError] = useState<string | null>(null);
     const [cashBusy, setCashBusy] = useState(false);
     const [closeCashOpen, setCloseCashOpen] = useState(false);
+    const [cashMovementOpen, setCashMovementOpen] = useState(false);
 
     const [cashiers, setCashiers] = useState<PosCashier[]>([]);
     const [activeCashier, setActiveCashier] = useState<PosCashier | null>(null);
@@ -435,6 +445,51 @@ export default function PosSaleScreen({
         }
     };
 
+    const handleCashMovement = async (data: { type: PosCashMovementType; amount: string; reason: string }): Promise<void> => {
+        if (!cashSession || cashSession.status !== 'open' || !activeCashier || !cashierUnlocked) {
+            throw new Error('Abre una caja y desbloquea un cajero antes de registrar movimientos.');
+        }
+
+        setCashBusy(true);
+
+        try {
+            const movement = await createLocalCashMovement({
+                sessionUuid: cashSession.uuid,
+                type: data.type,
+                amount: data.amount,
+                reason: data.reason,
+                cashierUuid: activeCashier.uuid,
+                cashierName: activeCashier.name,
+            });
+
+            let outcome = null;
+
+            try {
+                outcome = await flushOutbox(token);
+            } catch (flushError) {
+                if (isUnauthorized(flushError)) {
+                    onUnauthorized();
+                    return;
+                }
+                // Sin red/servidor: el movimiento queda pendiente en la cola local.
+            }
+
+            if (outcome !== null) {
+                const rejected = outcome.cashMovementsRejected.find((item) => item.uuid === movement.uuid);
+
+                if (rejected) {
+                    onOutboxChanged();
+                    throw new Error(rejected.errors.join(' ') || 'El servidor rechazó el movimiento de caja.');
+                }
+            }
+
+            onOutboxChanged();
+            setCashMovementOpen(false);
+        } finally {
+            setCashBusy(false);
+        }
+    };
+
     const handleNewCashSession = async () => {
         await clearClosedLocalCashSession();
         setCashSession(null);
@@ -453,7 +508,15 @@ export default function PosSaleScreen({
     const cashierGateOpen = !cashiersLoaded || !cashierUnlocked || activeCashier === null;
     const cashGateOpen = !cashLoaded || cashSession === null || cashSession.status !== 'open';
     const anyModalOpen =
-        paymentOpen || receipt !== null || holdsOpen || queueOpen || closeCashOpen || returnsOpen || cashGateOpen || cashierGateOpen;
+        paymentOpen ||
+        receipt !== null ||
+        holdsOpen ||
+        queueOpen ||
+        closeCashOpen ||
+        cashMovementOpen ||
+        returnsOpen ||
+        cashGateOpen ||
+        cashierGateOpen;
     const fullscreenSupported = typeof document !== 'undefined' && document.fullscreenEnabled;
 
     useEffect(() => {
@@ -494,6 +557,8 @@ export default function PosSaleScreen({
                     setHoldsOpen(false);
                 } else if (queueOpen) {
                     setQueueOpen(false);
+                } else if (cashMovementOpen && !cashBusy) {
+                    setCashMovementOpen(false);
                 }
             }
         };
@@ -514,6 +579,8 @@ export default function PosSaleScreen({
         holdsOpen,
         queueOpen,
         closeCashOpen,
+        cashMovementOpen,
+        cashBusy,
     ]);
 
     const handlePaymentSubmit = async (submission: PaymentSubmission) => {
@@ -775,6 +842,16 @@ export default function PosSaleScreen({
                                     Caja abierta · {money.format(Number(cashSession.opening_amount))}
                                     {cashSession.sync_status === 'pending' ? ' · pendiente' : ''}
                                 </span>
+                                <button
+                                    type="button"
+                                    data-testid="pos-cash-movement-open"
+                                    onClick={() => setCashMovementOpen(true)}
+                                    disabled={cashBusy || !cashierUnlocked || !activeCashier}
+                                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-700 px-3 font-medium text-neutral-200 transition-colors hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                    <ArrowDownUp className="size-3.5" />
+                                    Movimiento
+                                </button>
                                 <button
                                     type="button"
                                     data-testid="pos-returns-open"
@@ -1180,6 +1257,20 @@ export default function PosSaleScreen({
 
             {cashLoaded && cashSession?.status === 'closed' && (
                 <CashClosedSummaryModal session={cashSession} currency={activeCurrency} busy={cashBusy} onNewSession={handleNewCashSession} />
+            )}
+
+            {cashMovementOpen && cashSession?.status === 'open' && activeCashier && cashierUnlocked && (
+                <CashMovementModal
+                    session={cashSession}
+                    currency={activeCurrency}
+                    busy={cashBusy}
+                    onClose={() => {
+                        if (!cashBusy) {
+                            setCashMovementOpen(false);
+                        }
+                    }}
+                    onSubmit={handleCashMovement}
+                />
             )}
 
             {closeCashOpen && cashSession?.status === 'open' && (

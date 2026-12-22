@@ -77,6 +77,47 @@ export interface PosCashSessionLocal {
     sync_error?: string | null;
 }
 
+export type PosCashMovementType = 'withdrawal' | 'deposit' | 'adjustment';
+
+export interface PosCashMovementPayload {
+    uuid: string;
+    cash_session_uuid: string;
+    type: PosCashMovementType;
+    amount: string;
+    reason: string;
+    occurred_at: string;
+    cashier_uuid: string;
+}
+
+export interface PosCashMovementResult {
+    uuid: string;
+    cash_session_uuid: string | null;
+    type: PosCashMovementType;
+    type_label: string;
+    amount: string;
+    effect_amount: string;
+    reason: string;
+    cashier_uuid: string | null;
+    cashier_name: string | null;
+    occurred_at: string | null;
+    synced_at: string | null;
+}
+
+export interface PosCashMovementPushResult {
+    uuid: string;
+    type: string;
+    status: 'accepted' | 'duplicate' | 'rejected';
+    movement: PosCashMovementResult | null;
+    session: PosCashSessionPayload | null;
+    errors: string[];
+}
+
+export interface PushCashMovementsResponse {
+    api_version: string;
+    server_time: string;
+    results: PosCashMovementPushResult[];
+}
+
 export interface PosCashier {
     uuid: string;
     name: string;

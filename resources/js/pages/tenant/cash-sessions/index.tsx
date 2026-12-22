@@ -22,6 +22,7 @@ interface CashSessionRow {
     opened_at: string | null;
     closed_at: string | null;
     sales_count: number;
+    movements_count: number;
     device: string | null;
     branch: string | null;
     warehouse: string | null;
@@ -204,6 +205,9 @@ export default function CashSessionsIndex({ sessions, devices, statuses, filters
                                                     <p className="font-medium">Caja #{session.id}</p>
                                                     <p className="text-muted-foreground text-xs">
                                                         {session.sales_count} {session.sales_count === 1 ? 'venta' : 'ventas'}
+                                                        {session.movements_count > 0
+                                                            ? ` · ${session.movements_count} ${session.movements_count === 1 ? 'movimiento' : 'movimientos'}`
+                                                            : ''}
                                                     </p>
                                                 </td>
                                                 <td className="px-3 py-3">

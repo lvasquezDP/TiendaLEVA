@@ -18,6 +18,19 @@ interface SessionSaleRow {
     cash_paid: string;
 }
 
+interface SessionMovementRow {
+    id: number;
+    uuid: string;
+    type: string;
+    type_label: string;
+    amount: string;
+    effect_amount: string;
+    reason: string;
+    cashier: string | null;
+    occurred_at: string | null;
+    synced_at: string | null;
+}
+
 interface CashSessionShowProps {
     session: {
         id: number;
@@ -27,6 +40,8 @@ interface CashSessionShowProps {
         opening_amount: string;
         expected_amount: string;
         cash_sales_total: string;
+        movements_net: string;
+        movements_count: number;
         counted_amount: string | null;
         difference: string | null;
         opened_at: string | null;
@@ -38,6 +53,7 @@ interface CashSessionShowProps {
         opened_by: string | null;
         closed_by: string | null;
         sales: SessionSaleRow[];
+        movements: SessionMovementRow[];
     };
 }
 
@@ -109,7 +125,7 @@ export default function CashSessionShow({ session }: CashSessionShowProps) {
                     </p>
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
                     <Card>
                         <CardHeader className="pb-2">
                             <CardDescription>Apertura</CardDescription>
@@ -130,10 +146,20 @@ export default function CashSessionShow({ session }: CashSessionShowProps) {
 
                     <Card>
                         <CardHeader className="pb-2">
+                            <CardDescription>Movimientos de efectivo</CardDescription>
+                            <CardTitle className="text-xl font-semibold">{money.format(Number(session.movements_net))}</CardTitle>
+                        </CardHeader>
+                        <CardContent className="text-muted-foreground text-xs">
+                            {session.movements_count} {session.movements_count === 1 ? 'movimiento manual' : 'movimientos manuales'}
+                        </CardContent>
+                    </Card>
+
+                    <Card>
+                        <CardHeader className="pb-2">
                             <CardDescription>Esperado en caja</CardDescription>
                             <CardTitle className="text-xl font-semibold">{money.format(Number(session.expected_amount))}</CardTitle>
                         </CardHeader>
-                        <CardContent className="text-muted-foreground text-xs">Fondo inicial + pagos en efectivo</CardContent>
+                        <CardContent className="text-muted-foreground text-xs">Fondo + ventas en efectivo + movimientos</CardContent>
                     </Card>
 
                     <Card className={!differenceZero && difference !== null ? 'border-amber-500/40' : ''}>
@@ -174,6 +200,62 @@ export default function CashSessionShow({ session }: CashSessionShowProps) {
                         <CardContent className="text-sm whitespace-pre-line">{session.notes}</CardContent>
                     </Card>
                 )}
+
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Movimientos manuales de efectivo</CardTitle>
+                        <CardDescription>Retiros, depósitos y ajustes registrados desde la terminal durante la sesión.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <div className="overflow-x-auto">
+                            <table className="w-full min-w-[780px] text-sm">
+                                <thead>
+                                    <tr className="text-muted-foreground border-b text-left">
+                                        <th className="px-3 py-2 font-medium">Fecha</th>
+                                        <th className="px-3 py-2 font-medium">Tipo</th>
+                                        <th className="px-3 py-2 font-medium">Motivo</th>
+                                        <th className="px-3 py-2 font-medium">Cajero</th>
+                                        <th className="px-3 py-2 text-right font-medium">Monto</th>
+                                        <th className="px-3 py-2 text-right font-medium">Efecto en caja</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {session.movements.map((movement) => {
+                                        const effect = Number(movement.effect_amount);
+
+                                        return (
+                                            <tr key={movement.id} className="hover:bg-muted/40 border-b last:border-0">
+                                                <td className="px-3 py-3">{formatDateTime(movement.occurred_at)}</td>
+                                                <td className="px-3 py-3">
+                                                    <Badge variant={movement.type === 'withdrawal' ? 'outline' : 'secondary'}>
+                                                        {movement.type_label}
+                                                    </Badge>
+                                                </td>
+                                                <td className="px-3 py-3">{movement.reason}</td>
+                                                <td className="px-3 py-3">{movement.cashier ?? '—'}</td>
+                                                <td className="px-3 py-3 text-right">{money.format(Number(movement.amount))}</td>
+                                                <td
+                                                    className={`px-3 py-3 text-right font-medium ${
+                                                        effect >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                                                    }`}
+                                                >
+                                                    {effect >= 0 ? '+' : '-'}
+                                                    {money.format(Math.abs(effect))}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {session.movements.length === 0 && (
+                            <div className="text-muted-foreground rounded-lg border border-dashed p-8 text-center text-sm">
+                                Esta sesión no tiene movimientos manuales de efectivo.
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
 
                 <Card>
                     <CardHeader>

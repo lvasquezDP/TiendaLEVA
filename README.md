@@ -10,8 +10,8 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 **Fase 0 completada; Fase 1 con facturación manual (falta cobro automático); Fase 2 en curso
 (catálogo, inventario, compras, facturas de proveedor y backend de sincronización POS); Fases 3/4
 del POS operativas (ventas, caja, cajeros/PIN, devoluciones, descuentos/propina y endurecimiento
-offline de la Tanda 4C); reportes básicos de la Tanda 5A hechos, con movimientos manuales de
-efectivo y reportes avanzados/exportaciones pendientes.**
+offline de la Tanda 4C); reportes básicos de la Tanda 5A y movimientos manuales de efectivo
+hechos, con reportes avanzados/exportaciones pendientes.**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,
@@ -83,13 +83,19 @@ efectivo y reportes avanzados/exportaciones pendientes.**
   productos con cantidad devuelta y utilidad, ventas por cajero y cierres de caja con diferencias.
   La utilidad usa el costo del producto capturado como snapshot (`sale_items.unit_cost`) al
   sincronizar cada venta.
+- Movimientos manuales de efectivo: desde `/pos` se registran retiros, depósitos y ajustes con
+  motivo obligatorio, cajero y fecha; se encolan offline en Dexie (`cash_movements`), se envían por
+  `POST /api/pos/sync/cash-movements` (idempotente por UUID) y actualizan el esperado de la caja
+  (retiros restan, depósitos suman, ajustes usan el signo del monto). El backoffice
+  `/app/cash-sessions` muestra el neto de movimientos y su detalle auditable (tipo, monto, efecto,
+  motivo, cajero y fecha).
 - POS `/pos` (Tandas 3B/3C/4A/4B/3F/3G/4C): shell PWA independiente por subdominio con
   emparejamiento por código, catálogo/stock local en IndexedDB (Dexie) alimentado por pull
   incremental, carrito con búsqueda y escaneo, pagos mixtos con cambio, ventas en espera, caja
-  offline con apertura/cierre/arqueo, desbloqueo por cajero/PIN, devoluciones offline con cola
-  propia, folios por rango de terminal, cola local de ventas y eventos de caja idempotente, ticket
-  imprimible 58/80 mm, cola/mantenimiento local, reintentos automáticos y manifest/service worker
-  servidos por rutas del POS.
+  offline con apertura/cierre/arqueo y movimientos manuales, desbloqueo por cajero/PIN,
+  devoluciones offline con cola propia, folios por rango de terminal, cola local de ventas, caja y
+  movimientos idempotente, ticket imprimible 58/80 mm, cola/mantenimiento local, reintentos
+  automáticos y manifest/service worker servidos por rutas del POS.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -471,10 +477,13 @@ La base técnica para el POS offline quedó documentada en
 - **Caja en `/pos`**: antes de cobrar debe haber una sesión de caja abierta (`meta.cash_session`);
   al abrir se captura el fondo inicial y se encola `opened`, cada venta lleva `cash_session_uuid`,
   y al cerrar se captura efectivo contado/notas con diferencia calculada localmente (fondo +
-  pagos en efectivo de recibos/ventas en cola). La cola `cash_events` y el `outbox` se ordenan por
-  secuencia para enviar apertura -> ventas -> cierre; los modales de apertura, cierre y resumen de
-  cierre bloquean la venta hasta abrir una nueva caja. Si el navegador pierde el estado local, el
-  POS recupera la sesión abierta desde `GET /api/pos/me`/`POST /api/pos/pair`.
+  pagos en efectivo netos de devoluciones + movimientos manuales). El botón **Movimiento** permite
+  registrar retiros, depósitos y ajustes con motivo; se guardan en `cash_movements` (Dexie) y
+  afectan el esperado local y el arqueo de cierre. La cola `cash_events`, `cash_movements`, el
+  `outbox` y `return_outbox` se ordenan por secuencia para enviar apertura -> movimientos/ventas/
+  devoluciones -> cierre; los modales de apertura, cierre y resumen de cierre bloquean la venta
+  hasta abrir una nueva caja. Si el navegador pierde el estado local, el POS recupera la sesión
+  abierta desde `GET /api/pos/me`/`POST /api/pos/pair`.
 - **Ticket**: vista imprimible de 58 mm u 80 mm (ancho recordado en Dexie), folio, artículos,
   impuestos, pagos, recibido/cambio y pie de ticket de la tienda; los estados `queued` y
   `needs_review` se marcan en el ticket.
@@ -489,11 +498,11 @@ La base técnica para el POS offline quedó documentada en
   limpieza de recibos locales de más de 30 días y el descarte de rechazados. También hay un botón
   de pantalla completa como base de modo kiosco; el bloqueo dedicado del sistema operativo queda
   fuera de la app.
-- **Pendiente para Fases 3/4/5**: movimientos manuales de efectivo (retiros/depósitos/ajustes),
-  reportes avanzados (inventario valorizado/rotación, compras/cuentas por pagar, exportaciones y
-  reportes programados), validación en hardware real e impresión silenciosa. El backend de
-  sincronización, el contrato v1, las ventas/cajas/devoluciones en `/app`, el equipo/PIN en
-  `/app/team` y el POS `/pos` están documentados en `docs/sync-contract.md`.
+- **Pendiente para Fases 3/4/5**: reportes avanzados (inventario valorizado/rotación,
+  compras/cuentas por pagar, exportaciones y reportes programados), validación en hardware real e
+  impresión silenciosa. El backend de sincronización, el contrato v1, las ventas/cajas/
+  devoluciones en `/app`, el equipo/PIN en `/app/team` y el POS `/pos` están documentados en
+  `docs/sync-contract.md`.
 
 ## Reportes (Tanda 5A)
 
@@ -636,7 +645,7 @@ app/
   Jobs/                     ProcessSupplierDocument
   Mail/                     Correos transaccionales
   Models/Concerns/          BelongsToTenant, Syncable
-  Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, CreditNote, CreditNoteItem, SyncTombstone
+  Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, CashMovement, CreditNote, CreditNoteItem, SyncTombstone
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
@@ -664,7 +673,7 @@ resources/js/
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales
-  api.php                   API POS (/api/pos/pair, /api/pos/me, /api/pos/sync/pull, /api/pos/sync/push, /api/pos/sync/cash-sessions, /api/pos/sync/returns, /api/pos/sync/numbering/claim)
+  api.php                   API POS (/api/pos/pair, /api/pos/me, /api/pos/sync/pull, /api/pos/sync/push, /api/pos/sync/cash-sessions, /api/pos/sync/cash-movements, /api/pos/sync/returns, /api/pos/sync/numbering/claim)
   tenant.php                Workspace /app del tenant
   channels.php              Canales de broadcasting
   auth.php / settings.php   Autenticación y ajustes
@@ -720,17 +729,20 @@ docker compose exec -T app php tests/e2e/prepare.php > tests/e2e/.state.json
 npm run test:e2e
 npx playwright test tests/e2e/specs/auth.spec.ts
 npx playwright test tests/e2e/specs/workspace.spec.ts
-npx playwright test tests/e2e/specs/locations.spec.ts
+npx playwright test tests/e2e/specs/categories.spec.ts
+npx playwright test tests/e2e/specs/taxes.spec.ts
+npx playwright test tests/e2e/specs/products.spec.ts
 ```
 
-Specs actuales: `auth`, `central`, `account`, `settings`, `workspace`, `locations` y `pos-sale`
-(se irán sumando por tanda).
+Specs actuales: `auth`, `central`, `account`, `settings`, `workspace`, `locations`, `categories`,
+`taxes`, `products` y `pos-sale` (se irán sumando por tanda).
 
 `prepare.php` refresca el trial, el stock base, los PIN POS y los códigos de emparejamiento; vuelve a
 ejecutarlo antes de cada corrida completa (el token de recuperación de contraseña es de un solo uso).
 Playwright inicia sesión una vez por rol (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`)
-más `settings` (dueño de `e2e-settings`) y `locations` (dueño de `e2e-locations`), y guarda las
-sesiones en `tests/e2e/.auth/`. El estado (`tests/e2e/.state.json`), las sesiones y los
+más `settings` (dueño de `e2e-settings`), `locations` (dueño de `e2e-locations`), `catalog`
+(dueño de `e2e-catalog`) y `products` (dueño de `e2e-products`), y guarda las sesiones en
+`tests/e2e/.auth/`. El estado (`tests/e2e/.state.json`), las sesiones y los
 resultados (`test-results/`) están ignorados por git. Las pruebas de workspace/POS envían el header
 `X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS de subdominios. Las pruebas que
 descubren un bug se dejan fallando y se documentan en `docs/e2e-known-issues.md`. Playwright aún no

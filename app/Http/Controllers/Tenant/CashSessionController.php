@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Tenant;
 
 use App\Enums\CashSessionStatus;
+use App\Models\CashMovement;
 use App\Models\CashSession;
 use App\Models\Sale;
 use App\Services\Pos\CashSessionManager;
@@ -28,7 +29,7 @@ class CashSessionController extends TenantController
 
         $sessions = CashSession::query()
             ->with(['posDevice:id,name', 'branch:id,name', 'warehouse:id,name'])
-            ->withCount('sales')
+            ->withCount(['sales', 'movements'])
             ->when($status !== '', fn (Builder $query): Builder => $query->where('status', $status))
             ->when($deviceId > 0, fn (Builder $query): Builder => $query->where('pos_device_id', $deviceId))
             ->when($from !== null, fn (Builder $query): Builder => $query->whereDate('opened_at', '>=', $from))
@@ -54,6 +55,7 @@ class CashSessionController extends TenantController
                     'opened_at' => $session->opened_at?->toIso8601String(),
                     'closed_at' => $session->closed_at?->toIso8601String(),
                     'sales_count' => $session->sales_count,
+                    'movements_count' => $session->movements_count,
                     'device' => $session->posDevice?->name,
                     'branch' => $session->branch?->name,
                     'warehouse' => $session->warehouse?->name,
@@ -92,6 +94,12 @@ class CashSessionController extends TenantController
         $expected = $cashSession->status === CashSessionStatus::Closed
             ? (float) ($cashSession->expected_amount ?? 0)
             : $manager->expectedAmount($cashSession);
+        $cashSalesNet = $manager->cashSalesNet($cashSession);
+        $movementsNet = $manager->movementsNet($cashSession);
+        $movements = $cashSession->movements()
+            ->orderBy('occurred_at')
+            ->orderBy('id')
+            ->get();
 
         $sales = $cashSession->sales()
             ->withCount('items')
@@ -118,7 +126,9 @@ class CashSessionController extends TenantController
                 'status_label' => $cashSession->status->label(),
                 'opening_amount' => $cashSession->opening_amount,
                 'expected_amount' => number_format($expected, 2, '.', ''),
-                'cash_sales_total' => number_format(max(0, $expected - (float) $cashSession->opening_amount), 2, '.', ''),
+                'cash_sales_total' => number_format($cashSalesNet, 2, '.', ''),
+                'movements_net' => number_format($movementsNet, 2, '.', ''),
+                'movements_count' => $movements->count(),
                 'counted_amount' => $cashSession->counted_amount,
                 'difference' => $cashSession->difference,
                 'opened_at' => $cashSession->opened_at?->toIso8601String(),
@@ -130,6 +140,18 @@ class CashSessionController extends TenantController
                 'opened_by' => $cashSession->opened_by_name,
                 'closed_by' => $cashSession->closed_by_name,
                 'sales' => $sales,
+                'movements' => $movements->map(fn ($movement): array => [
+                    'id' => $movement->id,
+                    'uuid' => $movement->uuid,
+                    'type' => $movement->type,
+                    'type_label' => CashMovement::typeLabel($movement->type),
+                    'amount' => (string) $movement->amount,
+                    'effect_amount' => number_format($movement->effectAmount(), 2, '.', ''),
+                    'reason' => $movement->reason,
+                    'cashier' => $movement->cashier_name,
+                    'occurred_at' => $movement->occurred_at?->toIso8601String(),
+                    'synced_at' => $movement->synced_at?->toIso8601String(),
+                ])->values(),
             ],
         ]);
     }

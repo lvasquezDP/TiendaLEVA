@@ -2,9 +2,11 @@ import type {
     ClaimRangeResponse,
     MeResponse,
     PairResponse,
+    PosCashMovementPayload,
     PosCashSessionEventPayload,
     PosReturnPayload,
     PosSalePayload,
+    PushCashMovementsResponse,
     PushCashSessionsResponse,
     PushReturnsResponse,
     PushSalesResponse,
@@ -107,6 +109,17 @@ export function pushCashSessions(token: string, events: PosCashSessionEventPaylo
         {
             method: 'POST',
             body: JSON.stringify({ events }),
+        },
+        token,
+    );
+}
+
+export function pushCashMovements(token: string, movements: PosCashMovementPayload[]): Promise<PushCashMovementsResponse> {
+    return request<PushCashMovementsResponse>(
+        '/api/pos/sync/cash-movements',
+        {
+            method: 'POST',
+            body: JSON.stringify({ movements }),
         },
         token,
     );

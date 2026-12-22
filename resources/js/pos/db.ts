@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import type {
     PosBranch,
     PosCashier,
+    PosCashMovementType,
     PosCashSessionEventPayload,
     PosCashSessionEventType,
     PosCategory,
@@ -44,6 +45,20 @@ export interface PosReturnOutboxEntry {
     payload: PosReturnPayload;
 }
 
+export interface PosCashMovementLocal {
+    uuid: string;
+    session_uuid: string;
+    type: PosCashMovementType;
+    amount: string;
+    reason: string;
+    occurred_at: string;
+    cashier_uuid: string;
+    cashier_name: string;
+    status: 'pending' | 'accepted' | 'rejected';
+    error?: string | null;
+    seq: number;
+}
+
 export class PosDatabase extends Dexie {
     products!: Table<PosProduct, string>;
     categories!: Table<PosCategory, string>;
@@ -57,6 +72,7 @@ export class PosDatabase extends Dexie {
     cash_events!: Table<PosCashEvent, string>;
     credit_notes!: Table<PosCreditNoteLocal, string>;
     return_outbox!: Table<PosReturnOutboxEntry, string>;
+    cash_movements!: Table<PosCashMovementLocal, string>;
     meta!: Table<PosMetaRow, string>;
 
     constructor() {
@@ -90,6 +106,9 @@ export class PosDatabase extends Dexie {
         this.version(5).stores({
             credit_notes: 'uuid, sale_uuid, status, returned_at',
             return_outbox: 'uuid, created_at, seq',
+        });
+        this.version(6).stores({
+            cash_movements: 'uuid, session_uuid, status, occurred_at, seq',
         });
     }
 }

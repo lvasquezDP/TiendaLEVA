@@ -3,6 +3,7 @@
 namespace App\Services\Pos;
 
 use App\Enums\CashSessionStatus;
+use App\Models\CashMovement;
 use App\Models\CashSession;
 use App\Models\PosDevice;
 use Carbon\Carbon;
@@ -36,10 +37,21 @@ class CashSessionManager
 
     /**
      * Importe esperado en caja: fondo inicial + pagos en efectivo de las ventas
-     * de la sesión. En el futuro los movimientos manuales de efectivo
-     * (retiros/depósitos/ajustes) se sumarán aquí.
+     * de la sesión - devoluciones en efectivo + movimientos manuales
+     * (depósitos, retiros y ajustes). Los retiros restan, los depósitos suman y
+     * los ajustes usan el signo de su monto.
      */
     public function expectedAmount(CashSession $session): float
+    {
+        return round(
+            (float) $session->opening_amount
+            + $this->cashSalesNet($session)
+            + $this->movementsNet($session),
+            2,
+        );
+    }
+
+    public function cashSalesNet(CashSession $session): float
     {
         $cashSales = (float) DB::table('sale_payments')
             ->join('sales', 'sales.id', '=', 'sale_payments.sale_id')
@@ -54,7 +66,244 @@ class CashSessionManager
             ->where('refund_method', 'cash')
             ->sum('refund_amount');
 
-        return round((float) $session->opening_amount + $cashSales - $cashRefunds, 2);
+        return round($cashSales - $cashRefunds, 2);
+    }
+
+    public function movementsNet(CashSession $session): float
+    {
+        $movements = DB::table('cash_movements')
+            ->where('tenant_id', $session->tenant_id)
+            ->where('cash_session_id', $session->id)
+            ->get(['type', 'amount']);
+
+        $net = 0.0;
+
+        foreach ($movements as $movement) {
+            $amount = round((float) $movement->amount, 2);
+
+            $net += match ($movement->type) {
+                CashMovement::TYPE_WITHDRAWAL => -abs($amount),
+                CashMovement::TYPE_DEPOSIT => abs($amount),
+                CashMovement::TYPE_ADJUSTMENT => $amount,
+                default => 0.0,
+            };
+        }
+
+        return round($net, 2);
+    }
+
+    /**
+     * Aplica movimientos manuales de efectivo enviados por una terminal. El
+     * UUID del movimiento es la clave de idempotencia; el cajero se valida con
+     * PosCashierResolver y la sesión debe estar abierta y pertenecer a la
+     * terminal autenticada.
+     *
+     * @param  array<int, array<string, mixed>>  $movements
+     * @return array<string, mixed>
+     */
+    public function pushMovements(PosDevice $device, array $movements): array
+    {
+        $results = [];
+
+        foreach ($movements as $movementData) {
+            $results[] = $this->pushMovement($device, $movementData);
+        }
+
+        return [
+            'api_version' => '1',
+            'server_time' => now()->toIso8601String(),
+            'results' => $results,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function pushMovement(PosDevice $device, array $data): array
+    {
+        $uuid = Str::lower(trim((string) ($data['uuid'] ?? '')));
+        $type = Str::lower(trim((string) ($data['type'] ?? '')));
+        $sessionUuid = Str::lower(trim((string) ($data['cash_session_uuid'] ?? '')));
+
+        $existing = CashMovement::query()->where('uuid', $uuid)->first();
+
+        if ($existing !== null) {
+            $existingSession = $existing->cashSession;
+
+            if ($existingSession === null || (int) $existingSession->pos_device_id !== (int) $device->id) {
+                return $this->movementResult($uuid, $type, 'rejected', null, null, ['El movimiento pertenece a otra terminal.']);
+            }
+
+            return $this->movementResult($uuid, $type, 'duplicate', $existing, $this->loadRelations($existingSession));
+        }
+
+        if (! in_array($type, array_keys(CashMovement::typeLabels()), true)) {
+            return $this->movementResult($uuid, $type, 'rejected', null, null, ['El tipo de movimiento no es válido.']);
+        }
+
+        $amountInput = $data['amount'] ?? null;
+
+        if (! is_numeric($amountInput)) {
+            return $this->movementResult($uuid, $type, 'rejected', null, null, ['El monto del movimiento debe ser numérico.']);
+        }
+
+        $amount = round((float) $amountInput, 2);
+
+        if (in_array($type, [CashMovement::TYPE_WITHDRAWAL, CashMovement::TYPE_DEPOSIT], true) && $amount <= 0) {
+            return $this->movementResult($uuid, $type, 'rejected', null, null, ['El monto debe ser mayor que cero.']);
+        }
+
+        if ($type === CashMovement::TYPE_ADJUSTMENT && abs($amount) < 0.005) {
+            return $this->movementResult($uuid, $type, 'rejected', null, null, ['El ajuste no puede ser cero.']);
+        }
+
+        $reason = trim((string) ($data['reason'] ?? ''));
+
+        if ($reason === '') {
+            return $this->movementResult($uuid, $type, 'rejected', null, null, ['El motivo del movimiento es obligatorio.']);
+        }
+
+        $reason = mb_substr($reason, 0, 255);
+        $cashier = $this->cashierResolver->resolve((int) $device->tenant_id, $data['cashier_uuid'] ?? null);
+
+        if ($cashier === null) {
+            return $this->movementResult($uuid, $type, 'rejected', null, null, ['El cajero no existe o no puede operar el POS en esta tienda.']);
+        }
+
+        try {
+            $occurredAt = isset($data['occurred_at']) && $data['occurred_at'] !== null
+                ? Carbon::parse((string) $data['occurred_at'])->setTimezone((string) config('app.timezone', 'UTC'))
+                : now();
+        } catch (Throwable) {
+            return $this->movementResult($uuid, $type, 'rejected', null, null, ['La fecha del movimiento no es válida.']);
+        }
+
+        $session = CashSession::query()
+            ->where('uuid', $sessionUuid)
+            ->where('pos_device_id', $device->id)
+            ->first();
+
+        if ($session === null || $session->status !== CashSessionStatus::Open) {
+            return $this->movementResult(
+                $uuid,
+                $type,
+                'rejected',
+                null,
+                null,
+                ['La sesión de caja no existe, está cerrada o no pertenece a esta terminal.'],
+            );
+        }
+
+        try {
+            /** @var array{0: CashMovement, 1: bool} $outcome */
+            $outcome = DB::transaction(function () use (
+                $device,
+                $uuid,
+                $type,
+                $amount,
+                $reason,
+                $cashier,
+                $occurredAt,
+                $session,
+            ): array {
+                /** @var CashSession $lockedSession */
+                $lockedSession = CashSession::query()
+                    ->whereKey($session->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($lockedSession->status !== CashSessionStatus::Open) {
+                    throw ValidationException::withMessages([
+                        'cash_session' => 'La sesión de caja ya está cerrada.',
+                    ]);
+                }
+
+                $existingInTransaction = CashMovement::query()->where('uuid', $uuid)->first();
+
+                if ($existingInTransaction !== null) {
+                    return [$existingInTransaction, false];
+                }
+
+                $movement = CashMovement::query()->create([
+                    'tenant_id' => $device->tenant_id,
+                    'uuid' => $uuid,
+                    'cash_session_id' => $lockedSession->id,
+                    'type' => $type,
+                    'amount' => number_format($amount, 2, '.', ''),
+                    'reason' => $reason,
+                    'cashier_membership_id' => $cashier->id,
+                    'cashier_uuid' => $cashier->uuid,
+                    'cashier_name' => $cashier->user?->name,
+                    'occurred_at' => $occurredAt,
+                    'synced_at' => now(),
+                ]);
+
+                return [$movement, true];
+            });
+        } catch (ValidationException $exception) {
+            return $this->movementResult(
+                $uuid,
+                $type,
+                'rejected',
+                null,
+                null,
+                collect($exception->errors())->flatten()->values()->all(),
+            );
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return $this->movementResult($uuid, $type, 'rejected', null, null, ['No se pudo registrar el movimiento de caja.']);
+        }
+
+        [$movement, $created] = $outcome;
+        $freshSession = $this->loadRelations($session);
+
+        return $this->movementResult($uuid, $type, $created ? 'accepted' : 'duplicate', $movement, $freshSession);
+    }
+
+    /**
+     * @param  array<int, string>  $errors
+     * @return array<string, mixed>
+     */
+    private function movementResult(
+        string $uuid,
+        string $type,
+        string $status,
+        ?CashMovement $movement,
+        ?CashSession $session,
+        array $errors = [],
+    ): array {
+        return [
+            'uuid' => $uuid,
+            'type' => $type,
+            'status' => $status,
+            'movement' => $movement !== null ? $this->movementPayload($movement, $session) : null,
+            'session' => $session !== null ? $this->sessionPayload($session) : null,
+            'errors' => $errors,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function movementPayload(CashMovement $movement, ?CashSession $session = null): array
+    {
+        $session ??= $movement->cashSession;
+
+        return [
+            'uuid' => $movement->uuid,
+            'cash_session_uuid' => $session?->uuid,
+            'type' => $movement->type,
+            'type_label' => CashMovement::typeLabel($movement->type),
+            'amount' => (string) $movement->amount,
+            'effect_amount' => number_format($movement->effectAmount(), 2, '.', ''),
+            'reason' => $movement->reason,
+            'cashier_uuid' => $movement->cashier_uuid,
+            'cashier_name' => $movement->cashier_name,
+            'occurred_at' => $movement->occurred_at?->toIso8601String(),
+            'synced_at' => $movement->synced_at?->toIso8601String(),
+        ];
     }
 
     /**

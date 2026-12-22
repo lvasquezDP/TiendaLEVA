@@ -36,8 +36,10 @@ atribución en el POS (Tanda 4B), las devoluciones/notas de crédito con backoff
 (Tanda 4C: rangos pre-reclamados, reintentos con backoff, storage persistente, cola/mantenimiento,
 actualización controlada, pantalla completa y prueba Playwright de red intermitente) y los reportes
 básicos (Tanda 5A: ventas, utilidad, productos, cajeros, cajas y métodos de pago en `/app/reports`)
-también están hechos; faltan movimientos manuales de efectivo, reportes avanzados/exportaciones,
-validación con documentos reales/credenciales externas; chat y producción siguen pendientes.
+y los movimientos manuales de efectivo (retiros/depósitos/ajustes desde el POS con
+`POST /api/pos/sync/cash-movements`, auditoría y efecto en caja) también están hechos; faltan
+reportes avanzados/exportaciones, validación con documentos reales/credenciales externas; chat y
+producción siguen pendientes.
 
 ---
 
@@ -381,15 +383,15 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       notas de crédito; devoluciones aplican descuento proporcional por cantidad.
 - [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
       descuentos por línea y propina, caja offline, cajero/PIN y devoluciones; backoffice de
-      ventas/cajas/devoluciones/equipo, endurecimiento offline (4C) y reportes básicos (5A)
-      hechos; faltan movimientos manuales de efectivo, impresión silenciosa y reportes avanzados.
+      ventas/cajas/devoluciones/equipo, endurecimiento offline (4C), reportes básicos (5A) y
+      movimientos manuales de efectivo hechos; faltan impresión silenciosa y reportes avanzados.
 
 ## Fase 3 — POS online
 
-**Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera, caja offline,
-cajero/PIN con atribución, devoluciones, descuentos por línea, propina y endurecimiento offline;
-roles, permisos, equipo del backoffice y reportes básicos por cajero hechos; faltan movimientos
-manuales de efectivo, reportes avanzados e impresión silenciosa).**
+**Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera, caja offline con
+movimientos manuales, cajero/PIN con atribución, devoluciones, descuentos por línea, propina y
+endurecimiento offline; roles, permisos, equipo del backoffice y reportes básicos por cajero
+hechos; faltan reportes avanzados e impresión silenciosa).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
@@ -402,8 +404,12 @@ manuales de efectivo, reportes avanzados e impresión silenciosa).**
 - [x] Pagos mixtos, cálculo de cambio y propina opcional: pagos mixtos (efectivo/tarjeta/
       transferencia), cambio y propina opcional separada del total de productos (Tanda 3G).
 - [x] Sesiones de caja (Tandas 3D/4A): apertura, cierre y arqueo por terminal con backoffice
-      `/app/cash-sessions`, sync y flujo offline en el POS; movimientos manuales de efectivo
-      (retiros/depósitos/ajustes) pendientes para una tanda posterior.
+      `/app/cash-sessions`, sync y flujo offline en el POS.
+- [x] Movimientos manuales de efectivo: retiros, depósitos y ajustes desde `/pos` (modal
+      `CashMovementModal`, motivo obligatorio, cajero/fecha y cola offline `cash_movements`),
+      endpoint idempotente `POST /api/pos/sync/cash-movements` (`CashSessionManager::pushMovements`,
+      tabla `cash_movements`), efecto en `expected_amount` (retiros restan, depósitos suman,
+      ajustes con signo) y detalle auditable (neto + filas) en `/app/cash-sessions`.
 - [x] Numeración consecutiva por tienda/terminal (`PosNumberingService` + reclamo de rangos y
       consumo de folios en el POS).
 - [~] Ticket 58/80 mm: vista imprimible con ancho seleccionable y pie de ticket; impresión
@@ -438,8 +444,9 @@ manuales de efectivo, reportes avanzados e impresión silenciosa).**
       `resources/pos/`).
 - [x] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes, stock, cajeros
       (`cashiers`), outbox, recibos, meta de caja (`cash_session`), cola de eventos de caja
-      (`cash_events`), notas de crédito locales (`credit_notes`), cola de devoluciones
-      (`return_outbox`) y meta local (cursor, numeración, descuentos, ventas en espera).
+      (`cash_events`), movimientos manuales de efectivo (`cash_movements`), notas de crédito
+      locales (`credit_notes`), cola de devoluciones (`return_outbox`) y meta local (cursor,
+      numeración, descuentos, ventas en espera).
 - [x] Cajero/PIN offline: selección de cajero sincronizado con PIN POS, desbloqueo local con hash,
       bloqueo/cambio de cajero, `cashier_uuid` en ventas/eventos de caja y ticket con cajero; el
       turno se bloquea al recargar y no se cobra sin cajero desbloqueado.
@@ -451,9 +458,10 @@ manuales de efectivo, reportes avanzados e impresión silenciosa).**
       cajero desde `meta.discounts`, propina opcional en el modal de cobro, ticket con descuentos y
       propina, y validación de pagos contra total + propina.
 - [x] Caja offline en POS: modal de apertura con fondo inicial, indicador de sesión abierta,
-      cierre con efectivo contado/notas/diferencia calculada localmente, resumen de cierre con
-      estado de sincronización, y cola ordenada de eventos de caja + ventas. El POS bloquea el
-      cobro sin caja abierta y recupera la sesión abierta del servidor al iniciar.
+      cierre con efectivo contado/notas/diferencia calculada localmente (incluye movimientos),
+      resumen de cierre con estado de sincronización, modal de movimientos manuales con historial
+      local y cola ordenada de eventos de caja + movimientos + ventas. El POS bloquea el cobro sin
+      caja abierta y recupera la sesión abierta del servidor al iniciar.
 - [x] Outbox y sincronización push/pull con reintentos: ventas/devoluciones/caja encoladas por
       UUID, un solo vaciado activo ordenado por secuencia, rango de folios pre-reclamado al
       sincronizar para vender sin red, ticket pendiente si el servidor no responde, recibos
@@ -525,8 +533,8 @@ manuales de efectivo, reportes avanzados e impresión silenciosa).**
 - [~] Sincronización POS offline: Tandas 2A-2C (UUIDs, tombstones, contrato, auth, `pull`
       incremental, `push` idempotente de ventas, rangos de numeración), backoffice de ventas (3A),
       PWA `/pos` (3B/3C/4A/4B/3F/3G/4C), caja por terminal con sync/offline (3D/4A), devoluciones,
-      cajero/PIN, descuentos/propina y endurecimiento offline hechos; faltan validar con
-      terminales reales y movimientos manuales de efectivo.
+      cajero/PIN, descuentos/propina, endurecimiento offline y movimientos manuales de efectivo
+      hechos; faltan validar con terminales reales.
 - [~] POS online y offline: venta, caja, devoluciones, descuentos, propina, cajero/PIN y
       reintentos/storage/cola offline operativos en `/pos`; faltan impresión silenciosa, hardware
       real y bloqueo kiosco del sistema operativo.
@@ -535,7 +543,7 @@ manuales de efectivo, reportes avanzados e impresión silenciosa).**
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 194 tests / 2734 assertions en la suite PHP al cierre de esta actualización; Playwright
+- [~] Tests: 197 tests / 2920 assertions en la suite PHP al cierre de esta actualización; Playwright
       E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
@@ -596,12 +604,17 @@ manuales de efectivo, reportes avanzados e impresión silenciosa).**
     rangos de la terminal. Un push con folio fuera de rango o duplicado se rechaza sin persistir.
 21. Las sesiones de caja las orquesta `CashSessionManager` (`POST /api/pos/sync/cash-sessions`):
     una sola sesión abierta por terminal (`lockForUpdate`), eventos idempotentes por UUID de sesión,
-    cierre con `expected_amount = opening_amount + pagos en efectivo de ventas vinculadas` y
+    cierre con `expected_amount = opening_amount + pagos en efectivo de ventas vinculadas -
+    reembolsos en efectivo de notas de crédito + efecto neto de movimientos manuales` y
     `difference = counted_amount - expected_amount`. Las ventas con `cash_session_uuid` exigen una
     sesión abierta de la misma terminal y se vinculan por `cash_session_id`; una sesión cerrada
-    rechaza ventas nuevas. Los movimientos manuales de efectivo futuros deben sumar al esperado en
-    el mismo servicio. En el POS, la cola local ordena apertura, ventas y cierre antes de enviar y
-    nunca permite cobrar sin sesión abierta.
+    rechaza ventas, devoluciones y movimientos nuevos. Los movimientos manuales
+    (`POST /api/pos/sync/cash-movements`, tabla `cash_movements`) son idempotentes por UUID, exigen
+    sesión abierta de la terminal, tipo `withdrawal`/`deposit`/`adjustment`, motivo y cajero
+    validado; retiros restan (monto positivo), depósitos suman y ajustes usan el signo del monto.
+    Deben seguir pasando por `CashSessionManager::expectedAmount`/`movementsNet`; nunca mutar el
+    esperado por fuera. En el POS, la cola local ordena apertura, movimientos/ventas/devoluciones y
+    cierre antes de enviar y nunca permite cobrar sin sesión abierta.
 22. Los permisos de tienda viven en `MembershipRole` y los evalúa `TenantAccess`; cada ruta de
     módulo en `/app` debe llevar `tenant.can:<permiso>`. Los props `tenantRole`/`tenantPermissions`
     solo controlan visibilidad en la UI. Los cambios de equipo pasan por `TeamManager`: un admin no
@@ -660,8 +673,8 @@ manuales de efectivo, reportes avanzados e impresión silenciosa).**
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
   caja por terminal con backoffice/sync (3D), caja offline en el POS (4A), roles/equipo del
   backoffice (3E), cajero/PIN con atribución (4B), devoluciones/notas de crédito (3F),
-  descuentos/propina (3G), endurecimiento offline (4C) y reportes básicos (5A) listos; faltan
-  movimientos manuales de efectivo, cancelaciones, reportes avanzados/exportaciones, definir
+  descuentos/propina (3G), endurecimiento offline (4C), reportes básicos (5A) y movimientos
+  manuales de efectivo listos; faltan cancelaciones, reportes avanzados/exportaciones, definir
   hardware (PC/tablet) e impresión silenciosa/bloqueo kiosco del sistema operativo.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
@@ -691,12 +704,12 @@ manuales de efectivo, reportes avanzados e impresión silenciosa).**
 
 ## 9. Próximo paso recomendado
 
-1. Movimientos manuales de efectivo (retiros/depósitos/ajustes) con auditoría y efecto en el
-   esperado de caja/POS.
-2. Reportes avanzados (inventario valorizado/rotación, compras/CxP, exportaciones CSV/Excel y
+1. Reportes avanzados (inventario valorizado/rotación, compras/CxP, exportaciones CSV/Excel y
    programados) y validación en hardware real/impresión silenciosa del POS.
-3. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
+2. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
    de Fase 1 (pasarela, suscripción recurrente, webhooks idempotentes).
+3. Chat/soporte en tiempo real (Reverb) y endurecimiento de producción (backups, monitoreo,
+   2FA, despliegue y beta).
 
 > Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay
 > una limitación. Mantener las fases y los invariantes actualizados cuando cambie el diseño.
