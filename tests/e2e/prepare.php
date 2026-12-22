@@ -22,6 +22,8 @@ use App\Services\Pos\PosDeviceManager;
 use App\Services\Pos\PosNumberingService;
 use App\Services\Pos\SaleSyncService;
 use App\Services\Purchasing\PurchaseManager;
+use App\Services\Purchasing\PurchasePaymentManager;
+use App\Services\Sales\CreditNoteManager;
 use App\Services\Tenancy\TenantProvisioner;
 use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Console\Kernel;
@@ -1446,6 +1448,332 @@ if ($cashSessionsPreviousTenant !== null) {
     $cashSessionsContext->forget();
 }
 
+$reportsUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-reports@tiendaleva.test'],
+    [
+        'name' => 'Dueño Reportes E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$reportsCashierUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-reports-cashier@tiendaleva.test'],
+    [
+        'name' => 'Cajera Reportes E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$reportsTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-reports'],
+    [
+        'name' => 'Tienda Reportes E2E',
+        'domain' => 'e2e-reports.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($reportsTenant);
+app(SubscriptionManager::class)->startTrial($reportsTenant, $plan);
+
+$reportsOwnerMembership = $reportsTenant->memberships()->updateOrCreate(
+    ['user_id' => $reportsUser->id],
+    ['role' => 'owner'],
+);
+$reportsCashierMembership = $reportsTenant->memberships()->updateOrCreate(
+    ['user_id' => $reportsCashierUser->id],
+    ['role' => 'cashier'],
+);
+
+$reportsContext = app(TenantContext::class);
+$reportsPreviousTenant = $reportsContext->get();
+$reportsContext->set($reportsTenant);
+
+DB::table('credit_note_items')->where('tenant_id', $reportsTenant->id)->delete();
+DB::table('credit_notes')->where('tenant_id', $reportsTenant->id)->delete();
+DB::table('cash_movements')->where('tenant_id', $reportsTenant->id)->delete();
+DB::table('sales')->where('tenant_id', $reportsTenant->id)->delete();
+$reportsTenant->cashSessions()->delete();
+DB::table('purchase_payments')->where('tenant_id', $reportsTenant->id)->delete();
+DB::table('purchase_items')->whereIn('purchase_id', function ($query) use ($reportsTenant): void {
+    $query->select('id')->from('purchases')->where('tenant_id', $reportsTenant->id);
+})->delete();
+DB::table('purchases')->where('tenant_id', $reportsTenant->id)->delete();
+DB::table('pos_number_ranges')->where('tenant_id', $reportsTenant->id)->delete();
+DB::table('pos_number_sequences')->where('tenant_id', $reportsTenant->id)->delete();
+$reportsTenant->posDevices()->get()->each->delete();
+$reportsTenant->products()->get()->each->delete();
+
+$reportsBranch1 = $reportsTenant->branches()->orderBy('id')->firstOrFail();
+$reportsWarehouse1 = $reportsTenant->warehouses()->where('is_default', true)->first()
+    ?? $reportsTenant->warehouses()->orderBy('id')->firstOrFail();
+
+$reportsBranch2 = $reportsTenant->branches()->updateOrCreate(
+    ['name' => 'Sucursal Reportes 2'],
+    ['is_active' => true],
+);
+$reportsWarehouse2 = $reportsTenant->warehouses()->updateOrCreate(
+    ['branch_id' => $reportsBranch2->id, 'name' => 'Almacén Reportes 2'],
+    ['code' => 'REP-2', 'is_default' => false],
+);
+
+$reportsCategory = $reportsTenant->categories()->updateOrCreate(
+    ['name' => 'Reportes E2E'],
+    ['is_active' => true],
+);
+$reportsTax = $reportsTenant->taxes()->updateOrCreate(
+    ['name' => 'IVA Reportes E2E'],
+    ['rate' => 16, 'is_included' => false, 'is_active' => true],
+);
+
+$reportsProductA = $reportsTenant->products()->create([
+    'name' => 'Café Reportes E2E',
+    'sku' => 'REP-001',
+    'category_id' => $reportsCategory->id,
+    'tax_id' => $reportsTax->id,
+    'unit' => 'unit',
+    'price' => 100,
+    'cost' => 60,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+
+$reportsProductB = $reportsTenant->products()->create([
+    'name' => 'Té Reportes E2E',
+    'sku' => 'REP-002',
+    'category_id' => $reportsCategory->id,
+    'tax_id' => $reportsTax->id,
+    'unit' => 'unit',
+    'price' => 50,
+    'cost' => 20,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+
+$reportsStockManager = app(StockManager::class);
+$reportsStockManager->recordInitial($reportsProductA, $reportsWarehouse1, 20, 60, $reportsUser, 2);
+$reportsStockManager->recordInitial($reportsProductA, $reportsWarehouse2, 5, 60, $reportsUser, 2);
+$reportsStockManager->recordInitial($reportsProductB, $reportsWarehouse1, 3, 20, $reportsUser, 5);
+$reportsStockManager->recordInitial($reportsProductB, $reportsWarehouse2, 8, 20, $reportsUser, 2);
+
+$reportsDeviceManager = app(PosDeviceManager::class);
+$reportsDevice1 = $reportsDeviceManager->create(
+    $reportsTenant,
+    $reportsBranch1,
+    $reportsWarehouse1,
+    'Caja Reportes 1 E2E',
+)['device'];
+$reportsDevice2 = $reportsDeviceManager->create(
+    $reportsTenant,
+    $reportsBranch2,
+    $reportsWarehouse2,
+    'Caja Reportes 2 E2E',
+)['device'];
+
+$reportsNumbering = app(PosNumberingService::class);
+$reportsRange1 = $reportsNumbering->claimRange($reportsDevice1, 'POS', 5);
+$reportsRange2 = $reportsNumbering->claimRange($reportsDevice2, 'POS', 5);
+$reportsCashManager = app(CashSessionManager::class);
+$reportsSaleSync = app(SaleSyncService::class);
+
+$reportsSaleDateCarbon = now()->subDays(2)->setTime(12, 0);
+$reportsPurchaseDate = now()->subDays(3)->toDateString();
+$reportsPaymentDate = now()->subDay()->toDateString();
+$reportsFromDate = now()->subDays(10)->toDateString();
+$reportsToDate = now()->toDateString();
+
+$reportsClosedSessionUuid = (string) Str::uuid();
+$reportsOpenSessionUuid = (string) Str::uuid();
+
+$reportsCashManager->push($reportsDevice1, [[
+    'uuid' => $reportsClosedSessionUuid,
+    'type' => 'opened',
+    'opened_at' => $reportsSaleDateCarbon->copy()->setTime(8, 0)->toIso8601String(),
+    'opening_amount' => '500.00',
+    'cashier_uuid' => $reportsCashierMembership->uuid,
+]]);
+
+$reportsCashManager->pushMovements($reportsDevice1, [[
+    'uuid' => (string) Str::uuid(),
+    'cash_session_uuid' => $reportsClosedSessionUuid,
+    'type' => 'deposit',
+    'amount' => '50.00',
+    'reason' => 'Cambio reportes',
+    'cashier_uuid' => $reportsCashierMembership->uuid,
+    'occurred_at' => $reportsSaleDateCarbon->copy()->setTime(9, 0)->toIso8601String(),
+]]);
+
+$reportsSaleA1Result = $reportsSaleSync->push($reportsDevice1, [[
+    'uuid' => (string) Str::uuid(),
+    'series' => 'POS',
+    'number' => $reportsRange1['start'],
+    'sold_at' => $reportsSaleDateCarbon->copy()->setTime(10, 0)->toIso8601String(),
+    'cash_session_uuid' => $reportsClosedSessionUuid,
+    'cashier_uuid' => $reportsCashierMembership->uuid,
+    'items' => [[
+        'product_uuid' => $reportsProductA->uuid,
+        'quantity' => '2',
+        'unit_price' => '100.00',
+        'tax_rate' => '16.00',
+        'tax_included' => false,
+    ]],
+    'payments' => [
+        ['method' => 'cash', 'amount' => '232.00'],
+    ],
+    'totals' => ['subtotal' => '200.00', 'tax_total' => '32.00', 'total' => '232.00'],
+]]);
+
+$reportsSaleA2Result = $reportsSaleSync->push($reportsDevice1, [[
+    'uuid' => (string) Str::uuid(),
+    'series' => 'POS',
+    'number' => $reportsRange1['start'] + 1,
+    'sold_at' => $reportsSaleDateCarbon->copy()->setTime(11, 0)->toIso8601String(),
+    'cash_session_uuid' => $reportsClosedSessionUuid,
+    'cashier_uuid' => $reportsCashierMembership->uuid,
+    'items' => [[
+        'product_uuid' => $reportsProductA->uuid,
+        'quantity' => '1',
+        'unit_price' => '100.00',
+        'tax_rate' => '16.00',
+        'tax_included' => false,
+        'discount_type' => 'percent',
+        'discount_value' => '10',
+        'discount_reason' => 'Promo reportes',
+    ]],
+    'tip_amount' => '20.00',
+    'payments' => [
+        ['method' => 'cash', 'amount' => '100.00'],
+        ['method' => 'card', 'amount' => '24.40', 'reference' => 'REP-CARD'],
+    ],
+    'totals' => ['subtotal' => '90.00', 'tax_total' => '14.40', 'total' => '104.40'],
+]]);
+
+$reportsCashManager->push($reportsDevice2, [[
+    'uuid' => $reportsOpenSessionUuid,
+    'type' => 'opened',
+    'opened_at' => $reportsSaleDateCarbon->copy()->setTime(9, 0)->toIso8601String(),
+    'opening_amount' => '200.00',
+    'cashier_uuid' => $reportsCashierMembership->uuid,
+]]);
+
+$reportsSaleB1Result = $reportsSaleSync->push($reportsDevice2, [[
+    'uuid' => (string) Str::uuid(),
+    'series' => 'POS',
+    'number' => $reportsRange2['start'],
+    'sold_at' => $reportsSaleDateCarbon->copy()->setTime(12, 0)->toIso8601String(),
+    'cash_session_uuid' => $reportsOpenSessionUuid,
+    'cashier_uuid' => $reportsCashierMembership->uuid,
+    'items' => [[
+        'product_uuid' => $reportsProductA->uuid,
+        'quantity' => '1',
+        'unit_price' => '100.00',
+        'tax_rate' => '16.00',
+        'tax_included' => false,
+    ]],
+    'payments' => [
+        ['method' => 'card', 'amount' => '116.00', 'reference' => 'REP-B2'],
+    ],
+    'totals' => ['subtotal' => '100.00', 'tax_total' => '16.00', 'total' => '116.00'],
+]]);
+
+foreach ([$reportsSaleA1Result, $reportsSaleA2Result, $reportsSaleB1Result] as $reportsSaleResult) {
+    if (($reportsSaleResult['results'][0]['status'] ?? null) !== 'accepted') {
+        throw new RuntimeException('No se pudo preparar una venta para reportes: '.json_encode($reportsSaleResult['results'][0] ?? $reportsSaleResult, JSON_UNESCAPED_UNICODE));
+    }
+}
+
+$reportsCashManager->push($reportsDevice1, [[
+    'uuid' => $reportsClosedSessionUuid,
+    'type' => 'closed',
+    'closed_at' => $reportsSaleDateCarbon->copy()->setTime(18, 0)->toIso8601String(),
+    'counted_amount' => '872.00',
+    'notes' => 'Faltó cambio de $10',
+    'cashier_uuid' => $reportsOwnerMembership->uuid,
+]]);
+
+$reportsSaleA1 = $reportsTenant->sales()->where('series', 'POS')->where('number', $reportsRange1['start'])->firstOrFail();
+$reportsSaleA2 = $reportsTenant->sales()->where('series', 'POS')->where('number', $reportsRange1['start'] + 1)->firstOrFail();
+$reportsSaleB1 = $reportsTenant->sales()->where('series', 'POS')->where('number', $reportsRange2['start'])->firstOrFail();
+
+$reportsReturn = app(CreditNoteManager::class)->createFromBackoffice(
+    $reportsSaleA1,
+    $reportsCashierUser,
+    [
+        'refund_method' => 'cash',
+        'notes' => 'Devolución reportes',
+        'items' => [
+            ['sale_item_id' => $reportsSaleA1->items()->firstOrFail()->id, 'quantity' => '1'],
+        ],
+    ],
+);
+$reportsReturnDate = $reportsReturn->returned_at
+    ->copy()
+    ->setTimezone((string) $reportsTenant->timezone)
+    ->toDateString();
+
+$reportsSupplier1 = $reportsTenant->suppliers()->updateOrCreate(
+    ['name' => 'Proveedor Reportes Uno'],
+    ['is_active' => true],
+);
+$reportsSupplier2 = $reportsTenant->suppliers()->updateOrCreate(
+    ['name' => 'Proveedor Reportes Dos'],
+    ['is_active' => true],
+);
+
+$reportsPurchaseManager = app(PurchaseManager::class);
+$reportsPurchase1 = $reportsPurchaseManager->create(
+    $reportsTenant,
+    $reportsSupplier1,
+    $reportsWarehouse1,
+    $reportsUser,
+    ['document_number' => 'FAC-REP-1', 'purchased_at' => $reportsPurchaseDate, 'notes' => 'Compra reportes'],
+    [['product_id' => $reportsProductA->id, 'quantity' => 5, 'unit_cost' => 60]],
+);
+$reportsPurchaseManager->receive($reportsPurchase1, $reportsStockManager, $reportsUser);
+
+$reportsPurchase2 = $reportsPurchaseManager->create(
+    $reportsTenant,
+    $reportsSupplier1,
+    $reportsWarehouse1,
+    $reportsUser,
+    ['document_number' => 'FAC-REP-2', 'purchased_at' => now()->subDay()->toDateString(), 'notes' => 'Borrador reportes'],
+    [['product_id' => $reportsProductB->id, 'quantity' => 2, 'unit_cost' => 20]],
+);
+
+$reportsPurchase3 = $reportsPurchaseManager->create(
+    $reportsTenant,
+    $reportsSupplier2,
+    $reportsWarehouse2,
+    $reportsUser,
+    ['document_number' => 'FAC-REP-3', 'purchased_at' => now()->subDay()->toDateString(), 'notes' => 'Cancelada reportes'],
+    [['product_id' => $reportsProductA->id, 'quantity' => 1, 'unit_cost' => 60]],
+);
+$reportsPurchaseManager->cancel($reportsPurchase3);
+
+app(PurchasePaymentManager::class)->register($reportsPurchase1, $reportsUser, [
+    'amount' => 200,
+    'method' => 'transfer',
+    'reference' => 'TRF-REP',
+    'notes' => 'Anticipo reportes',
+    'paid_at' => $reportsPaymentDate,
+]);
+
+$reportsClosedSession = $reportsTenant->cashSessions()->where('uuid', $reportsClosedSessionUuid)->firstOrFail();
+$reportsOpenSession = $reportsTenant->cashSessions()->where('uuid', $reportsOpenSessionUuid)->firstOrFail();
+
+if ($reportsPreviousTenant !== null) {
+    $reportsContext->set($reportsPreviousTenant);
+} else {
+    $reportsContext->forget();
+}
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -1860,4 +2188,40 @@ echo json_encode([
     'cashSessionsRecentDate' => $cashSessionsOpenStart->toDateString(),
     'cashSessionsOwnerName' => $cashSessionsUser->name,
     'cashSessionsCashierName' => $cashSessionsCashierUser->name,
+    'reportsUser' => [
+        'email' => $reportsUser->email,
+        'name' => $reportsUser->name,
+        'password' => $password,
+    ],
+    'reportsTenantId' => $reportsTenant->id,
+    'reportsTenantSlug' => $reportsTenant->slug,
+    'reportsTenantName' => $reportsTenant->name,
+    'reportsBranch1Id' => $reportsBranch1->id,
+    'reportsBranch1Name' => $reportsBranch1->name,
+    'reportsWarehouse1Id' => $reportsWarehouse1->id,
+    'reportsWarehouse1Name' => $reportsWarehouse1->name,
+    'reportsBranch2Id' => $reportsBranch2->id,
+    'reportsBranch2Name' => $reportsBranch2->name,
+    'reportsWarehouse2Id' => $reportsWarehouse2->id,
+    'reportsWarehouse2Name' => $reportsWarehouse2->name,
+    'reportsProductAName' => $reportsProductA->name,
+    'reportsProductASku' => $reportsProductA->sku,
+    'reportsProductBName' => $reportsProductB->name,
+    'reportsProductBSku' => $reportsProductB->sku,
+    'reportsSupplier1Name' => $reportsSupplier1->name,
+    'reportsSupplier2Name' => $reportsSupplier2->name,
+    'reportsPurchase1Id' => $reportsPurchase1->id,
+    'reportsPurchase1Document' => $reportsPurchase1->document_number,
+    'reportsPurchase2Document' => $reportsPurchase2->document_number,
+    'reportsPurchase3Document' => $reportsPurchase3->document_number,
+    'reportsClosedSessionId' => $reportsClosedSession->id,
+    'reportsOpenSessionId' => $reportsOpenSession->id,
+    'reportsSaleDate' => $reportsSaleDateCarbon->toDateString(),
+    'reportsReturnDate' => $reportsReturnDate,
+    'reportsPurchaseDate' => $reportsPurchaseDate,
+    'reportsPaymentDate' => $reportsPaymentDate,
+    'reportsFromDate' => $reportsFromDate,
+    'reportsToDate' => $reportsToDate,
+    'reportsOwnerName' => $reportsUser->name,
+    'reportsCashierName' => $reportsCashierUser->name,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

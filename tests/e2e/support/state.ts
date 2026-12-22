@@ -312,6 +312,42 @@ export interface E2eState {
     cashSessionsRecentDate: string;
     cashSessionsOwnerName: string;
     cashSessionsCashierName: string;
+    reportsUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    reportsTenantId: number;
+    reportsTenantSlug: string;
+    reportsTenantName: string;
+    reportsBranch1Id: number;
+    reportsBranch1Name: string;
+    reportsWarehouse1Id: number;
+    reportsWarehouse1Name: string;
+    reportsBranch2Id: number;
+    reportsBranch2Name: string;
+    reportsWarehouse2Id: number;
+    reportsWarehouse2Name: string;
+    reportsProductAName: string;
+    reportsProductASku: string;
+    reportsProductBName: string;
+    reportsProductBSku: string;
+    reportsSupplier1Name: string;
+    reportsSupplier2Name: string;
+    reportsPurchase1Id: number;
+    reportsPurchase1Document: string;
+    reportsPurchase2Document: string;
+    reportsPurchase3Document: string;
+    reportsClosedSessionId: number;
+    reportsOpenSessionId: number;
+    reportsSaleDate: string;
+    reportsReturnDate: string;
+    reportsPurchaseDate: string;
+    reportsPaymentDate: string;
+    reportsFromDate: string;
+    reportsToDate: string;
+    reportsOwnerName: string;
+    reportsCashierName: string;
 }
 
 function readStateText(file: string): string {

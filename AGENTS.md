@@ -434,7 +434,7 @@ fail with `Vite manifest not found`.
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
   `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers`, `purchases`,
   `documents`, `posDevices`, `support`, `team`, `teamAdmin`, `sales`, `salesCashier`, `returns`,
-  `returnsCashier`, `cashSessions` and `cashSessionsCashier`, and
+  `returnsCashier`, `cashSessions`, `cashSessionsCashier` and `reports`, and
   stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
   tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
   product, POS device code, a one-use password reset token, a separate `e2e-settings` tenant +
@@ -465,9 +465,13 @@ fail with `Vite manifest not found`.
   `e2e-cash-sessions` tenant + owner/cashier with a product and two devices (closed session with
   one cash sale, four manual movements and a -5 difference; open session with one cash sale and
   one deposit; sessions, movements, sales, ranges, devices and products cleared and recreated each
-  run) for cash-session specs.
+  run) for cash-session specs, and an `e2e-reports` tenant + owner/cashier with two branches,
+  two products/stocks (one low stock), two devices, a closed/open cash session, three fixture
+  sales with discount/tip/mixed payments, a cash return, received/draft/canceled purchases from
+  two suppliers and a purchase payment (all cleared and recreated each run; publishes fixture
+  date range/branch ids) for reports specs.
   Workspace/locations/catalog/
-  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/returns/cash-sessions/POS
+  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/returns/cash-sessions/reports/POS
   specs
   send
   `X-Tenant` as a
@@ -507,7 +511,12 @@ fail with `Vite manifest not found`.
   counted/difference amounts and opened/closed-by names, filters by status/device/date, closed
   session detail (audit cards, notes, four movement types and their signed effects, linked sale),
   open session detail (live expected amount, no closing data), cashier read access and warehouse
-  403/sidebar hiding. The POS spec
+  403/sidebar hiding. The reports spec (`specs/reports.spec.ts`) covers KPI cards, sales summary,
+  payment methods, daily sales, top products, cashier and cash-session reports, valued inventory/
+  low stock/rotation, purchases/payables, supplier totals and supplier payments; branch and date
+  range filters plus reset and empty-period messages; CSV/XLS export links with BOM, content
+  headers, filenames and filtered data (plus 404 for unknown section/format); cashier/warehouse
+  403 and sidebar hiding. The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks
