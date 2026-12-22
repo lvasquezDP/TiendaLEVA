@@ -273,6 +273,32 @@ class ReportCsvExporter
         ];
     }
 
+    /**
+     * @param  list<string>  $headers
+     * @param  list<list<mixed>>  $rows
+     */
+    public function render(array $headers, array $rows): string
+    {
+        $handle = fopen('php://temp', 'r+');
+
+        if ($handle === false) {
+            return '';
+        }
+
+        fwrite($handle, "\xEF\xBB\xBF");
+        fputcsv($handle, $headers, ',', '"', '');
+
+        foreach ($rows as $row) {
+            fputcsv($handle, $row, ',', '"', '');
+        }
+
+        rewind($handle);
+        $contents = stream_get_contents($handle);
+        fclose($handle);
+
+        return $contents !== false ? $contents : '';
+    }
+
     private function text(mixed $value): string
     {
         $text = (string) ($value ?? '');

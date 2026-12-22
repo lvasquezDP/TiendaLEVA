@@ -11,6 +11,7 @@ use App\Http\Controllers\Tenant\ProductImportController;
 use App\Http\Controllers\Tenant\PurchaseController;
 use App\Http\Controllers\Tenant\PurchasePaymentController;
 use App\Http\Controllers\Tenant\ReportController;
+use App\Http\Controllers\Tenant\ReportScheduleController;
 use App\Http\Controllers\Tenant\SaleController;
 use App\Http\Controllers\Tenant\SupplierController;
 use App\Http\Controllers\Tenant\SupplierDocumentController;
@@ -146,6 +147,11 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::middleware('tenant.can:reports.view')->group(function () {
             Route::get('reports', [ReportController::class, 'index'])->name('reports.index');
             Route::get('reports/export/{section}/{format?}', [ReportController::class, 'export'])->name('reports.export');
+            Route::get('reports/schedule', [ReportScheduleController::class, 'index'])->name('reports.schedule.index');
+            Route::post('reports/schedule', [ReportScheduleController::class, 'store'])->name('reports.schedule.store');
+            Route::put('reports/schedule/{reportSchedule}', [ReportScheduleController::class, 'update'])->name('reports.schedule.update');
+            Route::delete('reports/schedule/{reportSchedule}', [ReportScheduleController::class, 'destroy'])->name('reports.schedule.destroy');
+            Route::post('reports/schedule/{reportSchedule}/test', [ReportScheduleController::class, 'test'])->name('reports.schedule.test');
         });
 
         Route::middleware('tenant.can:inventory.view')->group(function () {

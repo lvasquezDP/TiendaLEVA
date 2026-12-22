@@ -114,4 +114,9 @@ class Tenant extends Model
     {
         return $this->hasMany(Sale::class);
     }
+
+    public function reportSchedules(): HasMany
+    {
+        return $this->hasMany(ReportSchedule::class);
+    }
 }

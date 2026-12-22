@@ -7,7 +7,7 @@ import TenantLayout from '@/layouts/tenant-layout';
 import { cashSessionStatusVariant } from '@/lib/sales';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { BarChart3, Download, Search } from 'lucide-react';
+import { BarChart3, CalendarClock, Download, Search } from 'lucide-react';
 import { FormEventHandler, useState } from 'react';
 
 interface ReportSummary {
@@ -350,8 +350,16 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
                             Reportes
                         </h1>
                         <p className="text-muted-foreground text-sm">
-                            Ventas, utilidad, productos, cajeros y cierres de caja en el periodo seleccionado.
+                            Ventas, utilidad, productos, cajeros, cierres de caja, inventario y compras en el periodo seleccionado.
                         </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                        <Button asChild variant="outline">
+                            <Link href={route('tenant.reports.schedule.index')}>
+                                <CalendarClock className="size-4" />
+                                Reportes programados
+                            </Link>
+                        </Button>
                     </div>
                 </div>
 

@@ -10,9 +10,9 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 **Fase 0 completada; Fase 1 con facturación manual (falta cobro automático); Fase 2 en curso
 (catálogo, inventario, compras, facturas de proveedor y backend de sincronización POS); Fases 3/4
 del POS operativas (ventas, caja, cajeros/PIN, devoluciones, descuentos/propina y endurecimiento
-offline de la Tanda 4C); reportes básicos/avanzados con exportación CSV/Excel, pagos a
-proveedores reales y movimientos manuales de efectivo hechos, con reportes programados por correo
-pendientes.**
+offline de la Tanda 4C); reportes básicos/avanzados con exportación CSV/Excel, reportes
+programados por correo, pagos a proveedores reales y movimientos manuales de efectivo
+hechos.**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,
@@ -321,11 +321,14 @@ Los correos se encolan (`ShouldQueue`) y se envían con el worker de colas:
 - **Prueba extendida**, **suscripción activada** y **tienda suspendida** desde las acciones de
   `/admin/tenants`.
 - **Recordatorio de fin de prueba** a los dueños cuando faltan 3 días o menos.
+- **Reportes programados** con los adjuntos CSV/Excel configurados por cada tienda.
 
-El recordatorio se programa a diario a las 09:00 y también se puede ejecutar manualmente:
+El recordatorio se programa a diario a las 09:00 y los reportes programados se revisan cada minuto;
+ambos también se pueden ejecutar manualmente:
 
 ```bash
 php artisan tenants:send-trial-reminders
+php artisan reports:send-scheduled
 php artisan schedule:list
 ```
 
@@ -506,8 +509,8 @@ La base técnica para el POS offline quedó documentada en
   limpieza de recibos locales de más de 30 días y el descarte de rechazados. También hay un botón
   de pantalla completa como base de modo kiosco; el bloqueo dedicado del sistema operativo queda
   fuera de la app.
-- **Pendiente para Fases 3/4/5**: reportes programados por correo, validación en hardware real e
-  impresión silenciosa. El backend de sincronización, el contrato v1, las ventas/cajas/
+- **Pendiente para Fases 3/4/5**: validación en hardware real, impresión silenciosa y chat de
+  soporte. El backend de sincronización, el contrato v1, las ventas/cajas/
   devoluciones en `/app`, el equipo/PIN en `/app/team` y el POS `/pos` están documentados en
   `docs/sync-contract.md`.
 
@@ -556,7 +559,18 @@ La base técnica para el POS offline quedó documentada en
   `purchases`, `suppliers` y `purchase_payments` en CSV UTF-8 con BOM o en Excel compatible
   SpreadsheetML 2003 `.xls`, con comillas y escape de fórmulas en celdas de texto. Se descargan
   desde la tarjeta **Exportar reportes** de la página.
-- **Pendiente de reportes:** envío programado de reportes por correo/scheduler. Los reportes son de
+- **Reportes programados por correo:** `/app/reports/schedule` (mismo permiso `reports.view`;
+  enlace desde `/app/reports`), con múltiples programas por tienda. Cada programa define nombre,
+  frecuencia diaria/semanal/mensual, día/hora en la zona horaria del tenant, sucursal opcional,
+  destinatarios (dueños actuales y/o hasta 20 correos adicionales), contenido (reporte completo o
+  secciones elegidas) y formatos (CSV y/o Excel). El periodo automático es el día anterior, la
+  semana anterior de lunes a domingo o el mes anterior. Incluye envío de prueba, historial de
+  ejecuciones y borrado. `ReportScheduleService` arma los adjuntos reutilizando `ReportService` y
+  los exportadores: Excel es un libro con una hoja por sección y CSV un archivo por sección; el
+  correo se encola con `ScheduledReportMail`. El comando `reports:send-scheduled` se ejecuta cada
+  minuto desde el scheduler (`php artisan reports:send-scheduled` para ejecutarlo a mano), omite
+  tiendas inactivas y es idempotente por programa y periodo mediante la tabla
+  `report_schedule_runs` (índice único por `tenant_id`, programa y periodo). Los reportes son de
   solo lectura: no modifican ventas, stock ni cajas.
 
 ## Catálogo
@@ -663,22 +677,22 @@ La base técnica para el POS offline quedó documentada en
 
 ```
 app/
-  Console/Commands/         SendTrialEndingReminders
+  Console/Commands/         SendTrialEndingReminders, SendScheduledReports
   Enums/                    SubscriptionStatus, SaleStatus, CashSessionStatus, MembershipRole, SupplierDocumentStatus, SupplierDocumentSource
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, PurchasePayment, Sale, CashSession, CreditNote, Team, Report controllers
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, PurchasePayment, Sale, CashSession, CreditNote, Team, Report, ReportSchedule controllers
   Http/Controllers/Api/Pos/ PosAuthController (emparejamiento/me), SyncController (pull/push/cash-sessions), NumberingController (rangos)
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, EnsureTenantPermission, AuthenticatePosDevice, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request, Api/Pos/*
   Jobs/                     ProcessSupplierDocument
-  Mail/                     Correos transaccionales
+  Mail/                     Correos transaccionales y ScheduledReportMail
   Models/Concerns/          BelongsToTenant, Syncable
-  Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PurchasePayment, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, CashMovement, CreditNote, CreditNoteItem, SyncTombstone
+  Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PurchasePayment, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, CashMovement, CreditNote, CreditNoteItem, SyncTombstone, ReportSchedule, ReportScheduleRun
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
   Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager, PosCashierResolver, PosDiscountPolicy
-  Services/Reports/         ReportService (ventas, utilidad, productos, cajeros, cajas, métodos de pago, inventario, compras/pagos) y exportadores CSV/Excel (SpreadsheetML)
+  Services/Reports/         ReportService (ventas, utilidad, productos, cajeros, cajas, métodos de pago, inventario, compras/pagos), exportadores CSV/Excel (SpreadsheetML) y ReportScheduleManager/ReportScheduleService
   Services/Sales/           CreditNoteManager
   Services/Purchasing/      PurchaseManager, PurchasePaymentManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
@@ -692,11 +706,11 @@ config/pos.php
 config/purchasing.php
 config/tenancy.php
 docs/sync-contract.md       Contrato v1 de sincronización POS
-database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items, supplier_documents, supplier_document_lines, supplier_product_mappings, pos_devices, pos_number_sequences, pos_number_ranges, sales, sale_items, sale_payments, sync_tombstones; uuid de sincronización y qr_payload
+database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items, purchase_payments, supplier_documents, supplier_document_lines, supplier_product_mappings, pos_devices, pos_number_sequences, pos_number_ranges, sales, sale_items, sale_payments, sync_tombstones, report_schedules, report_schedule_runs; uuid de sincronización y qr_payload
 resources/js/
   components/               UI compartida + tenant-sidebar + tenant/product-form + tenant/purchase-form + flash-messages
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents, pos-devices, ventas, cajas, devoluciones, reportes y equipo)
+  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents, pos-devices, ventas, cajas, devoluciones, reportes/reportes programados y equipo)
   pos/                      PWA POS (main.tsx, db.ts, sync.ts, cash.ts, cashier.ts, returns.ts, sales.ts, pricing.ts, componentes)
 resources/views/mail/       Plantillas de correo
 routes/
@@ -790,7 +804,7 @@ se ejecuta en CI.
 | 2 | En curso: workspace, sucursales/almacenes, catálogo (con importación CSV), inventario, compras (edición en borrador y deduplicación), lectura de facturas de proveedor (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A-1C) y sincronización POS 2A-2C; faltan catálogo maestro/variantes, validación real de facturas con credenciales y cierre de pendientes de Fases 3/4 |
 | 3 | POS online: carrito, pagos, tickets y ventas en espera hechos en `/pos`; faltan caja, devoluciones, descuentos con permiso, propina, roles/cajero y pruebas E2E en CI |
 | 4 | POS offline: PWA, IndexedDB, outbox/colas sin red, reintentos, storage persistente, actualización controlada, pantalla completa y prueba Playwright de red intermitente hechos; faltan hardware real, impresión silenciosa y bloqueo kiosco del sistema operativo |
-| 5 | Reportes básicos/avanzados (ventas, utilidad, productos, cajeros, cajas, inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, CSV/Excel), configuración inicial y permisos hechos; faltan reportes programados por correo y chat/soporte |
+| 5 | Reportes básicos/avanzados (ventas, utilidad, productos, cajeros, cajas, inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, CSV/Excel), reportes programados por correo, configuración inicial y permisos hechos; faltan chat/soporte |
 | 6 | Endurecimiento, respaldos, monitoreo, migración del sistema anterior y beta |
 
 ## POS offline (decisión de arquitectura)

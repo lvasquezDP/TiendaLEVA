@@ -1,7 +1,7 @@
 # PROYECT_CONTEXT.md — TiendaLEVA
 
 > Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
-> Última actualización: **2026-12-21**.
+> Última actualización: **2026-12-22**.
 >
 > Leyenda:
 > - `[x]` hecho y probado.
@@ -37,11 +37,11 @@ atribución en el POS (Tanda 4B), las devoluciones/notas de crédito con backoff
 actualización controlada, pantalla completa y prueba Playwright de red intermitente) y los reportes
 básicos (Tanda 5A: ventas, utilidad, productos, cajeros, cajas y métodos de pago en `/app/reports`)
 los movimientos manuales de efectivo (retiros/depósitos/ajustes desde el POS con
-`POST /api/pos/sync/cash-movements`, auditoría y efecto en caja) y los reportes avanzados
+`POST /api/pos/sync/cash-movements`, auditoría y efecto en caja), los reportes avanzados
 (inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, y
-exportación CSV/Excel) y los pagos a proveedores también están hechos; faltan reportes
-programados por correo, validación con documentos reales/credenciales externas; chat y producción
-siguen pendientes.
+exportación CSV/Excel), los reportes programados por correo y los pagos a proveedores también están
+hechos; faltan la validación con documentos reales/credenciales externas; chat y producción siguen
+pendientes.
 
 ---
 
@@ -69,8 +69,9 @@ npx tsc --noEmit                     # typecheck
 npm run build                        # assets
 vendor/bin/pint --test               # estilo PHP
 php artisan migrate --seed           # migraciones + datos demo
-php artisan schedule:list            # recordatorios programados
+php artisan schedule:list            # recordatorios y reportes programados
 php artisan tenants:send-trial-reminders
+php artisan reports:send-scheduled
 ```
 
 ---
@@ -386,8 +387,7 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
 - [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
       descuentos por línea y propina, caja offline, cajero/PIN y devoluciones; backoffice de
       ventas/cajas/devoluciones/equipo, endurecimiento offline (4C), reportes básicos/avanzados
-      con CSV y movimientos manuales de efectivo hechos; faltan impresión silenciosa, reportes
-      programados y pagos a proveedores.
+      con CSV, reportes programados y pagos a proveedores hechos; falta impresión silenciosa.
 
 ## Fase 3 — POS online
 
@@ -428,8 +428,8 @@ exportación CSV por cajero e impresión silenciosa pendiente).**
       siempre queda al menos un dueño. Configuración sigue restringida a dueño/admin.
 - [x] Turnos/ventas por cajero: cajero/PIN con desbloqueo/bloqueo en el POS, atribución de ventas
       y cajero de apertura/cierre en cajas hechos (4B); reporte de ventas por cajero y su
-      exportación CSV en `/app/reports` hechos (5A/5B); queda pendiente conciliación de pagos a
-      proveedores y reportes programados.
+      exportación CSV en `/app/reports` hechos (5A/5B), conciliación de pagos a proveedores y
+      reportes programados.
 - [x] Descuento de stock transaccional y control de sobreventa (en el push: sobreventa permitida
       con stock negativo y `needs_review`).
 - [~] Pruebas Playwright del flujo de venta: emparejamiento + venta en efectivo + ticket +
@@ -491,7 +491,7 @@ exportación CSV por cajero e impresión silenciosa pendiente).**
 ## Fase 5 — Reportes, empleados, chat y configuración avanzada
 
 **Estado: parcial (configuración inicial, reportes básicos 5A, reportes avanzados/CSV 5B, pagos
-a proveedores y exportación Excel hechos).**
+a proveedores, exportación Excel y reportes programados por correo hechos).**
 
 - [x] Configuración inicial: nombre, moneda, zona horaria y pie de ticket.
 - [x] Tanda 5A: reportes básicos en `/app/reports` (`ReportController` + `ReportService`, permiso
@@ -513,9 +513,17 @@ a proveedores y exportación Excel hechos).**
       pagado/saldo/historial/formulario y reportes/CxP calculados con pagos reales.
 - [~] Inventario valorizado/rotación y compras/CxP: valorización, pagos, saldo y listado de pagos
       hechos; falta snapshots históricos de inventario para rotación promedio real.
-- [~] Exportaciones: CSV y Excel compatible (SpreadsheetML 2003 `.xls`) por sección hechas,
-      incluidas compras, proveedores y pagos a proveedores; faltan reportes programados por
-      correo/scheduler.
+- [x] Reportes programados por correo: `/app/reports/schedule` (permiso `reports.view`) con
+      múltiples programas por tienda (`ReportSchedule`/`ReportScheduleRun`), frecuencia
+      diaria/semanal/mensual, hora y día en zona horaria del tenant, sucursal opcional,
+      destinatarios dueños actuales y/o correos adicionales, contenido completo o secciones
+      elegidas, formatos CSV y/o Excel, envío de prueba e historial. `ReportScheduleService`
+      reutiliza `ReportService` y los exportadores (Excel multihoja y CSV por sección) y encola
+      `ScheduledReportMail` por destinatario; el comando `reports:send-scheduled` corre cada
+      minuto, omite tiendas inactivas y envía una vez por programa/periodo gracias al índice
+      único en `report_schedule_runs`.
+- [~] Exportaciones: CSV y Excel compatible (SpreadsheetML 2003 `.xls`) por sección y envío
+      programado por correo hechos, incluidas compras, proveedores y pagos a proveedores.
 - [ ] Gestión de empleados y roles con permisos por módulo.
 - [ ] Chat en tiempo real tienda ↔ plataforma (Reverb ya está configurado).
 - [ ] Bandeja de soporte, adjuntos, no leídos y presencia.
@@ -559,12 +567,12 @@ a proveedores y exportación Excel hechos).**
       real y bloqueo kiosco del sistema operativo.
 - [~] Reportes: básicos 5A (ventas, utilidad, productos, cajeros, cajas), avanzados 5B
       (inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, pagos a
-      proveedores) y exportación CSV/Excel hechos; faltan reportes programados por correo. Chat
-      pendiente.
+      proveedores), exportación CSV/Excel y reportes programados por correo hechos; falta chat y
+      soporte.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 202 tests / 3306 assertions en la suite PHP al cierre de esta actualización; Playwright
+- [~] Tests: 207 tests / 3473 assertions en la suite PHP al cierre de esta actualización; Playwright
       E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
@@ -682,10 +690,17 @@ a proveedores y exportación Excel hechos).**
     auditoría inmutables. `ReportCsvExporter` sirve CSV UTF-8 con BOM y `ReportSpreadsheetExporter`
     Excel compatible `.xls` (SpreadsheetML 2003) por sección (`GET
     /app/reports/export/{section}/{format?}`, mismos filtros/permiso), incluidas
-    `purchase_payments`, neutralizando fórmulas en texto. Si se agregan campos de costo,
-    descuentos, pagos o secciones nuevas, actualizar `ReportService`, ambos exportadores, la página
-    de reportes, `TenantReportsTest`, `TenantAdvancedReportsTest`, `PurchasePaymentTest` y estos
-    invariantes.
+    `purchase_payments`, neutralizando fórmulas en texto. Los reportes programados viven en
+    `ReportSchedule`/`ReportScheduleRun` (tenant, múltiples por tienda) y `/app/reports/schedule`
+    bajo `reports.view`; `ReportScheduleService` reutiliza `ReportService`/exportadores, resuelve
+    dueños dinámicamente y encola `ScheduledReportMail` con CSV por sección y/o Excel multihoja.
+    Los periodos automáticos son día/semana (lunes a domingo)/mes anteriores en la zona horaria
+    del tenant y el comando `reports:send-scheduled` (cada minuto, `withoutOverlapping`) es
+    idempotente por `(tenant_id, report_schedule_id, period_key)` y omite tiendas inactivas; las
+    pruebas usan `period_key` nulo. Si se agregan campos de costo, descuentos, pagos o secciones
+    nuevas, actualizar `ReportService`, ambos exportadores, `ReportScheduleService::SECTION_LABELS`,
+    la página de reportes, `TenantReportsTest`, `TenantAdvancedReportsTest`, `PurchasePaymentTest`,
+    `ReportScheduleTest` y estos invariantes.
 
 ---
 
@@ -705,9 +720,9 @@ a proveedores y exportación Excel hechos).**
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
   caja por terminal con backoffice/sync (3D), caja offline en el POS (4A), roles/equipo del
   backoffice (3E), cajero/PIN con atribución (4B), devoluciones/notas de crédito (3F),
-  descuentos/propina (3G), endurecimiento offline (4C), reportes básicos/avanzados con CSV/Excel
-  (5A/5B), pagos a proveedores y movimientos manuales de efectivo listos; faltan cancelaciones,
-  reportes programados, definir hardware (PC/tablet) e impresión silenciosa/bloqueo kiosco del
+  descuentos/propina (3G), endurecimiento offline (4C), reportes básicos/avanzados/programados con
+  CSV/Excel (5A/5B), pagos a proveedores y movimientos manuales de efectivo listos; faltan
+  cancelaciones, definir hardware (PC/tablet) e impresión silenciosa/bloqueo kiosco del
   sistema operativo.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
@@ -737,12 +752,10 @@ a proveedores y exportación Excel hechos).**
 
 ## 9. Próximo paso recomendado
 
-1. Reportes programados por correo/scheduler y validación en hardware real/impresión silenciosa
-   del POS.
+1. Validación en hardware real/impresión silenciosa del POS y chat/soporte en tiempo real (Reverb).
 2. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
    de Fase 1 (pasarela, suscripción recurrente, webhooks idempotentes).
-3. Chat/soporte en tiempo real (Reverb) y endurecimiento de producción (backups, monitoreo,
-   2FA, despliegue y beta).
+3. Endurecimiento de producción (backups, monitoreo, 2FA, despliegue y beta).
 
 > Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay
 > una limitación. Mantener las fases y los invariantes actualizados cuando cambie el diseño.

@@ -21,8 +21,9 @@ discounts/tips (3G), offline hardening (4C: background retries, persistent stora
 controlled PWA updates, queue maintenance and intermittent-network E2E), basic reports (5A:
 sales, profit, products, cashiers, cash sessions), manual cash movements (withdrawals, deposits,
 adjustments), advanced reports (inventory valuation/estimated rotation, purchases/suppliers with
-real payments/AP, CSV and Excel exports), and supplier payments are done. Remaining: scheduled
-reports, real-document supplier invoice validation/credentials, automatic billing with webhooks.
+real payments/AP, CSV and Excel exports), scheduled reports by email, and supplier payments are
+done. Remaining: real-document supplier invoice validation/credentials, automatic billing with
+webhooks.
 `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
@@ -36,7 +37,8 @@ reports, real-document supplier invoice validation/credentials, automatic billin
 - PHP format: `vendor/bin/pint`; check only: `vendor/bin/pint --test`
 - Frontend format/lint: `npm run format`, `npm run format:check`, `npm run lint` (ESLint `--fix`)
 - Filament assets: `php artisan filament:assets`
-- Trial reminders: `php artisan tenants:send-trial-reminders`; check schedule with `php artisan schedule:list`
+- Trial reminders: `php artisan tenants:send-trial-reminders`; scheduled reports:
+  `php artisan reports:send-scheduled`; check schedule with `php artisan schedule:list`
 - Docker (PHP/Composer in Docker; Node/Vite on the host for HMR): `docker compose up -d` plus
   `npm run dev`. `docker-compose.override.yml` bind-mounts source (`app`, `config`, `database`,
   `resources`, `routes`, `tests`, bootstrap files, `.env.testing`, `.vite`), so PHP/Blade changes need
@@ -210,7 +212,8 @@ fail with `Vite manifest not found`.
   billing. `trial_days` and the default plan slug come from `config/billing.php` (`BILLING_*`).
 - Emails are queued through `App\Services\Billing\BillingNotifier` and the mailables in `app/Mail`.
   Keep the queue worker running (`composer dev` includes it); trial reminders run via the scheduler
-  or `php artisan tenants:send-trial-reminders`.
+  or `php artisan tenants:send-trial-reminders`, and scheduled reports every minute via
+  `php artisan reports:send-scheduled`.
 - Store settings use `App\Http\Requests\Settings\UpdateTenantSettingsRequest` and `TenantPolicy`
   (owner/admin only; platform admin allowed). The receipt footer lives in `tenant_settings` key
   `receipt.footer`; don't write tenant settings ad hoc.
@@ -312,8 +315,20 @@ fail with `Vite manifest not found`.
   `inventory`, `purchases`, `suppliers`, `purchase_payments`); `ReportSpreadsheetExporter` renders
   the same rows as SpreadsheetML 2003 `.xls` (Excel-compatible XML) via `GET
   /app/reports/export/{section}/{format?}` (`csv` default or `xls`) with the same filters and
-  `reports.view`; text cells starting with formula characters are prefixed with `'`. Adding a
-  section requires updating both exporters/sections, the reports page links and tests.
+  `reports.view`; text cells starting with formula characters are prefixed with `'`.
+  `ReportSchedule`/`ReportScheduleRun` are tenant-owned; `/app/reports/schedule` (same
+  `reports.view`, page `pages/tenant/reports/schedule.tsx`, linked from `/app/reports`) manages
+  multiple schedules per tenant through `ReportScheduleManager` and `ReportScheduleService`.
+  Each schedule has frequency `daily`/`weekly`/`monthly`, tenant-timezone send time, optional
+  branch, owner inclusion + custom recipients (enabled schedules need at least one recipient),
+  content `all`/`custom` sections and formats `csv`/`xls`. Automatic periods are previous day,
+  previous Monday–Sunday week, or previous month. `ReportScheduleService` reuses `ReportService` and
+  both exporters (multi-sheet SpreadsheetML for Excel, one CSV attachment per section) and queues
+  `ScheduledReportMail` per recipient; owner emails resolve dynamically. Runs unique by
+  `(tenant_id, report_schedule_id, period_key)` ensure idempotent scheduled sends (test runs use
+  null period key) and record queued/failed history. `reports:send-scheduled` runs every minute with
+  `withoutOverlapping` and skips inactive tenants. Adding a section requires updating
+  `ReportScheduleService::SECTION_LABELS` as well as the exporters, reports page links and tests.
 - Returns/credit notes pages are `pages/tenant/credit-notes/index.tsx` and `show.tsx`; the sale
   detail page (`pages/tenant/sales/show.tsx`) hosts the return form (quantities per returnable
   sale item, refund method, notes), lists existing credit notes, and shows per-line discounts,
@@ -532,8 +547,11 @@ fail with `Vite manifest not found`.
   are covered in `TenantAdvancedReportsTest`: inventory valuation/low stock/estimated rotation,
   purchases/suppliers with real payments/AP and payment listing, date and branch filters,
   cross-tenant isolation, UTF-8 CSV downloads for several sections, `.xls` SpreadsheetML download,
-  and unknown section/format 404. Frontend quality gate is `tsc` + `npm run build` only;
-  ESLint/Prettier are not enforced by CI.
+  and unknown section/format 404. Scheduled reports are covered in `ReportScheduleTest`: multiple
+  schedule CRUD/validation, report permission checks and cross-tenant isolation, test sends with
+  dynamic owner/custom recipients and CSV/Excel attachments, daily/weekly/monthly automatic periods
+  in tenant timezone, owner email opt-out, and idempotent command sends. Frontend quality gate is
+  `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 

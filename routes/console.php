@@ -11,3 +11,7 @@ Artisan::command('inspire', function () {
 Schedule::command('tenants:send-trial-reminders')
     ->dailyAt('09:00')
     ->withoutOverlapping();
+
+Schedule::command('reports:send-scheduled')
+    ->everyMinute()
+    ->withoutOverlapping();
