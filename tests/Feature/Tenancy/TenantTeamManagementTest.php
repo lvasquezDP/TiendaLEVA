@@ -191,6 +191,7 @@ class TenantTeamManagementTest extends TestCase
                     'returns.manage',
                     'discounts.apply',
                     'cash-sessions.view',
+                    'support.view',
                 ]));
 
         $this->actingAs($cashier)->get('/app/products')->assertOk();
@@ -199,6 +200,7 @@ class TenantTeamManagementTest extends TestCase
         $this->actingAs($cashier)->get('/app/sales')->assertOk();
         $this->actingAs($cashier)->get('/app/credit-notes')->assertOk();
         $this->actingAs($cashier)->get('/app/cash-sessions')->assertOk();
+        $this->actingAs($cashier)->get('/app/support')->assertOk();
         $this->actingAs($cashier)->get('/app/reports')->assertForbidden();
         $this->actingAs($cashier)->get(route('tenant.reports.export', ['section' => 'summary']))->assertForbidden();
         $this->actingAs($cashier)->get('/app/products/create')->assertForbidden();
@@ -224,6 +226,7 @@ class TenantTeamManagementTest extends TestCase
         $this->actingAs($warehouse)->get('/app/suppliers')->assertOk();
         $this->actingAs($warehouse)->get('/app/purchases')->assertOk();
         $this->actingAs($warehouse)->get('/app/supplier-documents')->assertOk();
+        $this->actingAs($warehouse)->get('/app/support')->assertOk();
         $this->actingAs($warehouse)->get('/app/sales')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/credit-notes')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/cash-sessions')->assertForbidden();

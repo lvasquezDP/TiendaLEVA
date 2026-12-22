@@ -39,9 +39,10 @@ básicos (Tanda 5A: ventas, utilidad, productos, cajeros, cajas y métodos de pa
 los movimientos manuales de efectivo (retiros/depósitos/ajustes desde el POS con
 `POST /api/pos/sync/cash-movements`, auditoría y efecto en caja), los reportes avanzados
 (inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, y
-exportación CSV/Excel), los reportes programados por correo y los pagos a proveedores también están
-hechos; faltan la validación con documentos reales/credenciales externas; chat y producción siguen
-pendientes.
+exportación CSV/Excel), los reportes programados por correo, el chat/soporte en tiempo real con
+asistente IA y escalamiento humano, y los pagos a proveedores también están hechos; faltan la
+validación con documentos reales/credenciales externas y el cobro automático; producción sigue
+pendiente.
 
 ---
 
@@ -52,7 +53,7 @@ pendientes.
 | Backend | Laravel 12.77, PHP 8.2 |
 | Frontend tenant/central | React 19, Inertia 2, TypeScript, Tailwind 4, shadcn/ui |
 | Panel de plataforma | Filament 4.17.1 (fijado por seguridad) |
-| Tiempo real | Laravel Reverb + Echo (configurado, sin chat aún) |
+| Tiempo real | Laravel Reverb + Echo (chat/soporte en tiempo real con presencia y canales privados) |
 | Base local | MariaDB 11.8 en Docker, `127.0.0.1:3306`, base `tiendaleva` |
 | Base de tests | SQLite en memoria (forzado por `tests/bootstrap.php` y `.env.testing`) |
 | Colas / scheduler | Base de datos local; `composer dev` levanta worker y scheduler. El worker de Docker usa timeout 180 para OCR |
@@ -491,7 +492,8 @@ exportación CSV por cajero e impresión silenciosa pendiente).**
 ## Fase 5 — Reportes, empleados, chat y configuración avanzada
 
 **Estado: parcial (configuración inicial, reportes básicos 5A, reportes avanzados/CSV 5B, pagos
-a proveedores, exportación Excel y reportes programados por correo hechos).**
+a proveedores, exportación Excel, reportes programados por correo y chat/soporte en tiempo real
+con IA y escalamiento humano hechos).**
 
 - [x] Configuración inicial: nombre, moneda, zona horaria y pie de ticket.
 - [x] Tanda 5A: reportes básicos en `/app/reports` (`ReportController` + `ReportService`, permiso
@@ -524,9 +526,17 @@ a proveedores, exportación Excel y reportes programados por correo hechos).**
       único en `report_schedule_runs`.
 - [~] Exportaciones: CSV y Excel compatible (SpreadsheetML 2003 `.xls`) por sección y envío
       programado por correo hechos, incluidas compras, proveedores y pagos a proveedores.
-- [ ] Gestión de empleados y roles con permisos por módulo.
-- [ ] Chat en tiempo real tienda ↔ plataforma (Reverb ya está configurado).
-- [ ] Bandeja de soporte, adjuntos, no leídos y presencia.
+- [x] Gestión de empleados y roles con permisos por módulo (Tanda 3E/4B; `support.view` incluido
+      para todos los roles en el chat de soporte).
+- [x] Chat y soporte en tiempo real tienda ↔ plataforma (Reverb): `/app/support` para todos los
+      roles con conversaciones compartidas por tienda, adjuntos privados, estados, no leídos por
+      usuario, asignación y bandeja `/admin/soporte` solo para platform admins; el Asistente IA
+      responde primero con `SupportAiResponder` (API OpenAI-compatible configurable por
+      `SUPPORT_AI_*`, guía en `resources/support/ai-guide.md`) y escala a un humano con mensaje de
+      traspaso, `ai_enabled=false` y autoasignación cuando falla, no está configurado o lo requiere;
+      presencia y refresco en vivo con `SupportMessageSent` / `SupportConversationUpdated`, canales
+      autorizados en `routes/channels.php` y `config/filament.php` para Echo en Filament. Sin
+      notificaciones por correo del chat todavía.
 - [ ] Configuración avanzada: logo, ticket, impresoras, impuestos por defecto, umbrales,
       notificaciones.
 - [ ] Dashboard de plataforma con MRR, tiendas activas, churn y métricas reales.
@@ -567,12 +577,11 @@ a proveedores, exportación Excel y reportes programados por correo hechos).**
       real y bloqueo kiosco del sistema operativo.
 - [~] Reportes: básicos 5A (ventas, utilidad, productos, cajeros, cajas), avanzados 5B
       (inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, pagos a
-      proveedores), exportación CSV/Excel y reportes programados por correo hechos; falta chat y
-      soporte.
+      proveedores) y exportación CSV/Excel y reportes programados por correo hechos.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 207 tests / 3473 assertions en la suite PHP al cierre de esta actualización; Playwright
+- [~] Tests: 216 tests / 3718 assertions en la suite PHP al cierre de esta actualización; Playwright
       E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
@@ -701,6 +710,21 @@ a proveedores, exportación Excel y reportes programados por correo hechos).**
     nuevas, actualizar `ReportService`, ambos exportadores, `ReportScheduleService::SECTION_LABELS`,
     la página de reportes, `TenantReportsTest`, `TenantAdvancedReportsTest`, `PurchasePaymentTest`,
     `ReportScheduleTest` y estos invariantes.
+28. El chat de soporte vive en `SupportConversation`/`SupportMessage`/`SupportAttachment` (tenant) y
+    `SupportConversationRead` (último mensaje leído por usuario); todas las mutaciones pasan por
+    `SupportManager`. Los mensajes son inmutables con snapshots de remitente; los adjuntos quedan en
+    disco privado `support/{tenant}/{conversation}` y solo se descargan vía
+    `SupportAttachmentController` (miembro del tenant con `support.view` o platform admin). La IA
+    es solo primera línea: `SupportAiResponder`/`GenerateSupportAiReply` usan
+    `SUPPORT_AI_ENABLED` + `SUPPORT_AI_API_KEY` (compatible OpenAI) y la guía
+    `resources/support/ai-guide.md`; si no hay key, falla, el modelo pide humano o hay palabras de
+    escalamiento, se crea un mensaje de traspaso, se pasa a `open`, se desactiva `ai_enabled` y se
+    autoasigna al admin con menos conversaciones activas. Un humano que responde desactiva la IA
+    hasta que un admin la reactive. Los canales `support.conversation.{id}` (presencia),
+    `support.tenant.{tenantId}` y `support.platform` (privados) se autorizan en
+    `routes/channels.php` con aislamiento por tenant y `is_platform_admin`; `config/filament.php`
+    configura Echo para `/admin/soporte`. Añadir notificaciones por correo del chat queda para
+    después; actualizar `SupportChatTest`, `SupportInboxTest` y estos invariantes al cambiarlo.
 
 ---
 
@@ -752,10 +776,12 @@ a proveedores, exportación Excel y reportes programados por correo hechos).**
 
 ## 9. Próximo paso recomendado
 
-1. Validación en hardware real/impresión silenciosa del POS y chat/soporte en tiempo real (Reverb).
+1. Validación en hardware real/impresión silenciosa del POS y endurecimiento de producción
+   (backups, monitoreo, 2FA, despliegue y beta).
 2. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
    de Fase 1 (pasarela, suscripción recurrente, webhooks idempotentes).
-3. Endurecimiento de producción (backups, monitoreo, 2FA, despliegue y beta).
+3. Configuración avanzada de tienda, dashboard de plataforma con métricas reales e impersonation
+   de soporte con auditoría.
 
 > Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay
 > una limitación. Mantener las fases y los invariantes actualizados cuando cambie el diseño.

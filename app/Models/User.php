@@ -67,6 +67,6 @@ class User extends Authenticatable implements FilamentUser
 
     public function canAccessPanel(Panel $panel): bool
     {
-        return $this->is_platform_admin;
+        return (bool) $this->is_platform_admin;
     }
 }

@@ -119,4 +119,9 @@ class Tenant extends Model
     {
         return $this->hasMany(ReportSchedule::class);
     }
+
+    public function supportConversations(): HasMany
+    {
+        return $this->hasMany(SupportConversation::class);
+    }
 }

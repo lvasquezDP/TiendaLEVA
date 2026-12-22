@@ -30,6 +30,7 @@ enum MembershipRole: string
         'cash-sessions.view',
         'pos-devices.manage',
         'reports.view',
+        'support.view',
     ];
 
     public function label(): string
@@ -67,6 +68,7 @@ enum MembershipRole: string
                 'returns.manage',
                 'discounts.apply',
                 'cash-sessions.view',
+                'support.view',
             ],
             self::Warehouse => [
                 'workspace.view',
@@ -76,6 +78,7 @@ enum MembershipRole: string
                 'inventory.manage',
                 'purchasing.view',
                 'purchasing.manage',
+                'support.view',
             ],
         };
     }

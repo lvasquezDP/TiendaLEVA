@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Pos\PosShellController;
+use App\Http\Controllers\SupportAttachmentController;
 use App\Models\Tenant;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -11,6 +12,9 @@ Route::get('/', function () {
 })->name('home');
 
 Route::middleware(['auth'])->group(function () {
+    Route::get('support/attachments/{supportAttachment}', [SupportAttachmentController::class, 'download'])
+        ->name('support.attachments.download');
+
     Route::get('dashboard', function (Request $request) {
         $tenants = $request->user()
             ->tenants()

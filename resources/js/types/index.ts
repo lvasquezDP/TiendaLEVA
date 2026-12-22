@@ -19,6 +19,7 @@ export interface NavItem {
     url: string;
     icon?: LucideIcon | null;
     isActive?: boolean;
+    badge?: number | null;
 }
 
 export interface Paginated<T> {
@@ -37,6 +38,7 @@ export interface SharedData {
     tenantRole?: string | null;
     tenantPermissions?: string[];
     isPlatformAdmin?: boolean;
+    supportUnreadCount?: number;
     errors?: Record<string, string>;
     [key: string]: unknown;
 }

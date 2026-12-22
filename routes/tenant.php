@@ -15,6 +15,7 @@ use App\Http\Controllers\Tenant\ReportScheduleController;
 use App\Http\Controllers\Tenant\SaleController;
 use App\Http\Controllers\Tenant\SupplierController;
 use App\Http\Controllers\Tenant\SupplierDocumentController;
+use App\Http\Controllers\Tenant\SupportController;
 use App\Http\Controllers\Tenant\TaxController;
 use App\Http\Controllers\Tenant\TeamController;
 use App\Http\Controllers\Tenant\WorkspaceController;
@@ -161,6 +162,14 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::middleware('tenant.can:inventory.manage')->group(function () {
             Route::post('inventory/adjustments', [InventoryController::class, 'adjust'])->name('inventory.adjust');
             Route::post('inventory/transfers', [InventoryController::class, 'transfer'])->name('inventory.transfer');
+        });
+
+        Route::middleware('tenant.can:support.view')->group(function () {
+            Route::get('support', [SupportController::class, 'index'])->name('support.index');
+            Route::post('support', [SupportController::class, 'store'])->name('support.store');
+            Route::get('support/{supportConversation}', [SupportController::class, 'show'])->name('support.show');
+            Route::post('support/{supportConversation}/messages', [SupportController::class, 'reply'])->name('support.reply');
+            Route::post('support/{supportConversation}/read', [SupportController::class, 'markRead'])->name('support.read');
         });
 
         Route::middleware('tenant.can:team.manage')->group(function () {

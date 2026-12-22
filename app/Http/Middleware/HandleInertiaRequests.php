@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\Support\SupportManager;
 use App\Tenancy\TenantAccess;
 use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Inspiring;
@@ -53,6 +54,20 @@ class HandleInertiaRequests extends Middleware
             'tenantPermissions' => fn (): array => app(TenantAccess::class)
                 ->permissions($request->user(), app(TenantContext::class)->get()),
             'isPlatformAdmin' => fn (): bool => (bool) $request->user()?->is_platform_admin,
+            'supportUnreadCount' => function () use ($request): int {
+                $user = $request->user();
+                $tenant = app(TenantContext::class)->get();
+
+                if ($user === null || $tenant === null) {
+                    return 0;
+                }
+
+                if (! app(TenantAccess::class)->can($user, $tenant, 'support.view')) {
+                    return 0;
+                }
+
+                return app(SupportManager::class)->unreadCountForTenant($tenant, $user);
+            },
             'flash' => [
                 'success' => fn (): ?string => $request->session()->get('success'),
                 'error' => fn (): ?string => $request->session()->get('error'),

@@ -3,7 +3,8 @@ import { NavUser } from '@/components/nav-user';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type NavItem, type SharedData } from '@/types';
-import { Link, usePage } from '@inertiajs/react';
+import { echo } from '@laravel/echo-react';
+import { Link, router, usePage } from '@inertiajs/react';
 import {
     BarChart3,
     Boxes,
@@ -11,6 +12,7 @@ import {
     FileText,
     History,
     LayoutGrid,
+    MessageCircle,
     Package,
     Percent,
     ReceiptText,
@@ -23,6 +25,7 @@ import {
     Users,
     Wallet,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 interface TenantSharedData extends SharedData {
     tenant?: {
@@ -30,11 +33,55 @@ interface TenantSharedData extends SharedData {
         name: string;
         slug: string;
     } | null;
+    supportUnreadCount?: number;
 }
 
 export function TenantSidebar() {
-    const { tenant } = usePage<TenantSharedData>().props;
+    const { tenant, supportUnreadCount } = usePage<TenantSharedData>().props;
     const { can } = useTenantPermissions();
+    const canSupport = can('support.view');
+    const [supportUnread, setSupportUnread] = useState(supportUnreadCount ?? 0);
+
+    useEffect(() => {
+        setSupportUnread(supportUnreadCount ?? 0);
+    }, [supportUnreadCount]);
+
+    useEffect(() => {
+        const handleUnread = (event: Event) => {
+            const detail = (event as CustomEvent<number>).detail;
+
+            if (typeof detail === 'number') {
+                setSupportUnread(detail);
+            }
+        };
+
+        window.addEventListener('support-unread-count', handleUnread);
+
+        return () => window.removeEventListener('support-unread-count', handleUnread);
+    }, []);
+
+    useEffect(() => {
+        if (!canSupport || !tenant?.id) {
+            return;
+        }
+
+        const channel = echo().private(`support.tenant.${tenant.id}`);
+        const handler = (payload: { conversation?: { last_message_sender_type?: string | null } }) => {
+            if (payload?.conversation?.last_message_sender_type === 'tenant') {
+                return;
+            }
+
+            router.reload({
+                only: ['supportUnreadCount'],
+            });
+        };
+
+        channel.listen('.support.conversation.updated', handler);
+
+        return () => {
+            channel.stopListening('.support.conversation.updated', handler);
+        };
+    }, [canSupport, tenant?.id]);
 
     const workspaceNavItems: NavItem[] = [
         {
@@ -43,6 +90,15 @@ export function TenantSidebar() {
             icon: LayoutGrid,
         },
     ];
+
+    if (canSupport) {
+        workspaceNavItems.push({
+            title: 'Soporte',
+            url: '/app/support',
+            icon: MessageCircle,
+            badge: supportUnread,
+        });
+    }
 
     if (can('team.manage')) {
         workspaceNavItems.push({

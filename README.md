@@ -11,8 +11,8 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 (catálogo, inventario, compras, facturas de proveedor y backend de sincronización POS); Fases 3/4
 del POS operativas (ventas, caja, cajeros/PIN, devoluciones, descuentos/propina y endurecimiento
 offline de la Tanda 4C); reportes básicos/avanzados con exportación CSV/Excel, reportes
-programados por correo, pagos a proveedores reales y movimientos manuales de efectivo
-hechos.**
+programados por correo, pagos a proveedores reales, movimientos manuales de efectivo y chat de
+soporte en tiempo real con IA de primera línea y escalamiento humano hechos.**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,
@@ -91,6 +91,12 @@ hechos.**
   por día, métodos de pago, productos, cajeros, cajas, inventario, compras, proveedores y pagos a
   proveedores respetando filtros de fecha/sucursal. En el detalle de una compra recibida se
   registran pagos parciales o totales con método, fecha, referencia y notas.
+- Chat de soporte en tiempo real: `/app/support` para todos los roles de la tienda (conversaciones
+  compartidas por tienda, adjuntos privados, estados y contador de no leídos por usuario) y bandeja
+  `/admin/soporte` en Filament solo para platform admins (listado global, respuesta con adjuntos,
+  asignación, estados y reactivación de IA). El Asistente IA responde primero si está configurado;
+  si no puede resolver, falla o el usuario pide una persona, escala con autoasignación a un admin.
+  Los eventos viajan por Reverb (presencia por conversación y canales privados por tienda/plataforma).
 - Movimientos manuales de efectivo: desde `/pos` se registran retiros, depósitos y ajustes con
   motivo obligatorio, cajero y fecha; se encolan offline en Dexie (`cash_movements`), se envían por
   `POST /api/pos/sync/cash-movements` (idempotente por UUID) y actualizan el esperado de la caja
@@ -509,8 +515,8 @@ La base técnica para el POS offline quedó documentada en
   limpieza de recibos locales de más de 30 días y el descarte de rechazados. También hay un botón
   de pantalla completa como base de modo kiosco; el bloqueo dedicado del sistema operativo queda
   fuera de la app.
-- **Pendiente para Fases 3/4/5**: validación en hardware real, impresión silenciosa y chat de
-  soporte. El backend de sincronización, el contrato v1, las ventas/cajas/
+- **Pendiente para Fases 3/4/5**: validación en hardware real, impresión silenciosa y extras de
+  configuración de la plataforma. El backend de sincronización, el contrato v1, las ventas/cajas/
   devoluciones en `/app`, el equipo/PIN en `/app/team` y el POS `/pos` están documentados en
   `docs/sync-contract.md`.
 
@@ -572,6 +578,34 @@ La base técnica para el POS offline quedó documentada en
   tiendas inactivas y es idempotente por programa y periodo mediante la tabla
   `report_schedule_runs` (índice único por `tenant_id`, programa y periodo). Los reportes son de
   solo lectura: no modifican ventas, stock ni cajas.
+
+## Soporte y chat en tiempo real
+
+- **Rutas:** `/app/support` (tienda, permiso `support.view` para dueño/admin/cajero/almacén) y
+  `/admin/soporte` (bandeja Filament exclusiva de platform admins). La tienda crea consultas con
+  asunto, categoría, mensaje y hasta 3 adjuntos JPG/PNG/WebP/PDF de 10 MB; cada tienda ve solo sus
+  conversaciones y los archivos se guardan en disco privado bajo `support/{tenant_id}/{conversation_id}`
+  con descarga/preview autenticada (`/support/attachments/{id}`).
+- **Estados:** `ai` (Asistente IA atendiendo), `open` (requiere soporte / asignada), `pending`
+  (soporte respondió y espera a la tienda) y `closed`. Los mensajes son inmutables con snapshots
+  del remitente; los no leídos se calculan por usuario con `support_conversation_reads`.
+- **Asignación:** los platform admins pueden asignar, reasignar, asignarse o dejar sin asignar una
+  conversación. Al escalar o crear una consulta sin IA se elige al admin con menos conversaciones
+  activas (`SUPPORT_AUTO_ASSIGN=true` por defecto). La barra lateral de la tienda y el menú de
+  Filament muestran contadores de no leídos.
+- **Asistente IA:** `App\Services\Support\SupportAiResponder` llama a una API compatible con Chat
+  Completions de OpenAI usando la guía `resources/support/ai-guide.md` y los últimos 20 mensajes.
+  Se activa con `SUPPORT_AI_ENABLED=true`, `SUPPORT_AI_API_KEY`, `SUPPORT_AI_BASE_URL` y
+  `SUPPORT_AI_MODEL`; la key es solo del servidor. Si no está configurado, falla, devuelve una
+  respuesta inválida, el usuario pide una persona o el modelo marca `needs_human`, la conversación
+  se escala a un humano con un mensaje de traspaso y `ai_enabled=false`. Cuando un humano responde,
+  la IA queda desactivada hasta que un admin la reactive desde la bandeja.
+- **Tiempo real:** eventos `SupportMessageSent` en `presence-support.conversation.{id}` y
+  `SupportConversationUpdated` en `private-support.tenant.{tenantId}` y `private-support.platform`.
+  La autorización de canales exige membresía + `support.view` para la tienda y `is_platform_admin`
+  para la bandeja; `config/filament.php` habilita Echo/Reverb también en Filament. Requiere el
+  worker de colas y Reverb corriendo (`composer dev`). No hay notificaciones por correo del chat
+  todavía; queda previsto para después.
 
 ## Catálogo
 
@@ -679,21 +713,23 @@ La base técnica para el POS offline quedó documentada en
 app/
   Console/Commands/         SendTrialEndingReminders, SendScheduledReports
   Enums/                    SubscriptionStatus, SaleStatus, CashSessionStatus, MembershipRole, SupplierDocumentStatus, SupplierDocumentSource
-  Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, PurchasePayment, Sale, CashSession, CreditNote, Team, Report, ReportSchedule controllers
+  Filament/                 Panel de plataforma + página SupportInbox (`/admin/soporte`)
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, PurchasePayment, Sale, CashSession, CreditNote, Team, Report, ReportSchedule, Support controllers
+  Http/Controllers/         SupportAttachmentController (descarga/preview privada de adjuntos de soporte)
   Http/Controllers/Api/Pos/ PosAuthController (emparejamiento/me), SyncController (pull/push/cash-sessions), NumberingController (rangos)
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, EnsureTenantPermission, AuthenticatePosDevice, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request, Api/Pos/*
-  Jobs/                     ProcessSupplierDocument
+  Jobs/                     ProcessSupplierDocument, GenerateSupportAiReply
   Mail/                     Correos transaccionales y ScheduledReportMail
   Models/Concerns/          BelongsToTenant, Syncable
-  Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PurchasePayment, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, CashMovement, CreditNote, CreditNoteItem, SyncTombstone, ReportSchedule, ReportScheduleRun
+  Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PurchasePayment, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, CashMovement, CreditNote, CreditNoteItem, SyncTombstone, ReportSchedule, ReportScheduleRun, SupportConversation, SupportMessage, SupportAttachment, SupportConversationRead
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
   Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager, PosCashierResolver, PosDiscountPolicy
   Services/Reports/         ReportService (ventas, utilidad, productos, cajeros, cajas, métodos de pago, inventario, compras/pagos), exportadores CSV/Excel (SpreadsheetML) y ReportScheduleManager/ReportScheduleService
   Services/Sales/           CreditNoteManager
+  Services/Support/         SupportManager, SupportAiResponder
   Services/Purchasing/      PurchaseManager, PurchasePaymentManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
   Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult
@@ -704,20 +740,24 @@ config/billing.php
 config/catalog.php
 config/pos.php
 config/purchasing.php
+config/support.php          Chat de soporte y asistente IA (SUPPORT_AI_*)
 config/tenancy.php
+config/filament.php         Broadcasting Echo/Reverb del panel Filament
 docs/sync-contract.md       Contrato v1 de sincronización POS
-database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items, purchase_payments, supplier_documents, supplier_document_lines, supplier_product_mappings, pos_devices, pos_number_sequences, pos_number_ranges, sales, sale_items, sale_payments, sync_tombstones, report_schedules, report_schedule_runs; uuid de sincronización y qr_payload
+database/migrations/        tenants, branches, warehouses, categories, taxes, products, stocks, stock_movements, suppliers, purchases, purchase_items, purchase_payments, supplier_documents, supplier_document_lines, supplier_product_mappings, pos_devices, pos_number_sequences, pos_number_ranges, sales, sale_items, sale_payments, sync_tombstones, report_schedules, report_schedule_runs, support_conversations, support_messages, support_attachments, support_conversation_reads; uuid de sincronización y qr_payload
 resources/js/
   components/               UI compartida + tenant-sidebar + tenant/product-form + tenant/purchase-form + flash-messages
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents, pos-devices, ventas, cajas, devoluciones, reportes/reportes programados y equipo)
+  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents, pos-devices, ventas, cajas, devoluciones, reportes/reportes programados, soporte y equipo)
   pos/                      PWA POS (main.tsx, db.ts, sync.ts, cash.ts, cashier.ts, returns.ts, sales.ts, pricing.ts, componentes)
 resources/views/mail/       Plantillas de correo
+resources/views/filament/  Vista Blade de la bandeja de soporte
+resources/support/          Guía de uso para el Asistente IA (`ai-guide.md`)
 routes/
-  web.php                   Rutas centrales
+  web.php                   Rutas centrales + descarga de adjuntos de soporte
   api.php                   API POS (/api/pos/pair, /api/pos/me, /api/pos/sync/pull, /api/pos/sync/push, /api/pos/sync/cash-sessions, /api/pos/sync/cash-movements, /api/pos/sync/returns, /api/pos/sync/numbering/claim)
-  tenant.php                Workspace /app del tenant
-  channels.php              Canales de broadcasting
+  tenant.php                Workspace /app del tenant (incluye `/app/support`)
+  channels.php              Canales de broadcasting y autorización de soporte/tienda/plataforma
   auth.php / settings.php   Autenticación y ajustes
 tests/bootstrap.php         Fuerza SQLite/array/sync antes de cargar .env
 ```
@@ -725,8 +765,11 @@ tests/bootstrap.php         Fuerza SQLite/array/sync antes de cargar .env
 ## Realtime
 
 Reverb corre en `0.0.0.0:8080` con `php artisan reverb:start` (incluido en `composer dev`).
-El cliente se configura en `resources/js/app.tsx` con `configureEcho({ broadcaster: 'reverb' })`.
-Las credenciales de `.env.example` son solo para desarrollo: cámbialas en producción.
+El cliente Inertia se configura en `resources/js/app.tsx` con
+`configureEcho({ broadcaster: 'reverb' })`; Filament lo hace con `config/filament.php` y la
+página de soporte usa listeners de Livewire sobre Echo. Los canales de soporte están descritos en
+la sección **Soporte y chat en tiempo real**. Las credenciales de `.env.example` son solo para
+desarrollo: cámbialas en producción.
 
 Para producción, Reverb debe ir detrás de Nginx con proxy WebSocket y TLS (`wss`). Redis solo es
 necesario si se escala Reverb a varias instancias.
@@ -806,7 +849,7 @@ se ejecuta en CI.
 | 2 | En curso: workspace, sucursales/almacenes, catálogo (con importación CSV), inventario, compras (edición en borrador y deduplicación), lectura de facturas de proveedor (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A-1C) y sincronización POS 2A-2C; faltan catálogo maestro/variantes, validación real de facturas con credenciales y cierre de pendientes de Fases 3/4 |
 | 3 | POS online: carrito, pagos, tickets y ventas en espera hechos en `/pos`; faltan caja, devoluciones, descuentos con permiso, propina, roles/cajero y pruebas E2E en CI |
 | 4 | POS offline: PWA, IndexedDB, outbox/colas sin red, reintentos, storage persistente, actualización controlada, pantalla completa y prueba Playwright de red intermitente hechos; faltan hardware real, impresión silenciosa y bloqueo kiosco del sistema operativo |
-| 5 | Reportes básicos/avanzados (ventas, utilidad, productos, cajeros, cajas, inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, CSV/Excel), reportes programados por correo, configuración inicial y permisos hechos; faltan chat/soporte |
+| 5 | Reportes básicos/avanzados (ventas, utilidad, productos, cajeros, cajas, inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, CSV/Excel), reportes programados por correo, chat/soporte en tiempo real con IA, configuración inicial y permisos hechos; faltan configuración avanzada, dashboard de plataforma e impersonation |
 | 6 | Endurecimiento, respaldos, monitoreo, migración del sistema anterior y beta |
 
 ## POS offline (decisión de arquitectura)

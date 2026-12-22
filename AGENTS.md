@@ -21,9 +21,9 @@ discounts/tips (3G), offline hardening (4C: background retries, persistent stora
 controlled PWA updates, queue maintenance and intermittent-network E2E), basic reports (5A:
 sales, profit, products, cashiers, cash sessions), manual cash movements (withdrawals, deposits,
 adjustments), advanced reports (inventory valuation/estimated rotation, purchases/suppliers with
-real payments/AP, CSV and Excel exports), scheduled reports by email, and supplier payments are
-done. Remaining: real-document supplier invoice validation/credentials, automatic billing with
-webhooks.
+real payments/AP, CSV and Excel exports), scheduled reports by email, supplier payments, and
+real-time support chat (AI first line with human escalation) are done. Remaining:
+real-document supplier invoice validation/credentials, automatic billing with webhooks.
 `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
@@ -110,6 +110,10 @@ fail with `Vite manifest not found`.
   purchase show page exposes paid/balance and payment history; reports compute paid/balance from
   payments and must never treat received_total as AP without subtracting payments. Payments are
   immutable audit rows; no delete/edit flow yet.
+- Platform admin inbox `/admin/soporte` is a Filament page (`SupportInbox`) and is restricted to
+  `is_platform_admin`; it lists every tenant's support conversations, replies with attachments,
+  changes status, assigns agents and reactivates AI. Keep it inside Filament; its real-time
+  refresh uses `window.Echo` configured from `config/filament.php`.
 - Supplier documents (`SupplierDocument`, `SupplierDocumentLine`, `SupplierProductMapping`) are
   tenant-owned and orchestrated by `App\Services\Purchasing\SupplierDocumentManager` (private disk,
   `ProcessSupplierDocument` job under `TenantContext`, review status, confirm). Extractors implement
@@ -329,6 +333,31 @@ fail with `Vite manifest not found`.
   null period key) and record queued/failed history. `reports:send-scheduled` runs every minute with
   `withoutOverlapping` and skips inactive tenants. Adding a section requires updating
   `ReportScheduleService::SECTION_LABELS` as well as the exporters, reports page links and tests.
+- Support chat lives at `/app/support` (`SupportController`, pages
+  `pages/tenant/support/{index,show}.tsx`) behind `tenant.can:support.view` (available to all
+  roles) and the platform inbox in Filament at `/admin/soporte`
+  (`App\Filament\Pages\SupportInbox`, platform admins only). Models
+  `SupportConversation`, `SupportMessage`, `SupportAttachment` and `SupportConversationRead` are
+  tenant-owned; `SupportManager` is the only mutation path (create conversation, tenant/platform
+  messages, attachments, read markers, assignment, status changes, AI processing) and
+  `SupportConversationStatus` is `ai`/`open`/`pending`/`closed`. Messages are immutable with
+  sender snapshots; attachments accept JPG/PNG/WebP/PDF up to 10 MB (max 3) on private local disk
+  under `support/{tenant}/{conversation}` and downloads/previews go through
+  `SupportAttachmentController` (owner tenant member or platform admin). Conversations are shared
+  by the tenant; unread counts use per-user `last_read_message_id` markers; assignment and
+  auto-assignment pick the least-loaded platform admin. `SupportAiResponder` calls an
+  OpenAI-compatible Chat Completions endpoint configured by `SUPPORT_AI_*` (disabled without
+  `SUPPORT_AI_ENABLED=true` + API key) with the guide in `resources/support/ai-guide.md`; the queued
+  `GenerateSupportAiReply` job restores `TenantContext`, replies as `Asistente TiendaLEVA` when
+  allowed, and escalates to a human (status `open`, `ai_enabled=false`, handoff AI message,
+  auto-assign) on `needs_human`, explicit human keywords, invalid response, HTTP error or missing
+  key. Human replies set `pending` and disable AI until an agent reactivates it. Real-time events
+  `SupportMessageSent` (presence `support.conversation.{id}`) and `SupportConversationUpdated`
+  (private `support.tenant.{tenantId}` + `support.platform`) are authorized in
+  `routes/channels.php`; `app.blade.php` has the CSRF meta needed by Echo, and
+  `config/filament.php` enables Filament Echo/Reverb + Livewire echo listeners for the inbox.
+  There are no email notifications for support chat yet. Keep Echo/Realtime changes aligned with
+  `SupportChatTest`, `SupportInboxTest` and the channel auth tests.
 - Returns/credit notes pages are `pages/tenant/credit-notes/index.tsx` and `show.tsx`; the sale
   detail page (`pages/tenant/sales/show.tsx`) hosts the return form (quantities per returnable
   sale item, refund method, notes), lists existing credit notes, and shows per-line discounts,
@@ -552,8 +581,14 @@ fail with `Vite manifest not found`.
   and unknown section/format 404. Scheduled reports are covered in `ReportScheduleTest`: multiple
   schedule CRUD/validation, report permission checks and cross-tenant isolation, test sends with
   dynamic owner/custom recipients and CSV/Excel attachments, daily/weekly/monthly automatic periods
-  in tenant timezone, owner email opt-out, and idempotent command sends. Frontend quality gate is
-  `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
+  in tenant timezone, owner email opt-out, and idempotent command sends. Real-time support chat is
+  covered in `SupportChatTest`: conversation creation with attachments, validation, unread/read
+  markers, tenant isolation and attachment authorization, AI first-line replies with
+  `Http::fake`, keyword/model/failure escalation, auto-assignment and channel authorization
+  (tenant vs other tenant vs platform admin). `SupportInboxTest` covers the Filament
+  `/admin/soporte` page: platform-admin-only access, listing conversations across tenants,
+  reading, replying with attachments, assignment, status changes, filters and AI reactivation.
+  Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 
@@ -579,6 +614,17 @@ fail with `Vite manifest not found`.
   or external credentials. Cloud/AI drivers stay disabled by default unless env toggles and keys are
   set; QR never downloads arbitrary URLs. Creating a product from a review line must not create stock
   or movements.
+- Support chat mutations must go through `SupportManager`: tenant/platform messages, attachments,
+  read markers, status changes, assignment and AI processing. Messages are immutable append-only
+  audit rows with sender snapshots; attachments stay on private disk and are never exposed through
+  public URLs. AI is first-line only: never let it mutate business data or auto-answer after a human
+  takes over (`ai_enabled=false`) unless a platform admin explicitly reactivates it. If AI is
+  unavailable/fails or asks for human help, always escalate to `open` with an AI handoff message and
+  auto-assigned admin. Broadcast authorization in `routes/channels.php` must keep tenant isolation:
+  private tenant channels require membership + `support.view`, platform channels require
+  `is_platform_admin`, and conversation presence channels allow only members of that conversation's
+  tenant or platform admins. API keys stay server-side in `SUPPORT_AI_*` config and tests use
+  `Http::fake` (no real provider calls).
 - Product delete is a hard delete, but it is blocked when the product has stock movements (the
   inventory history is append-only); deactivate it instead. Without stock history it cascades its
   stock row; purchase items keep snapshots. Consider soft deletes once sales exist.
