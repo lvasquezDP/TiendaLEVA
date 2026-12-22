@@ -6,12 +6,15 @@ use App\Models\Branch;
 use App\Models\PosDevice;
 use App\Models\Tenant;
 use App\Models\Warehouse;
+use App\Services\Billing\PlanAccess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class PosDeviceManager
 {
+    public function __construct(private readonly PlanAccess $planAccess) {}
+
     public static function hashSecret(string $secret): string
     {
         return hash_hmac('sha256', $secret, (string) config('app.key'));
@@ -31,6 +34,12 @@ class PosDeviceManager
         }
 
         return DB::transaction(function () use ($tenant, $branch, $warehouse, $name): array {
+            $this->planAccess->ensureWithinLimit(
+                $tenant,
+                'max_pos_devices',
+                $tenant->posDevices()->count(),
+            );
+
             $device = $tenant->posDevices()->create([
                 'uuid' => (string) Str::uuid(),
                 'branch_id' => $branch->id,

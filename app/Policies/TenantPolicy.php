@@ -19,4 +19,16 @@ class TenantPolicy
             ->whereIn('role', [MembershipRole::Owner->value, MembershipRole::Admin->value])
             ->exists();
     }
+
+    public function manageBilling(User $user, Tenant $tenant): bool
+    {
+        if ($user->is_platform_admin) {
+            return true;
+        }
+
+        return $user->memberships()
+            ->where('tenant_id', $tenant->id)
+            ->where('role', MembershipRole::Owner->value)
+            ->exists();
+    }
 }

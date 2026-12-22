@@ -11,6 +11,7 @@ use App\Models\SupplierDocumentLine;
 use App\Models\SupplierProductMapping;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Billing\PlanAccess;
 use App\Services\Inventory\StockManager;
 use App\Services\Purchasing\Extraction\ExtractedInvoice;
 use App\Services\Purchasing\Extraction\InvoiceExtractorManager;
@@ -32,6 +33,7 @@ class SupplierDocumentManager
         private readonly PurchaseManager $purchaseManager,
         private readonly StockManager $stockManager,
         private readonly QrInvoicePayloadParser $qrParser,
+        private readonly PlanAccess $planAccess,
     ) {}
 
     public function upload(Tenant $tenant, ?User $user, UploadedFile $file, ?string $qrPayload = null): SupplierDocument
@@ -346,6 +348,11 @@ class SupplierDocumentManager
                 ->firstOrFail();
 
             $tenant = Tenant::query()->findOrFail($locked->tenant_id);
+            $this->planAccess->ensureWithinLimit(
+                $tenant,
+                'max_products',
+                $tenant->products()->count(),
+            );
             $barcode = isset($data['barcode']) ? trim((string) $data['barcode']) : '';
 
             $product = $tenant->products()->create([

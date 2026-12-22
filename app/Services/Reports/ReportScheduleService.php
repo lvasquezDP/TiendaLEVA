@@ -6,6 +6,7 @@ use App\Mail\ScheduledReportMail;
 use App\Models\ReportSchedule;
 use App\Models\ReportScheduleRun;
 use App\Models\Tenant;
+use App\Services\Billing\PlanAccess;
 use App\Tenancy\TenantContext;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +36,7 @@ class ReportScheduleService
         private readonly ReportService $reportService,
         private readonly ReportCsvExporter $csvExporter,
         private readonly ReportSpreadsheetExporter $spreadsheetExporter,
+        private readonly PlanAccess $planAccess,
     ) {}
 
     /**
@@ -147,6 +149,10 @@ class ReportScheduleService
         $tenant = $schedule->tenant;
 
         if ($tenant === null) {
+            return null;
+        }
+
+        if (! $this->planAccess->hasFeature($tenant, 'scheduled_reports')) {
             return null;
         }
 

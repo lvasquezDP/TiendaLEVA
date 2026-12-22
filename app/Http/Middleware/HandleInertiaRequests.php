@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\Billing\PlanAccess;
 use App\Services\Support\SupportManager;
 use App\Tenancy\TenantAccess;
 use App\Tenancy\TenantContext;
@@ -54,6 +55,11 @@ class HandleInertiaRequests extends Middleware
             'tenantPermissions' => fn (): array => app(TenantAccess::class)
                 ->permissions($request->user(), app(TenantContext::class)->get()),
             'isPlatformAdmin' => fn (): bool => (bool) $request->user()?->is_platform_admin,
+            'tenantFeatures' => function (): array {
+                $tenant = app(TenantContext::class)->get();
+
+                return $tenant === null ? [] : app(PlanAccess::class)->featureMap($tenant);
+            },
             'supportUnreadCount' => function () use ($request): int {
                 $user = $request->user();
                 $tenant = app(TenantContext::class)->get();

@@ -1,9 +1,10 @@
 <?php
 
+use App\Http\Controllers\BillingController;
+use App\Http\Controllers\BillingWebhookController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Pos\PosShellController;
 use App\Http\Controllers\SupportAttachmentController;
-use App\Models\Tenant;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
@@ -11,36 +12,18 @@ Route::get('/', function () {
     return Inertia::render('welcome');
 })->name('home');
 
+Route::post('webhooks/billing/{provider}', [BillingWebhookController::class, 'handle'])
+    ->name('billing.webhook');
+
 Route::middleware(['auth'])->group(function () {
     Route::get('support/attachments/{supportAttachment}', [SupportAttachmentController::class, 'download'])
         ->name('support.attachments.download');
 
-    Route::get('dashboard', function (Request $request) {
-        $tenants = $request->user()
-            ->tenants()
-            ->with(['subscription.plan'])
-            ->orderBy('name')
-            ->get()
-            ->map(fn (Tenant $tenant): array => [
-                'id' => $tenant->id,
-                'name' => $tenant->name,
-                'slug' => $tenant->slug,
-                'status' => $tenant->status,
-                'currency' => $tenant->currency,
-                'trial_ends_at' => $tenant->trial_ends_at?->toIso8601String(),
-                'subscription' => $tenant->subscription === null ? null : [
-                    'status' => $tenant->subscription->status->value,
-                    'status_label' => $tenant->subscription->status->label(),
-                    'plan' => $tenant->subscription->plan?->name,
-                    'current_period_end' => $tenant->subscription->current_period_end?->toIso8601String(),
-                ],
-            ]);
+    Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
-        return Inertia::render('dashboard', [
-            'tenants' => $tenants,
-            'centralDomain' => (string) config('tenancy.central_domain'),
-        ]);
-    })->name('dashboard');
+    Route::post('billing/{tenant}/checkout', [BillingController::class, 'checkout'])->name('billing.checkout');
+    Route::post('billing/{tenant}/portal', [BillingController::class, 'portal'])->name('billing.portal');
+    Route::post('billing/{tenant}/cancel', [BillingController::class, 'cancel'])->name('billing.cancel');
 });
 
 Route::middleware(['tenant.required'])

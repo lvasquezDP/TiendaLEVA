@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { Eye, Plus, Search, Upload } from 'lucide-react';
@@ -86,6 +87,7 @@ function statusVariant(status: string): 'default' | 'secondary' | 'outline' | 'd
 
 export default function PurchasesIndex({ purchases, suppliers, statuses, filters }: PurchasesIndexProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { hasFeature } = useTenantFeatures();
     const [supplierId, setSupplierId] = useState(filters.supplier_id ? String(filters.supplier_id) : '');
     const [status, setStatus] = useState(filters.status ?? '');
     const [from, setFrom] = useState(filters.from ?? '');
@@ -122,12 +124,14 @@ export default function PurchasesIndex({ purchases, suppliers, statuses, filters
                         <p className="text-muted-foreground text-sm">Órdenes de compra y recepción de mercancía.</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        <Button asChild variant="outline">
-                            <Link href={route('tenant.supplier-documents.create')}>
-                                <Upload className="size-4" />
-                                Importar factura
-                            </Link>
-                        </Button>
+                        {hasFeature('supplier_documents') && (
+                            <Button asChild variant="outline">
+                                <Link href={route('tenant.supplier-documents.create')}>
+                                    <Upload className="size-4" />
+                                    Importar factura
+                                </Link>
+                            </Button>
+                        )}
                         <Button asChild>
                             <Link href={route('tenant.purchases.create')}>
                                 <Plus className="size-4" />

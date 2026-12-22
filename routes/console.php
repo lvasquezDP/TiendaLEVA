@@ -15,3 +15,7 @@ Schedule::command('tenants:send-trial-reminders')
 Schedule::command('reports:send-scheduled')
     ->everyMinute()
     ->withoutOverlapping();
+
+Schedule::command('billing:process-subscriptions')
+    ->everyTenMinutes()
+    ->withoutOverlapping();

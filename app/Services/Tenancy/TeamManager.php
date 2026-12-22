@@ -6,6 +6,7 @@ use App\Enums\MembershipRole;
 use App\Models\Membership;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Billing\PlanAccess;
 use App\Tenancy\TenantAccess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -14,7 +15,10 @@ use Illuminate\Validation\ValidationException;
 
 class TeamManager
 {
-    public function __construct(private readonly TenantAccess $access) {}
+    public function __construct(
+        private readonly TenantAccess $access,
+        private readonly PlanAccess $planAccess,
+    ) {}
 
     /**
      * @param  array{name: string, email: string, password?: string|null, role: string}  $data
@@ -32,6 +36,14 @@ class TeamManager
         $email = Str::lower(trim($data['email']));
 
         return DB::transaction(function () use ($tenant, $data, $email, $role): Membership {
+            if ($role !== MembershipRole::Owner) {
+                $this->planAccess->ensureWithinLimit(
+                    $tenant,
+                    'max_employees',
+                    $tenant->memberships()->where('role', '!=', MembershipRole::Owner->value)->count(),
+                );
+            }
+
             $user = User::query()
                 ->whereRaw('LOWER(email) = ?', [$email])
                 ->first();

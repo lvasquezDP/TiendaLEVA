@@ -26,8 +26,9 @@ class DatabaseSeeder extends Seeder
                 'price' => 0,
                 'currency' => 'MXN',
                 'interval' => 'monthly',
-                'description' => 'Plan inicial. Edita el precio y las condiciones desde /admin.',
+                'description' => 'Plan inicial. Edita el precio, límites y funciones desde /admin/plans.',
                 'is_active' => true,
+                'features' => array_keys(Plan::FEATURES),
             ],
         );
 

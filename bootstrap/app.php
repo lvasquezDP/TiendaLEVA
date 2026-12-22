@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\AuthenticatePosDevice;
 use App\Http\Middleware\EnsureTenant;
+use App\Http\Middleware\EnsureTenantFeature;
 use App\Http\Middleware\EnsureTenantMembership;
 use App\Http\Middleware\EnsureTenantPermission;
 use App\Http\Middleware\HandleInertiaRequests;
@@ -27,10 +28,15 @@ return Application::configure(basePath: dirname(__DIR__))
             AddLinkHeadersForPreloadedAssets::class,
         ]);
 
+        $middleware->validateCsrfTokens(except: [
+            'webhooks/billing/*',
+        ]);
+
         $middleware->alias([
             'tenant.required' => EnsureTenant::class,
             'tenant.member' => EnsureTenantMembership::class,
             'tenant.can' => EnsureTenantPermission::class,
+            'tenant.feature' => EnsureTenantFeature::class,
             'pos.device' => AuthenticatePosDevice::class,
         ]);
     })

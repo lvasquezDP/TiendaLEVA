@@ -6,6 +6,7 @@ use App\Http\Requests\Tenant\BranchRequest;
 use App\Http\Requests\Tenant\WarehouseRequest;
 use App\Models\Branch;
 use App\Models\Warehouse;
+use App\Services\Billing\PlanAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -48,9 +49,15 @@ class LocationController extends TenantController
         ]);
     }
 
-    public function storeBranch(BranchRequest $request): RedirectResponse
+    public function storeBranch(BranchRequest $request, PlanAccess $planAccess): RedirectResponse
     {
-        $this->tenant()->branches()->create($request->validated());
+        $tenant = $this->tenant();
+        $validated = $request->validated();
+
+        DB::transaction(function () use ($tenant, $validated, $planAccess): void {
+            $planAccess->ensureWithinLimit($tenant, 'max_branches', $tenant->branches()->count());
+            $tenant->branches()->create($validated);
+        });
 
         return to_route('tenant.locations.index')->with('success', 'Sucursal creada.');
     }
@@ -62,12 +69,14 @@ class LocationController extends TenantController
         return to_route('tenant.locations.index')->with('success', 'Sucursal actualizada.');
     }
 
-    public function storeWarehouse(WarehouseRequest $request): RedirectResponse
+    public function storeWarehouse(WarehouseRequest $request, PlanAccess $planAccess): RedirectResponse
     {
         $validated = $request->validated();
         $tenant = $this->tenant();
 
-        DB::transaction(function () use ($tenant, $validated): void {
+        DB::transaction(function () use ($tenant, $validated, $planAccess): void {
+            $planAccess->ensureWithinLimit($tenant, 'max_warehouses', $tenant->warehouses()->count());
+
             if ((bool) ($validated['is_default'] ?? false)) {
                 $tenant->warehouses()->update(['is_default' => false]);
             }

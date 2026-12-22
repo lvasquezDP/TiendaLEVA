@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Tenant;
 
 use App\Models\Branch;
 use App\Models\Tenant;
+use App\Services\Billing\PlanAccess;
 use App\Services\Reports\ReportCsvExporter;
 use App\Services\Reports\ReportService;
 use App\Services\Reports\ReportSpreadsheetExporter;
@@ -16,17 +17,56 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportController extends TenantController
 {
-    public function index(Request $request, ReportService $reportService): Response
+    public function index(Request $request, ReportService $reportService, PlanAccess $planAccess): Response
     {
         $tenant = $this->tenant();
         $filters = $this->filters($request, $tenant);
+        $report = $reportService->build($tenant, $filters);
+        $advancedEnabled = $planAccess->hasFeature($tenant, 'advanced_reports');
+
+        if (! $advancedEnabled) {
+            $report['inventory'] = [
+                'summary' => [
+                    'products_count' => 0,
+                    'total_units' => '0.000',
+                    'total_value' => '0.00',
+                    'low_stock_count' => 0,
+                    'cogs_net' => '0.00',
+                    'rotation' => '0.00',
+                ],
+                'rows' => [],
+            ];
+            $report['purchases'] = [
+                'summary' => [
+                    'purchases_count' => 0,
+                    'received_count' => 0,
+                    'draft_count' => 0,
+                    'canceled_count' => 0,
+                    'suppliers_count' => 0,
+                    'received_subtotal' => '0.00',
+                    'received_tax_total' => '0.00',
+                    'received_total' => '0.00',
+                    'received_paid_total' => '0.00',
+                    'received_balance_total' => '0.00',
+                    'draft_total' => '0.00',
+                    'canceled_total' => '0.00',
+                    'accounts_payable_total' => '0.00',
+                    'payments_period_count' => 0,
+                    'payments_period_total' => '0.00',
+                ],
+                'suppliers' => [],
+                'rows' => [],
+                'payments' => [],
+            ];
+        }
 
         $branches = $tenant->branches()
             ->orderBy('name')
             ->get(['id', 'name']);
 
         return Inertia::render('tenant/reports/index', [
-            'report' => $reportService->build($tenant, $filters),
+            'report' => $report,
+            'advancedEnabled' => $advancedEnabled,
             'branches' => $branches
                 ->map(fn (Branch $branch): array => [
                     'id' => $branch->id,
@@ -44,15 +84,24 @@ class ReportController extends TenantController
         ?ReportService $reportService = null,
         ?ReportCsvExporter $exporter = null,
         ?ReportSpreadsheetExporter $spreadsheet = null,
+        ?PlanAccess $planAccess = null,
     ): StreamedResponse|HttpResponse {
         abort_unless(in_array($section, ReportCsvExporter::SECTIONS, true), 404);
         abort_unless(in_array($format, ['csv', 'xls'], true), 404);
+
+        $tenant = $this->tenant();
+        $planAccess ??= app(PlanAccess::class);
+
+        abort_unless(
+            $planAccess->hasFeature($tenant, 'advanced_reports'),
+            403,
+            'Los reportes avanzados y las exportaciones no están incluidos en tu paquete actual.',
+        );
 
         $reportService ??= app(ReportService::class);
         $exporter ??= app(ReportCsvExporter::class);
         $spreadsheet ??= app(ReportSpreadsheetExporter::class);
 
-        $tenant = $this->tenant();
         $filters = $this->filters($request, $tenant);
         $report = $reportService->build($tenant, $filters);
         $export = $exporter->export($report, $section);

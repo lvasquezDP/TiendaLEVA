@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Tenant;
 
 use App\Http\Requests\Tenant\SupplierRequest;
 use App\Models\Supplier;
+use App\Services\Billing\PlanAccess;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -35,9 +37,14 @@ class SupplierController extends TenantController
         ]);
     }
 
-    public function store(SupplierRequest $request): RedirectResponse
+    public function store(SupplierRequest $request, PlanAccess $planAccess): RedirectResponse
     {
-        $this->tenant()->suppliers()->create($request->validated());
+        $tenant = $this->tenant();
+
+        DB::transaction(function () use ($tenant, $request, $planAccess): void {
+            $planAccess->ensureWithinLimit($tenant, 'max_suppliers', $tenant->suppliers()->count());
+            $tenant->suppliers()->create($request->validated());
+        });
 
         return to_route('tenant.suppliers.index')->with('success', 'Proveedor creado.');
     }

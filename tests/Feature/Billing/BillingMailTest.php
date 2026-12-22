@@ -2,7 +2,10 @@
 
 namespace Tests\Feature\Billing;
 
+use App\Mail\PaymentFailedMail;
+use App\Mail\PaymentReceivedMail;
 use App\Mail\SubscriptionActivatedMail;
+use App\Mail\SubscriptionCanceledMail;
 use App\Mail\TenantSuspendedMail;
 use App\Mail\TenantWelcomeMail;
 use App\Mail\TrialEndingSoonMail;
@@ -32,6 +35,10 @@ class BillingMailTest extends TestCase
         $this->assertStringContainsString('activada', (new SubscriptionActivatedMail($tenant, $user, $subscription))->render());
         $this->assertStringContainsString('suspendida', (new TenantSuspendedMail($tenant, $user))->render());
         $this->assertStringContainsString('termina', (new TrialEndingSoonMail($tenant, $user, 3))->render());
+        $this->assertStringContainsString('No pudimos procesar tu pago', (new PaymentFailedMail($tenant, $user, 5))->render());
+        $this->assertStringContainsString('5 días de gracia', (new PaymentFailedMail($tenant, $user, 5))->render());
+        $this->assertStringContainsString('Suscripción cancelada', (new SubscriptionCanceledMail($tenant, $user))->render());
+        $this->assertStringContainsString('Pago recibido', (new PaymentReceivedMail($tenant, $user, $subscription))->render());
     }
 
     public function test_tenant_url_keeps_the_app_port_in_local(): void

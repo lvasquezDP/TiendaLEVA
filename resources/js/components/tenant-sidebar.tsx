@@ -1,10 +1,10 @@
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
-import { useTenantPermissions } from '@/lib/tenant-permissions';
+import { useTenantFeatures, useTenantPermissions } from '@/lib/tenant-permissions';
 import { type NavItem, type SharedData } from '@/types';
-import { echo } from '@laravel/echo-react';
 import { Link, router, usePage } from '@inertiajs/react';
+import { echo } from '@laravel/echo-react';
 import {
     BarChart3,
     Boxes,
@@ -39,7 +39,8 @@ interface TenantSharedData extends SharedData {
 export function TenantSidebar() {
     const { tenant, supportUnreadCount } = usePage<TenantSharedData>().props;
     const { can } = useTenantPermissions();
-    const canSupport = can('support.view');
+    const { hasFeature } = useTenantFeatures();
+    const canSupport = can('support.view') && hasFeature('support_chat');
     const [supportUnread, setSupportUnread] = useState(supportUnreadCount ?? 0);
 
     useEffect(() => {
@@ -128,7 +129,7 @@ export function TenantSidebar() {
           ]
         : [];
 
-    type OperationNavItem = NavItem & { permission?: string };
+    type OperationNavItem = NavItem & { permission?: string; feature?: string };
 
     const operationNavItems: NavItem[] = (
         [
@@ -191,6 +192,7 @@ export function TenantSidebar() {
                 url: '/app/supplier-documents',
                 icon: FileText,
                 permission: 'purchasing.view',
+                feature: 'supplier_documents',
             },
             {
                 title: 'Terminales POS',
@@ -200,8 +202,8 @@ export function TenantSidebar() {
             },
         ] satisfies OperationNavItem[]
     )
-        .filter((item) => item.permission === undefined || can(item.permission))
-        .map(({ permission: _permission, ...item }) => item);
+        .filter((item) => (item.permission === undefined || can(item.permission)) && (item.feature === undefined || hasFeature(item.feature)))
+        .map(({ permission: _permission, feature: _feature, ...item }) => item);
 
     return (
         <Sidebar collapsible="icon" variant="inset">

@@ -6,6 +6,7 @@ use App\Http\Requests\Tenant\ProductRequest;
 use App\Models\Product;
 use App\Models\Stock;
 use App\Models\Tenant;
+use App\Services\Billing\PlanAccess;
 use App\Services\Inventory\StockManager;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -55,12 +56,14 @@ class ProductController extends TenantController
         return Inertia::render('tenant/products/create', $this->formOptions($this->tenant()));
     }
 
-    public function store(ProductRequest $request, StockManager $stockManager): RedirectResponse
+    public function store(ProductRequest $request, StockManager $stockManager, PlanAccess $planAccess): RedirectResponse
     {
         $validated = $request->validated();
         $tenant = $this->tenant();
 
-        DB::transaction(function () use ($validated, $tenant, $request, $stockManager): void {
+        DB::transaction(function () use ($validated, $tenant, $request, $stockManager, $planAccess): void {
+            $planAccess->ensureWithinLimit($tenant, 'max_products', $tenant->products()->count());
+
             $product = $tenant->products()->create([
                 'category_id' => $validated['category_id'] ?? null,
                 'tax_id' => $validated['tax_id'] ?? null,

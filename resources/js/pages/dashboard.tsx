@@ -4,27 +4,47 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import AppLayout from '@/layouts/app-layout';
 import { tenantUrl } from '@/lib/tenancy';
 import { type BreadcrumbItem } from '@/types';
-import { Head, Link, usePage } from '@inertiajs/react';
-import {
-    ArrowUpRight,
-    BarChart3,
-    Boxes,
-    CheckCircle2,
-    Clock3,
-    CreditCard,
-    MessageSquare,
-    Package,
-    ReceiptText,
-    Store,
-    Truck,
-    Users,
-} from 'lucide-react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { ArrowUpRight, CheckCircle2, Clock3, CreditCard, ExternalLink, Store, Wallet } from 'lucide-react';
+import { useState } from 'react';
 
 interface SubscriptionSummary {
     status: string;
     status_label: string;
     plan: string | null;
+    current_period_start: string | null;
     current_period_end: string | null;
+    billing_provider: string | null;
+    provider_status: string | null;
+    cancel_at_period_end: boolean;
+    grace_ends_at: string | null;
+    last_payment_at: string | null;
+    last_payment_failed_at: string | null;
+}
+
+interface PlanSummary {
+    id: number;
+    name: string;
+    description: string | null;
+    price: string;
+    currency: string;
+    interval: string;
+    features: string[];
+}
+
+interface UsageItem {
+    label: string;
+    used: number;
+    limit: number | null;
+}
+
+interface BillingActions {
+    active_provider: string | null;
+    configured: boolean;
+    can_manage: boolean;
+    can_checkout: boolean;
+    can_portal: boolean;
+    can_cancel: boolean;
 }
 
 interface TenantSummary {
@@ -35,6 +55,9 @@ interface TenantSummary {
     currency: string;
     trial_ends_at: string | null;
     subscription: SubscriptionSummary | null;
+    plan: PlanSummary | null;
+    usage: Record<string, UsageItem>;
+    billing: BillingActions;
 }
 
 interface DashboardProps {
@@ -58,53 +81,12 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-const modules = [
-    {
-        title: 'Punto de venta',
-        description: 'Ventas, caja, tickets y devoluciones.',
-        icon: ReceiptText,
-    },
-    {
-        title: 'Productos',
-        description: 'Catálogo, precios, impuestos y códigos de barras.',
-        icon: Package,
-    },
-    {
-        title: 'Inventario',
-        description: 'Stock por almacén, movimientos y alertas.',
-        icon: Boxes,
-    },
-    {
-        title: 'Proveedores',
-        description: 'Compras y recepción de facturas.',
-        icon: Truck,
-    },
-    {
-        title: 'Empleados',
-        description: 'Roles, permisos y ventas por empleado.',
-        icon: Users,
-    },
-    {
-        title: 'Reportes',
-        description: 'Ventas, utilidad, cierres y exportaciones.',
-        icon: BarChart3,
-    },
-    {
-        title: 'Chat',
-        description: 'Soporte en tiempo real entre tienda y plataforma.',
-        icon: MessageSquare,
-    },
-];
-
-const foundations = [
-    'Laravel 12 + React 19 + Inertia + TypeScript',
-    'Autenticación y perfil de usuario',
-    'Multi-tenant con contexto y aislamiento',
-    'Panel de plataforma en /admin',
-    'Registro con tienda, trial de 14 días y dueño',
-    'Planes y suscripciones con activación manual',
-    'WebSockets con Laravel Reverb',
-];
+const featureLabels: Record<string, string> = {
+    supplier_documents: 'Facturas de proveedor',
+    advanced_reports: 'Reportes avanzados y exportaciones',
+    scheduled_reports: 'Reportes programados',
+    support_chat: 'Chat de soporte',
+};
 
 function daysLeft(iso: string | null): number | null {
     if (!iso) {
@@ -122,6 +104,20 @@ function formatDate(iso: string | null): string {
     return new Intl.DateTimeFormat('es', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(iso));
 }
 
+function formatMoney(amount: string, currency: string): string {
+    const value = Number(amount);
+
+    try {
+        return new Intl.NumberFormat('es', {
+            style: 'currency',
+            currency,
+            minimumFractionDigits: 2,
+        }).format(value);
+    } catch {
+        return `${value.toFixed(2)} ${currency}`;
+    }
+}
+
 function subscriptionVariant(status?: string): 'default' | 'secondary' | 'outline' | 'destructive' {
     switch (status) {
         case 'active':
@@ -136,8 +132,20 @@ function subscriptionVariant(status?: string): 'default' | 'secondary' | 'outlin
     }
 }
 
+function providerLabel(provider: string | null | undefined): string {
+    switch (provider) {
+        case 'stripe':
+            return 'Stripe';
+        case 'mercadopago':
+            return 'MercadoPago';
+        default:
+            return 'Manual';
+    }
+}
+
 export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
     const { isPlatformAdmin, flash } = usePage<SharedProps>().props;
+    const [processing, setProcessing] = useState<string | null>(null);
     const activeTenants = tenants.filter((tenant) => tenant.status === 'active');
     const firstSubscription = tenants.find((tenant) => tenant.subscription)?.subscription ?? null;
     const trialDays = daysLeft(tenants.find((tenant) => tenant.subscription?.status === 'trialing')?.trial_ends_at ?? null);
@@ -147,7 +155,21 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
             ? `Prueba: ${trialDays} días restantes`
             : firstSubscription?.status === 'active'
               ? `Hasta ${formatDate(firstSubscription.current_period_end)}`
-              : 'Estado de facturación de la tienda';
+              : firstSubscription?.status === 'past_due'
+                ? `Gracia hasta ${formatDate(firstSubscription?.grace_ends_at ?? null)}`
+                : 'Estado de facturación de la tienda';
+
+    const postAction = (url: string): void => {
+        setProcessing(url);
+        router.post(
+            url,
+            {},
+            {
+                preserveScroll: true,
+                onFinish: () => setProcessing(null),
+            },
+        );
+    };
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
@@ -158,11 +180,11 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                         <h1 className="text-2xl font-semibold tracking-tight">Bienvenido a TiendaLEVA</h1>
                         <Badge variant="secondary" className="gap-1">
                             <CheckCircle2 className="size-3.5 text-emerald-500" />
-                            Fase 1
+                            Facturación automática
                         </Badge>
                     </div>
                     <p className="text-muted-foreground text-sm">
-                        Tu cuenta, tu tienda y tu suscripción están listas. Los módulos de negocio se construyen en las siguientes fases.
+                        Administra tus tiendas, revisa el consumo de tu paquete y gestiona tu suscripción. Los precios se muestran con IVA incluido.
                     </p>
                 </div>
 
@@ -173,9 +195,7 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                 )}
 
                 {flash?.error && (
-                    <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-lg border px-4 py-3 text-sm">
-                        {flash.error}
-                    </div>
+                    <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-lg border px-4 py-3 text-sm">{flash.error}</div>
                 )}
 
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -207,13 +227,13 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                     </Card>
                     <Card>
                         <CardHeader className="pb-2">
-                            <CardDescription>Plan</CardDescription>
+                            <CardDescription>Paquete</CardDescription>
                             <CardTitle className="flex items-center gap-2 text-lg">
                                 <CreditCard className="size-4 text-emerald-500" />
                                 {firstSubscription?.plan ?? '—'}
                             </CardTitle>
                         </CardHeader>
-                        <CardContent className="text-muted-foreground text-xs">Plan asignado a tu tienda</CardContent>
+                        <CardContent className="text-muted-foreground text-xs">Paquete asignado a tu tienda</CardContent>
                     </Card>
                 </div>
 
@@ -221,7 +241,7 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                     <Card>
                         <CardHeader>
                             <CardTitle>Mis tiendas</CardTitle>
-                            <CardDescription>Accede a la administración de cada tienda.</CardDescription>
+                            <CardDescription>Accede a la administración de cada tienda, revisa límites y gestiona tu paquete.</CardDescription>
                         </CardHeader>
                         <CardContent>
                             {tenants.length === 0 ? (
@@ -229,63 +249,178 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                                     No tienes tiendas asignadas todavía.
                                 </div>
                             ) : (
-                                <div className="space-y-3">
+                                <div className="space-y-4">
                                     {tenants.map((tenant) => {
                                         const remaining = daysLeft(tenant.trial_ends_at);
                                         const isActive = tenant.status === 'active';
+                                        const subscription = tenant.subscription;
+                                        const plan = tenant.plan;
+                                        const billing = tenant.billing;
+                                        const canShowBilling = billing.can_manage;
+                                        const usageEntries = Object.entries(tenant.usage);
+                                        const isProcessingTenant = processing !== null;
 
                                         return (
-                                            <div
-                                                key={tenant.id}
-                                                className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
-                                            >
-                                                <div className="flex items-start gap-3">
-                                                    <div className="bg-muted rounded-md border p-2">
-                                                        <Store className="size-4" />
-                                                    </div>
-                                                    <div>
-                                                        <p className="font-medium">{tenant.name}</p>
-                                                        <p className="text-muted-foreground text-xs">
-                                                            {tenant.slug}.{centralDomain}
-                                                        </p>
-                                                        <div className="mt-2 flex flex-wrap gap-2">
-                                                            <Badge variant={isActive ? 'default' : 'destructive'}>
-                                                                {isActive ? 'Activa' : 'Suspendida'}
-                                                            </Badge>
-                                                            {tenant.subscription && (
-                                                                <Badge variant={subscriptionVariant(tenant.subscription.status)}>
-                                                                    {tenant.subscription.status_label}
+                                            <div key={tenant.id} className="rounded-lg border p-4">
+                                                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                                    <div className="flex items-start gap-3">
+                                                        <div className="bg-muted rounded-md border p-2">
+                                                            <Store className="size-4" />
+                                                        </div>
+                                                        <div>
+                                                            <p className="font-medium">{tenant.name}</p>
+                                                            <p className="text-muted-foreground text-xs">
+                                                                {tenant.slug}.{centralDomain}
+                                                            </p>
+                                                            <div className="mt-2 flex flex-wrap gap-2">
+                                                                <Badge variant={isActive ? 'default' : 'destructive'}>
+                                                                    {isActive ? 'Activa' : 'Suspendida'}
                                                                 </Badge>
-                                                            )}
-                                                            {tenant.subscription?.plan && (
-                                                                <Badge variant="outline">{tenant.subscription.plan}</Badge>
-                                                            )}
-                                                            {tenant.subscription?.status === 'trialing' && remaining !== null && (
-                                                                <Badge variant="secondary">
-                                                                    {remaining === 0 ? 'Prueba vence hoy' : `Prueba: ${remaining} días`}
-                                                                </Badge>
-                                                            )}
-                                                            {tenant.subscription?.status === 'active' &&
-                                                                tenant.subscription.current_period_end && (
-                                                                    <Badge variant="outline">
-                                                                        Hasta {formatDate(tenant.subscription.current_period_end)}
+                                                                {subscription && (
+                                                                    <Badge variant={subscriptionVariant(subscription.status)}>
+                                                                        {subscription.status_label}
                                                                     </Badge>
                                                                 )}
-                                                            <Badge variant="outline">{tenant.currency}</Badge>
+                                                                {subscription?.plan && <Badge variant="outline">{subscription.plan}</Badge>}
+                                                                {subscription?.status === 'trialing' && remaining !== null && (
+                                                                    <Badge variant="secondary">
+                                                                        {remaining === 0 ? 'Prueba vence hoy' : `Prueba: ${remaining} días`}
+                                                                    </Badge>
+                                                                )}
+                                                                {subscription?.status === 'active' && subscription.current_period_end && (
+                                                                    <Badge variant="outline">
+                                                                        Hasta {formatDate(subscription.current_period_end)}
+                                                                    </Badge>
+                                                                )}
+                                                                {subscription?.status === 'past_due' && (
+                                                                    <Badge variant="destructive">
+                                                                        Gracia hasta {formatDate(subscription.grace_ends_at)}
+                                                                    </Badge>
+                                                                )}
+                                                                {subscription?.cancel_at_period_end && (
+                                                                    <Badge variant="destructive">Cancela al final del periodo</Badge>
+                                                                )}
+                                                                <Badge variant="outline">{tenant.currency}</Badge>
+                                                            </div>
                                                         </div>
                                                     </div>
+                                                    <div className="flex flex-wrap gap-2">
+                                                        <Button asChild variant="secondary" size="sm">
+                                                            <Link href={route('tenant.settings.edit', tenant.id)}>Configurar</Link>
+                                                        </Button>
+                                                        <Button asChild variant="outline" size="sm">
+                                                            <a href={`${tenantUrl(tenant.slug, centralDomain)}/app`}>
+                                                                Abrir tienda
+                                                                <ArrowUpRight className="size-4" />
+                                                            </a>
+                                                        </Button>
+                                                    </div>
                                                 </div>
-                                                <div className="flex flex-wrap gap-2">
-                                                    <Button asChild variant="secondary" size="sm">
-                                                        <Link href={route('tenant.settings.edit', tenant.id)}>Configurar</Link>
-                                                    </Button>
-                                                    <Button asChild variant="outline" size="sm">
-                                                        <a href={`${tenantUrl(tenant.slug, centralDomain)}/app`}>
-                                                            Abrir tienda
-                                                            <ArrowUpRight className="size-4" />
-                                                        </a>
-                                                    </Button>
-                                                </div>
+
+                                                {plan && (
+                                                    <div className="bg-muted/20 mt-4 grid gap-4 rounded-md border p-3 lg:grid-cols-2">
+                                                        <div className="space-y-2">
+                                                            <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                                                <div>
+                                                                    <p className="text-sm font-semibold">{plan.name}</p>
+                                                                    <p className="text-muted-foreground text-xs">
+                                                                        {formatMoney(plan.price, plan.currency)} / mes ·{' '}
+                                                                        <span className="font-medium">IVA incluido</span>
+                                                                    </p>
+                                                                </div>
+                                                                {subscription?.billing_provider && (
+                                                                    <Badge variant="outline">
+                                                                        {providerLabel(subscription.billing_provider)}
+                                                                        {subscription.provider_status ? ` · ${subscription.provider_status}` : ''}
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
+                                                            {plan.description && <p className="text-muted-foreground text-xs">{plan.description}</p>}
+                                                            <div className="flex flex-wrap gap-1.5">
+                                                                {plan.features.length === 0 ? (
+                                                                    <Badge variant="outline">Sin funciones adicionales</Badge>
+                                                                ) : (
+                                                                    plan.features.map((feature) => (
+                                                                        <Badge key={feature} variant="secondary">
+                                                                            {featureLabels[feature] ?? feature}
+                                                                        </Badge>
+                                                                    ))
+                                                                )}
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="space-y-2">
+                                                            <p className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+                                                                Uso del paquete
+                                                            </p>
+                                                            <div className="grid gap-1.5 sm:grid-cols-2">
+                                                                {usageEntries.map(([key, item]) => (
+                                                                    <div
+                                                                        key={key}
+                                                                        className="bg-background flex items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs"
+                                                                    >
+                                                                        <span className="text-muted-foreground">{item.label}</span>
+                                                                        <span className="font-medium">
+                                                                            {item.used} / {item.limit === null ? 'Ilimitado' : item.limit}
+                                                                        </span>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {canShowBilling && (
+                                                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                                                        {billing.can_checkout && (
+                                                            <Button
+                                                                size="sm"
+                                                                disabled={isProcessingTenant}
+                                                                onClick={() => postAction(route('billing.checkout', tenant.id))}
+                                                            >
+                                                                <CreditCard className="size-4" />
+                                                                Pagar paquete
+                                                                {billing.active_provider ? ` con ${billing.active_provider}` : ''}
+                                                            </Button>
+                                                        )}
+                                                        {billing.can_portal && (
+                                                            <Button
+                                                                size="sm"
+                                                                variant="outline"
+                                                                disabled={isProcessingTenant}
+                                                                onClick={() => postAction(route('billing.portal', tenant.id))}
+                                                            >
+                                                                <ExternalLink className="size-4" />
+                                                                Gestionar método de pago
+                                                            </Button>
+                                                        )}
+                                                        {billing.can_cancel && (
+                                                            <Button
+                                                                size="sm"
+                                                                variant="ghost"
+                                                                disabled={isProcessingTenant}
+                                                                onClick={() => {
+                                                                    if (
+                                                                        window.confirm(
+                                                                            '¿Cancelar la suscripción al final del periodo actual? Conservarás el acceso hasta esa fecha.',
+                                                                        )
+                                                                    ) {
+                                                                        postAction(route('billing.cancel', tenant.id));
+                                                                    }
+                                                                }}
+                                                            >
+                                                                Cancelar al final del periodo
+                                                            </Button>
+                                                        )}
+                                                        {!billing.configured && (
+                                                            <span className="text-muted-foreground flex items-center gap-1 text-xs">
+                                                                <Wallet className="size-3.5" />
+                                                                El cobro automático no está configurado. Un administrador puede activar tu paquete
+                                                                manualmente.
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
                                         );
                                     })}
@@ -299,7 +434,7 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
                             <Card>
                                 <CardHeader>
                                     <CardTitle>Panel de plataforma</CardTitle>
-                                    <CardDescription>Administración global de tiendas.</CardDescription>
+                                    <CardDescription>Administración global de tiendas y paquetes.</CardDescription>
                                 </CardHeader>
                                 <CardContent>
                                     <Button asChild className="w-full">
@@ -311,44 +446,47 @@ export default function Dashboard({ tenants, centralDomain }: DashboardProps) {
 
                         <Card>
                             <CardHeader>
-                                <CardTitle>Fundaciones</CardTitle>
-                                <CardDescription>Completado hasta ahora</CardDescription>
+                                <CardTitle>Suscripción</CardTitle>
+                                <CardDescription>Resumen de facturación</CardDescription>
                             </CardHeader>
-                            <CardContent>
-                                <ul className="space-y-2 text-sm">
-                                    {foundations.map((item) => (
-                                        <li key={item} className="flex items-start gap-2">
-                                            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" />
-                                            <span>{item}</span>
-                                        </li>
-                                    ))}
-                                </ul>
+                            <CardContent className="space-y-2 text-sm">
+                                {firstSubscription ? (
+                                    <>
+                                        <div className="flex justify-between gap-2">
+                                            <span className="text-muted-foreground">Estado</span>
+                                            <span>{firstSubscription.status_label}</span>
+                                        </div>
+                                        <div className="flex justify-between gap-2">
+                                            <span className="text-muted-foreground">Periodo actual</span>
+                                            <span>
+                                                {formatDate(firstSubscription.current_period_start)} –{' '}
+                                                {formatDate(firstSubscription.current_period_end)}
+                                            </span>
+                                        </div>
+                                        <div className="flex justify-between gap-2">
+                                            <span className="text-muted-foreground">Proveedor</span>
+                                            <span>{providerLabel(firstSubscription.billing_provider)}</span>
+                                        </div>
+                                        {firstSubscription.last_payment_at && (
+                                            <div className="flex justify-between gap-2">
+                                                <span className="text-muted-foreground">Último pago</span>
+                                                <span>{formatDate(firstSubscription.last_payment_at)}</span>
+                                            </div>
+                                        )}
+                                        {firstSubscription.grace_ends_at && (
+                                            <div className="flex justify-between gap-2">
+                                                <span className="text-muted-foreground">Fin de gracia</span>
+                                                <span>{formatDate(firstSubscription.grace_ends_at)}</span>
+                                            </div>
+                                        )}
+                                    </>
+                                ) : (
+                                    <p className="text-muted-foreground text-xs">Aún no hay una suscripción registrada.</p>
+                                )}
                             </CardContent>
                         </Card>
                     </div>
                 </div>
-
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Próximos módulos</CardTitle>
-                        <CardDescription>Hoja de ruta del producto</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                            {modules.map((module) => (
-                                <div key={module.title} className="bg-muted/40 flex items-start gap-3 rounded-lg border p-3">
-                                    <div className="bg-background rounded-md border p-2">
-                                        <module.icon className="size-4" />
-                                    </div>
-                                    <div>
-                                        <p className="text-sm font-medium">{module.title}</p>
-                                        <p className="text-muted-foreground text-xs">{module.description}</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </CardContent>
-                </Card>
             </div>
         </AppLayout>
     );

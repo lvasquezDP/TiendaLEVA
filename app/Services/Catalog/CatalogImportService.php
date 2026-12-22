@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\Billing\PlanAccess;
 use App\Services\Inventory\StockManager;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -74,7 +75,10 @@ class CatalogImportService
         'stock_minimo',
     ];
 
-    public function __construct(private readonly StockManager $stockManager) {}
+    public function __construct(
+        private readonly StockManager $stockManager,
+        private readonly PlanAccess $planAccess,
+    ) {}
 
     public function templateCsv(): string
     {
@@ -156,6 +160,15 @@ class CatalogImportService
                 'warehouse_id' => 'Selecciona el almacén para el stock inicial de los productos nuevos.',
             ]);
         }
+
+        $existingSkus = $tenant->products()
+            ->pluck('sku')
+            ->map(fn ($sku): string => $this->normalize((string) $sku))
+            ->all();
+        $newProducts = collect($valid)
+            ->filter(fn (array $row): bool => ! in_array($this->normalize($row['sku']), $existingSkus, true))
+            ->count();
+        $this->planAccess->ensureWithinLimit($tenant, 'max_products', count($existingSkus), $newProducts);
 
         $categories = $this->categoryMap($tenant);
         $taxes = $this->taxMap($tenant);

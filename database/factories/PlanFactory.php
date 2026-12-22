@@ -22,10 +22,11 @@ class PlanFactory extends Factory
             'name' => Str::title($name),
             'slug' => Str::slug($name).'-'.Str::lower(Str::random(4)),
             'price' => fake()->randomFloat(2, 0, 100),
-            'currency' => 'USD',
+            'currency' => 'MXN',
             'interval' => 'monthly',
             'description' => fake()->sentence(),
             'is_active' => true,
+            'features' => null,
         ];
     }
 }

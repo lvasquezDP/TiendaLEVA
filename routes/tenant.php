@@ -111,13 +111,15 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         });
 
         Route::middleware('tenant.can:purchasing.manage')->group(function () {
-            Route::get('supplier-documents/create', [SupplierDocumentController::class, 'create'])->name('supplier-documents.create');
-            Route::post('supplier-documents', [SupplierDocumentController::class, 'store'])->name('supplier-documents.store');
-            Route::post('supplier-documents/qr', [SupplierDocumentController::class, 'decodeQr'])->name('supplier-documents.qr');
-            Route::post('supplier-documents/{supplierDocument}/confirm', [SupplierDocumentController::class, 'confirm'])->name('supplier-documents.confirm');
-            Route::post('supplier-documents/{supplierDocument}/products', [SupplierDocumentController::class, 'storeProduct'])->name('supplier-documents.products.store');
+            Route::middleware('tenant.feature:supplier_documents')->group(function () {
+                Route::get('supplier-documents/create', [SupplierDocumentController::class, 'create'])->name('supplier-documents.create');
+                Route::post('supplier-documents', [SupplierDocumentController::class, 'store'])->name('supplier-documents.store');
+                Route::post('supplier-documents/qr', [SupplierDocumentController::class, 'decodeQr'])->name('supplier-documents.qr');
+                Route::post('supplier-documents/{supplierDocument}/confirm', [SupplierDocumentController::class, 'confirm'])->name('supplier-documents.confirm');
+                Route::post('supplier-documents/{supplierDocument}/products', [SupplierDocumentController::class, 'storeProduct'])->name('supplier-documents.products.store');
+            });
         });
-        Route::middleware('tenant.can:purchasing.view')->group(function () {
+        Route::middleware(['tenant.can:purchasing.view', 'tenant.feature:supplier_documents'])->group(function () {
             Route::get('supplier-documents', [SupplierDocumentController::class, 'index'])->name('supplier-documents.index');
             Route::get('supplier-documents/{supplierDocument}', [SupplierDocumentController::class, 'show'])->name('supplier-documents.show');
             Route::get('supplier-documents/{supplierDocument}/file', [SupplierDocumentController::class, 'file'])->name('supplier-documents.file');
@@ -147,7 +149,11 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
 
         Route::middleware('tenant.can:reports.view')->group(function () {
             Route::get('reports', [ReportController::class, 'index'])->name('reports.index');
-            Route::get('reports/export/{section}/{format?}', [ReportController::class, 'export'])->name('reports.export');
+            Route::get('reports/export/{section}/{format?}', [ReportController::class, 'export'])
+                ->middleware('tenant.feature:advanced_reports')
+                ->name('reports.export');
+        });
+        Route::middleware(['tenant.can:reports.view', 'tenant.feature:scheduled_reports'])->group(function () {
             Route::get('reports/schedule', [ReportScheduleController::class, 'index'])->name('reports.schedule.index');
             Route::post('reports/schedule', [ReportScheduleController::class, 'store'])->name('reports.schedule.store');
             Route::put('reports/schedule/{reportSchedule}', [ReportScheduleController::class, 'update'])->name('reports.schedule.update');
@@ -164,7 +170,7 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
             Route::post('inventory/transfers', [InventoryController::class, 'transfer'])->name('inventory.transfer');
         });
 
-        Route::middleware('tenant.can:support.view')->group(function () {
+        Route::middleware(['tenant.can:support.view', 'tenant.feature:support_chat'])->group(function () {
             Route::get('support', [SupportController::class, 'index'])->name('support.index');
             Route::post('support', [SupportController::class, 'store'])->name('support.store');
             Route::get('support/{supportConversation}', [SupportController::class, 'show'])->name('support.show');

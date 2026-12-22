@@ -20,9 +20,11 @@ class PlanResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCreditCard;
 
-    protected static ?string $modelLabel = 'plan';
+    protected static ?string $navigationLabel = 'Paquetes';
 
-    protected static ?string $pluralModelLabel = 'planes';
+    protected static ?string $modelLabel = 'paquete';
+
+    protected static ?string $pluralModelLabel = 'paquetes';
 
     protected static ?string $recordTitleAttribute = 'name';
 

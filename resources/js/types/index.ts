@@ -37,6 +37,7 @@ export interface SharedData {
     auth: Auth;
     tenantRole?: string | null;
     tenantPermissions?: string[];
+    tenantFeatures?: Record<string, boolean>;
     isPlatformAdmin?: boolean;
     supportUnreadCount?: number;
     errors?: Record<string, string>;

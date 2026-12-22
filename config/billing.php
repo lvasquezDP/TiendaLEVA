@@ -4,25 +4,42 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Prueba gratuita
+    | Cobro automático de suscripciones
     |--------------------------------------------------------------------------
     |
-    | Días de prueba que recibe una tienda nueva al registrarse.
+    | `manual` conserva la activación manual desde /admin/tenants. Los valores
+    | `stripe` y `mercadopago` habilitan el checkout y los webhooks del
+    | proveedor elegido. El precio del plan incluye IVA.
     |
     */
 
     'trial_days' => (int) env('BILLING_TRIAL_DAYS', 14),
 
-    /*
-    |--------------------------------------------------------------------------
-    | Plan por defecto
-    |--------------------------------------------------------------------------
-    |
-    | Slug del plan que se asigna automáticamente a las tiendas nuevas. Si no
-    | existe, la suscripción queda sin plan hasta que se active manualmente.
-    |
-    */
-
     'default_plan_slug' => env('BILLING_DEFAULT_PLAN_SLUG', 'basico'),
+
+    'gateway' => env('BILLING_GATEWAY', 'manual'),
+
+    'grace_days' => (int) env('BILLING_GRACE_DAYS', 5),
+
+    'providers' => [
+
+        'stripe' => [
+            'key' => env('STRIPE_KEY'),
+            'secret' => env('STRIPE_SECRET'),
+            'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
+            'base_url' => env('STRIPE_BASE_URL', 'https://api.stripe.com/v1'),
+            'webhook_tolerance_seconds' => (int) env('STRIPE_WEBHOOK_TOLERANCE_SECONDS', 300),
+        ],
+
+        'mercadopago' => [
+            'public_key' => env('MERCADOPAGO_PUBLIC_KEY'),
+            'access_token' => env('MERCADOPAGO_ACCESS_TOKEN'),
+            'webhook_secret' => env('MERCADOPAGO_WEBHOOK_SECRET'),
+            'base_url' => env('MERCADOPAGO_BASE_URL', 'https://api.mercadopago.com'),
+            'sandbox' => (bool) env('MERCADOPAGO_SANDBOX', false),
+            'timeout' => (int) env('MERCADOPAGO_TIMEOUT', 30),
+        ],
+
+    ],
 
 ];
