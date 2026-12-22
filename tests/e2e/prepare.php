@@ -25,6 +25,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 require __DIR__.'/../../vendor/autoload.php';
@@ -744,6 +745,39 @@ $posDevicesWarehouse2 = $posDevicesTenant->warehouses()->updateOrCreate(
     ['code' => 'TERM-2', 'is_default' => false],
 );
 
+$supportUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-support@tiendaleva.test'],
+    [
+        'name' => 'Usuario Soporte E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$supportTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-support'],
+    [
+        'name' => 'Tienda Soporte E2E',
+        'domain' => 'e2e-support.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($supportTenant);
+app(SubscriptionManager::class)->startTrial($supportTenant, $plan);
+
+$supportTenant->memberships()->updateOrCreate(
+    ['user_id' => $supportUser->id],
+    ['role' => 'owner'],
+);
+
+$supportTenant->supportConversations()->get()->each->delete();
+Storage::disk((string) config('support.disk', 'local'))->deleteDirectory('support/'.$supportTenant->id);
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -1040,4 +1074,12 @@ echo json_encode([
     'posDevicesBranch2Name' => $posDevicesBranch2->name,
     'posDevicesWarehouse2Id' => $posDevicesWarehouse2->id,
     'posDevicesWarehouse2Name' => $posDevicesWarehouse2->name,
+    'supportUser' => [
+        'email' => $supportUser->email,
+        'name' => $supportUser->name,
+        'password' => $password,
+    ],
+    'supportTenantId' => $supportTenant->id,
+    'supportTenantSlug' => $supportTenant->slug,
+    'supportTenantName' => $supportTenant->name,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

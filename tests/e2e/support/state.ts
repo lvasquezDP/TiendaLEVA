@@ -194,6 +194,14 @@ export interface E2eState {
     posDevicesBranch2Name: string;
     posDevicesWarehouse2Id: number;
     posDevicesWarehouse2Name: string;
+    supportUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    supportTenantId: number;
+    supportTenantSlug: string;
+    supportTenantName: string;
 }
 
 function readStateText(file: string): string {

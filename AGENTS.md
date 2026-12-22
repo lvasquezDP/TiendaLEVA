@@ -433,8 +433,8 @@ fail with `Vite manifest not found`.
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
   `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers`, `purchases`,
-  `documents` and
-  `posDevices`, and
+  `documents`, `posDevices` and
+  `support`, and
   stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
   tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
   product, POS device code, a one-use password reset token, a separate `e2e-settings` tenant +
@@ -449,11 +449,13 @@ fail with `Vite manifest not found`.
   `e2e-purchases` tenant + owner (purchases/payments cleared, supplier fixtures, two products with
   reset baseline stock and 16% tax, warehouse) for purchase specs, an `e2e-documents` tenant +
   owner (documents/purchases/products cleared each run; supplier, category, 16% tax, warehouse and
-  two baseline products with SKUs `FAC-001`/`FAC-002`) for supplier invoice specs, and an
+  two baseline products with SKUs `FAC-001`/`FAC-002`) for supplier invoice specs, an
   `e2e-pos-devices` tenant + owner (POS number ranges cleared before devices, two branches with
-  one warehouse each) for POS terminal management specs.
+  one warehouse each) for POS terminal management specs, and an `e2e-support` tenant + owner
+  (support conversations/attachment files cleared each run) for support chat specs.
   Workspace/locations/catalog/
-  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/POS specs send
+  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/POS specs
+  send
   `X-Tenant` as a
   local/testing
   shortcut and block service workers; auth/central/account/central-settings specs do not send
@@ -466,7 +468,12 @@ fail with `Vite manifest not found`.
   terminal creation with branch-filtered warehouse selector, one-time pairing code display,
   code regeneration/revocation with confirmation dialogs, duplicate/required validation, pairing
   an invalidated vs regenerated code in `/pos`, status updates to paired, and cashier/warehouse/
-  admin permissions. The POS spec
+  admin permissions. The support spec (`specs/support.spec.ts`) covers tenant validation, a
+  consultation with attached image and reply with PDF (authenticated download/preview), the
+  Filament `/admin/soporte` inbox (search/status/assignment filters, unread counts, assignment and
+  reply with attachment), tenant unread/sidebar badge + mark-read, closed/reopened conversation,
+  cross-tenant conversation/attachment isolation, all tenant roles accessing support, and
+  platform-admin-only inbox access (AI disabled by default locally). The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks
