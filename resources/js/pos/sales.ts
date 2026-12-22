@@ -39,23 +39,89 @@ export interface FlushOutcome {
     returnsRejected: ReturnRejectedEvent[];
 }
 
+export interface PendingQueueSummary {
+    sales: number;
+    cashEvents: number;
+    returns: number;
+    total: number;
+}
+
 export async function countQueuedSales(): Promise<number> {
     return db.outbox.count();
+}
+
+export async function getPendingQueueSummary(): Promise<PendingQueueSummary> {
+    const [sales, cashEvents, returns] = await Promise.all([
+        db.outbox.count(),
+        db.cash_events.count(),
+        db.return_outbox.count(),
+    ]);
+
+    return {
+        sales,
+        cashEvents,
+        returns,
+        total: sales + cashEvents + returns,
+    };
+}
+
+let activeRangeClaim: Promise<void> | null = null;
+
+async function claimRangeForSeries(token: string, series: string): Promise<void> {
+    try {
+        const range = await claimNumberRange(token, series);
+
+        await setMeta('numbering_state', {
+            series: range.series,
+            nextNumber: range.start,
+            rangeEnd: range.end,
+        } satisfies NumberingState);
+    } catch (error) {
+        if (error instanceof PosApiError && error.status === 0) {
+            throw new Error('No hay folios disponibles sin conexión. Conéctate y sincroniza para reclamar un rango.');
+        }
+
+        throw error;
+    }
+}
+
+/**
+ * Deja un rango de folios listo para vender sin red. Se llama al sincronizar
+ * (y tras emparejar) para que la primera venta offline no dependa del servidor.
+ */
+export async function ensureNumberingRange(token: string): Promise<void> {
+    const numbering = await getMeta<PosNumberingInfo>('numbering');
+    const series = (numbering?.default_series ?? 'POS').toUpperCase();
+    const state = await getMeta<NumberingState>('numbering_state');
+
+    if (state && state.series === series && state.nextNumber <= state.rangeEnd) {
+        return;
+    }
+
+    if (activeRangeClaim === null) {
+        activeRangeClaim = claimRangeForSeries(token, series).finally(() => {
+            activeRangeClaim = null;
+        });
+    }
+
+    await activeRangeClaim;
 }
 
 /**
  * Reserva el siguiente folio local. Si no hay rango vigente (o se agotó) pide
  * uno nuevo al servidor; el número se avanza antes del push para que nunca se
- * reutilice un folio tras un fallo de red.
+ * reutilice un folio tras un fallo de red. Estando offline, el rango debe
+ * haberse reclamado antes al sincronizar.
  */
 export async function reserveNextFolio(token: string): Promise<{ series: string; number: number }> {
+    await ensureNumberingRange(token);
+
     const numbering = await getMeta<PosNumberingInfo>('numbering');
     const series = (numbering?.default_series ?? 'POS').toUpperCase();
-    let state = await getMeta<NumberingState>('numbering_state');
+    const state = await getMeta<NumberingState>('numbering_state');
 
     if (!state || state.series !== series || state.nextNumber > state.rangeEnd) {
-        const range = await claimNumberRange(token, series);
-        state = { series: range.series, nextNumber: range.start, rangeEnd: range.end };
+        throw new Error('No hay un rango de folios vigente. Conéctate y sincroniza la terminal.');
     }
 
     const number = state.nextNumber;
@@ -190,6 +256,11 @@ async function flushSaleBatch(token: string, batch: PosOutboxEntry[], outcome: F
         }
 
         if (result.status === 'rejected') {
+            await db.receipts.put({
+                ...entry.receipt,
+                status: 'rejected',
+                rejection_errors: result.errors,
+            });
             await db.outbox.delete(entry.uuid);
             outcome.rejected.push({ uuid: entry.uuid, errors: result.errors, receipt: entry.receipt });
             continue;
@@ -258,15 +329,30 @@ async function flushReturn(token: string, entry: PosReturnOutboxEntry, outcome: 
     }
 }
 
+let flushChain: Promise<void> = Promise.resolve();
+
 /**
- * Envía la cola local en orden: eventos de caja (apertura/cierre) y ventas se
- * mezclan por secuencia para que el servidor vea apertura -> ventas -> cierre.
- * Las ventas aceptadas/duplicadas/needs_review se guardan como recibos locales
- * y descuentan stock local; las rechazadas se eliminan del outbox y se
- * devuelven con sus errores. Si la red falla, lo no procesado queda intacto
- * para reintentar (idempotencia por uuid en el servidor).
+ * Envía la cola local en orden: eventos de caja (apertura/cierre), ventas y
+ * devoluciones se mezclan por secuencia para que el servidor vea apertura ->
+ * ventas/devoluciones -> cierre. Las ventas aceptadas/duplicadas/needs_review
+ * se guardan como recibos locales y descuentan stock local; las rechazadas se
+ * eliminan del outbox y se guardan como recibos rechazados visibles en la cola.
+ * Si la red falla, lo no procesado queda intacto para reintentar (idempotencia
+ * por uuid en el servidor). Los vaciados se serializan: un llamador que se une
+ * mientras otro vaciado está en curso espera y ejecuta una pasada nueva para
+ * incluir lo que haya encolado después (nunca recibe un resultado obsoleto).
  */
-export async function flushOutbox(token: string): Promise<FlushOutcome> {
+export function flushOutbox(token: string): Promise<FlushOutcome> {
+    const run = flushChain.then(() => flushOutboxInternal(token));
+    flushChain = run.then(
+        () => undefined,
+        () => undefined,
+    );
+
+    return run;
+}
+
+async function flushOutboxInternal(token: string): Promise<FlushOutcome> {
     const saleEntries = await db.outbox.toArray();
     const cashEvents = await db.cash_events.toArray();
     const returnEntries = await db.return_outbox.toArray();

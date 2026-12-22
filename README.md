@@ -9,7 +9,8 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 
 **Fase 0 completada; Fase 1 con facturación manual (falta cobro automático); Fase 2 en curso
 (catálogo, inventario, compras, facturas de proveedor y backend de sincronización POS); Fases 3/4
-del POS en construcción.**
+del POS operativas (ventas, caja, cajeros/PIN, devoluciones, descuentos/propina y endurecimiento
+offline de la Tanda 4C), con reportes y movimientos manuales de efectivo pendientes.**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,
@@ -69,12 +70,19 @@ del POS en construcción.**
   (default 10%) y dueño/admin sin límite. Propina opcional separada del total de productos que se
   suma a los pagos, ticket y efectivo de caja pero no a notas de crédito. Las devoluciones usan el
   importe con descuento proporcional.
-- POS `/pos` (Tandas 3B/3C/4A/4B/3F): shell PWA independiente por subdominio con emparejamiento por
-  código, catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, carrito con
-  búsqueda y escaneo, pagos mixtos con cambio, ventas en espera, caja offline con
-  apertura/cierre/arqueo, desbloqueo por cajero/PIN, devoluciones offline con cola propia, folios
-  por rango de terminal, cola local de ventas y eventos de caja idempotente, ticket imprimible
-  58/80 mm y manifest/service worker base servidos por rutas del POS.
+- Endurecimiento offline (Tanda 4C): el POS pre-reclama rangos de folios al sincronizar, vacía la
+  cola con un solo proceso activo, reintenta en segundo plano con backoff exponencial (5 s a 60 s)
+  al reconectar o tras fallos, y muestra una cola con pendientes, rechazadas y ventas por revisar.
+  También solicita almacenamiento persistente (`navigator.storage.persist`), cachea el shell y los
+  assets versionados de Vite en el service worker, aplica actualizaciones solo con confirmación y
+  ofrece pantalla completa para uso tipo kiosco.
+- POS `/pos` (Tandas 3B/3C/4A/4B/3F/3G/4C): shell PWA independiente por subdominio con
+  emparejamiento por código, catálogo/stock local en IndexedDB (Dexie) alimentado por pull
+  incremental, carrito con búsqueda y escaneo, pagos mixtos con cambio, ventas en espera, caja
+  offline con apertura/cierre/arqueo, desbloqueo por cajero/PIN, devoluciones offline con cola
+  propia, folios por rango de terminal, cola local de ventas y eventos de caja idempotente, ticket
+  imprimible 58/80 mm, cola/mantenimiento local, reintentos automáticos y manifest/service worker
+  servidos por rutas del POS.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -439,11 +447,15 @@ La base técnica para el POS offline quedó documentada en
   se elige y desbloquea con su PIN de 4 dígitos (verificado localmente con el hash del pull). El
   encabezado muestra al cajero activo y permite **Bloquear turno** o **Cambiar cajero**; ventas y
   eventos de caja envían `cashier_uuid` y la sesión de caja registra quién abrió y quién cerró.
-- **Folios y envío**: la terminal reclama rangos con `POST /api/pos/sync/numbering/claim` y avanza
-  el folio local por venta; cada venta (UUID de cliente) entra al `outbox` local y se envía con
-  `POST /api/pos/sync/push`, por lo que es idempotente ante reintentos. Si no hay red, la venta
-  queda en cola y se vacía al reconectar o al pulsar **Sincronizar**; los rechazos del servidor
-  muestran sus motivos y no borran el carrito.
+- **Folios y envío**: la terminal reclama rangos con `POST /api/pos/sync/numbering/claim` y, al
+  sincronizar, deja un rango vigente pre-reclamado para poder vender sin red; cada venta avanza el
+  folio local antes de enviarse. Cada venta (UUID de cliente) entra al `outbox` local y se envía
+  con `POST /api/pos/sync/push`, por lo que es idempotente ante reintentos. Si no hay red o el
+  servidor falla, la venta queda en cola y el ticket se muestra como pendiente; un solo vaciado
+  activo evita carreras y los reintentos automáticos usan backoff de 5 s a 60 s, además de
+  dispararse al reconectar o al pulsar **Sincronizar**. Los rechazos del servidor muestran sus
+  motivos y no borran el carrito; los recibos rechazados quedan visibles en la cola local para
+  descartarlos manualmente.
 - **Devoluciones en `/pos`**: el botón **Devoluciones** abre la búsqueda por folio de tickets
   sincronizados en la terminal; permite cantidades parciales por artículo, método de reembolso
   permitido según el rol del cajero, notas y cálculo local del total. La devolución se guarda en
@@ -459,13 +471,19 @@ La base técnica para el POS offline quedó documentada en
 - **Ticket**: vista imprimible de 58 mm u 80 mm (ancho recordado en Dexie), folio, artículos,
   impuestos, pagos, recibido/cambio y pie de ticket de la tienda; los estados `queued` y
   `needs_review` se marcan en el ticket.
-- **PWA**: manifest, icono y service worker base se sirven por rutas (`/pos/manifest.webmanifest`,
-  `/pos/sw.js` con header `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`) desde `resources/pos/`
-  para no crear una carpeta `public/pos` que tape la ruta `/pos`. El SW cachea el shell y assets de
-  `/build/`; el endurecimiento offline (reintentos en background, storage persistente y pruebas de
-  red intermitente) queda para la Tanda 4C.
+- **PWA, cola y mantenimiento**: manifest, icono y service worker se sirven por rutas
+  (`/pos/manifest.webmanifest`, `/pos/sw.js` con header `Service-Worker-Allowed: /pos/`,
+  `/pos/icon.svg`) desde `resources/pos/` para no crear una carpeta `public/pos` que tape la ruta
+  `/pos`. El SW cachea el shell, el manifest, el icono y los assets versionados de `/build/`
+  detectados en el HTML, con navegación network-first y respaldo offline. Las actualizaciones
+  quedan en espera y se aplican solo al pulsar **Actualizar ahora** (sin recargar en la primera
+  instalación). El botón **Cola** abre el resumen local de pendientes/rechazadas/para revisar, el
+  estado de almacenamiento persistente (con solicitud manual si el navegador no lo concedió), la
+  limpieza de recibos locales de más de 30 días y el descarte de rechazados. También hay un botón
+  de pantalla completa como base de modo kiosco; el bloqueo dedicado del sistema operativo queda
+  fuera de la app.
 - **Pendiente para Fases 3/4/5**: movimientos manuales de efectivo (retiros/depósitos/ajustes),
-  reportes por cajero, endurecimiento offline y pruebas de red intermitente. El backend de
+  reportes por cajero, validación en hardware real e impresión silenciosa. El backend de
   sincronización, el contrato v1, las ventas/cajas/devoluciones en `/app`, el equipo/PIN en
   `/app/team` y el POS `/pos` están documentados en `docs/sync-contract.md`.
 
@@ -660,13 +678,17 @@ docker compose exec -T app php tests/e2e/prepare.php > tests/e2e/.state.json
 ```bash
 npm run test:e2e
 npx playwright test tests/e2e/specs/auth.spec.ts
-npx playwright test tests/e2e/specs/central.spec.ts
+npx playwright test tests/e2e/specs/account.spec.ts
+npx playwright test tests/e2e/specs/workspace.spec.ts
 ```
+
+Specs actuales: `auth`, `central`, `account`, `settings`, `workspace` y `pos-sale` (se irán sumando
+por tanda).
 
 `prepare.php` refresca el trial, el stock base, los PIN POS y los códigos de emparejamiento; vuelve a
 ejecutarlo antes de cada corrida completa (el token de recuperación de contraseña es de un solo uso).
 Playwright inicia sesión una vez por rol (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`)
-y guarda las sesiones en `tests/e2e/.auth/`. El estado (`tests/e2e/.state.json`), las sesiones y los
+más `settings` (dueño del tenant `e2e-settings`) y guarda las sesiones en `tests/e2e/.auth/`. El estado (`tests/e2e/.state.json`), las sesiones y los
 resultados (`test-results/`) están ignorados por git. Las pruebas de workspace/POS envían el header
 `X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS de subdominios. Las pruebas que
 descubren un bug se dejan fallando y se documentan en `docs/e2e-known-issues.md`. Playwright aún no
@@ -680,7 +702,7 @@ se ejecuta en CI.
 | 1 | Registro/onboarding y facturación manual (hecho: usuario + tienda + trial + dueño + planes + estados + acciones en `/admin` + correos + configuración inicial); faltan Stripe/MercadoPago, webhooks y cobros automáticos |
 | 2 | En curso: workspace, sucursales/almacenes, catálogo (con importación CSV), inventario, compras (edición en borrador y deduplicación), lectura de facturas de proveedor (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A-1C) y sincronización POS 2A-2C; faltan catálogo maestro/variantes, validación real de facturas con credenciales y cierre de pendientes de Fases 3/4 |
 | 3 | POS online: carrito, pagos, tickets y ventas en espera hechos en `/pos`; faltan caja, devoluciones, descuentos con permiso, propina, roles/cajero y pruebas E2E en CI |
-| 4 | POS offline: PWA, IndexedDB y token/pairing hechos; faltan outbox offline completo, cola sin red, pruebas de red intermitente y modo kiosco |
+| 4 | POS offline: PWA, IndexedDB, outbox/colas sin red, reintentos, storage persistente, actualización controlada, pantalla completa y prueba Playwright de red intermitente hechos; faltan hardware real, impresión silenciosa y bloqueo kiosco del sistema operativo |
 | 5 | Reportes, configuración por tienda, empleados/permisos y chat |
 | 6 | Endurecimiento, respaldos, monitoreo, migración del sistema anterior y beta |
 

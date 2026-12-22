@@ -127,5 +127,5 @@ export async function nextQueueSeq(): Promise<number> {
 }
 
 export async function clearDeviceSession(): Promise<void> {
-    await removeMeta('token', 'device', 'numbering', 'cursor', 'last_sync_at');
+    await removeMeta('token', 'device', 'numbering', 'numbering_state', 'cursor', 'last_sync_at');
 }

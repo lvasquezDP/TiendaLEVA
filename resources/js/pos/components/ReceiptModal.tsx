@@ -21,6 +21,8 @@ function statusLabel(status: PosReceipt['status']): string {
             return 'Requiere revisión';
         case 'queued':
             return 'En cola de envío';
+        case 'rejected':
+            return 'Venta rechazada';
     }
 }
 
@@ -76,7 +78,20 @@ export default function ReceiptModal({ receipt, currency, onClose }: ReceiptModa
                 <div className="no-print space-y-3 px-5 pt-4">
                     {receipt.status === 'queued' && (
                         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-                            Sin conexión: la venta quedó en cola y se enviará automáticamente al reconectar.
+                            Sin conexión: la venta quedó en cola y se enviará automáticamente al reconectar o con los reintentos en segundo plano.
+                        </div>
+                    )}
+
+                    {receipt.status === 'rejected' && (
+                        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+                            <p className="font-medium">El servidor rechazó esta venta y no la guardó:</p>
+                            {(receipt.rejection_errors ?? []).length > 0 && (
+                                <ul className="mt-1 list-inside list-disc">
+                                    {(receipt.rejection_errors ?? []).map((error, index) => (
+                                        <li key={index}>{error}</li>
+                                    ))}
+                                </ul>
+                            )}
                         </div>
                     )}
 
@@ -213,7 +228,11 @@ export default function ReceiptModal({ receipt, currency, onClose }: ReceiptModa
 
                         {receipt.status !== 'accepted' && (
                             <p className="mt-2 text-center font-bold">
-                                {receipt.status === 'queued' ? '** PENDIENTE DE ENVÍO **' : '** REQUIERE REVISION **'}
+                                {receipt.status === 'queued'
+                                    ? '** PENDIENTE DE ENVÍO **'
+                                    : receipt.status === 'rejected'
+                                      ? '** VENTA RECHAZADA **'
+                                      : '** REQUIERE REVISION **'}
                             </p>
                         )}
 

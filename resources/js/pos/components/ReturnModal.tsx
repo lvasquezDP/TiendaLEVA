@@ -4,7 +4,7 @@ import { FormEventHandler, useMemo, useState } from 'react';
 import { db } from '../db';
 import { calculateLine, formatDateTime, formatMoney, round2, round3 } from '../pricing';
 import { createLocalReturn, getReturnedQuantities, type SelectedReturnLine } from '../returns';
-import { flushOutbox, isNetworkError, isUnauthorized } from '../sales';
+import { flushOutbox, isUnauthorized } from '../sales';
 import type { PosCashier, PosCreditNoteLocal, PosReceipt } from '../types';
 
 interface ReturnModalProps {
@@ -271,12 +271,10 @@ export default function ReturnModal({
                     return;
                 }
 
-                if (isNetworkError(flushError)) {
-                    setResult(local);
-                    return;
-                }
-
-                throw flushError;
+                // La devolución ya está en return_outbox; mostrarla pendiente
+                // evita que el usuario la capture dos veces.
+                setResult(local);
+                return;
             }
         } catch (error) {
             if (isUnauthorized(error)) {
@@ -341,7 +339,9 @@ export default function ReturnModal({
                             </p>
                             {resultError && <p className="mt-1">{resultError}</p>}
                             {result.status === 'pending' && (
-                                <p className="mt-1 text-xs opacity-80">Se enviará automáticamente al reconectar o al pulsar Sincronizar.</p>
+                                <p className="mt-1 text-xs opacity-80">
+                                    Se enviará automáticamente al reconectar, con los reintentos en segundo plano o al pulsar Sincronizar.
+                                </p>
                             )}
                         </div>
 

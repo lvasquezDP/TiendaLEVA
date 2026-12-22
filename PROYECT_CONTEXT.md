@@ -32,9 +32,11 @@ ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C)
 caja por terminal con backoffice `/app/cash-sessions`, sync y apertura/cierre/arqueo offline en el
 POS (Tandas 3D/4A), los roles/permisos/equipo del backoffice (Tanda 3E), el cajero/PIN con
 atribución en el POS (Tanda 4B), las devoluciones/notas de crédito con backoffice y POS
-(Tanda 3F) y los descuentos por línea con propina (Tanda 3G) también están hechos; faltan
-movimientos manuales de efectivo, offline completo, validación con documentos
-reales/credenciales externas; reportes (incluido por cajero), chat y producción siguen pendientes.
+(Tanda 3F), los descuentos por línea con propina (Tanda 3G) y el endurecimiento offline del POS
+(Tanda 4C: rangos pre-reclamados, reintentos con backoff, storage persistente, cola/mantenimiento,
+actualización controlada, pantalla completa y prueba Playwright de red intermitente) también están
+hechos; faltan movimientos manuales de efectivo, validación con documentos reales/credenciales
+externas; reportes (incluido por cajero), chat y producción siguen pendientes.
 
 ---
 
@@ -378,14 +380,15 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       notas de crédito; devoluciones aplican descuento proporcional por cantidad.
 - [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
       descuentos por línea y propina, caja offline, cajero/PIN y devoluciones; backoffice de
-      ventas/cajas/devoluciones/equipo hechos; faltan movimientos manuales de efectivo, impresión
-      silenciosa, reportes y endurecimiento offline.
+      ventas/cajas/devoluciones/equipo y endurecimiento offline (4C) hechos; faltan movimientos
+      manuales de efectivo, impresión silenciosa y reportes.
 
 ## Fase 3 — POS online
 
 **Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera, caja offline,
-cajero/PIN con atribución, devoluciones, descuentos por línea y propina; roles, permisos y equipo
-del backoffice hechos; faltan reportes por cajero y endurecimiento offline).**
+cajero/PIN con atribución, devoluciones, descuentos por línea, propina y endurecimiento offline;
+roles, permisos y equipo del backoffice hechos; faltan movimientos manuales de efectivo, reportes
+por cajero e impresión silenciosa).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
@@ -418,20 +421,24 @@ del backoffice hechos; faltan reportes por cajero y endurecimiento offline).**
       cajero en la Tanda 5A.
 - [x] Descuento de stock transaccional y control de sobreventa (en el push: sobreventa permitida
       con stock negativo y `needs_review`).
-- [~] Pruebas Playwright del flujo de venta: flujo de emparejamiento + venta en efectivo + ticket
-      en `tests/e2e/pos-sale.spec.ts` (manual, no en CI aún).
+- [~] Pruebas Playwright del flujo de venta: emparejamiento + venta en efectivo + ticket +
+      devolución parcial + venta offline en cola/sincronización al reconectar en
+      `tests/e2e/pos-sale.spec.ts` (manual, no en CI aún; el SW está bloqueado en Playwright).
 
 ## Fase 4 — POS offline (PWA)
 
-**Estado: en curso (shell PWA, emparejamiento, catálogo local, venta, caja, cajero/PIN y
-	devoluciones offline hechos; falta endurecimiento offline).**
+**Estado: operativo con pendientes de hardware/impresión (shell PWA, emparejamiento, catálogo
+	local, venta, caja, cajero/PIN, devoluciones, descuentos/propina y endurecimiento 4C hechos).**
 
-- [x] Shell PWA independiente en `/pos` (Blade + Vite propio, manifest y service worker base con
-      scope `/pos/` que cachea shell y assets; servidos por rutas desde `resources/pos/`).
-- [~] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes, stock, cajeros
+- [x] Shell PWA independiente en `/pos` (Blade + Vite propio, manifest y service worker con
+      scope `/pos/` que precachea shell, manifest, icono y assets versionados de `/build/`
+      detectados en el HTML; navegación network-first con fallback offline; actualizaciones
+      controladas con aviso y sin recarga en la primera instalación; servidos por rutas desde
+      `resources/pos/`).
+- [x] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes, stock, cajeros
       (`cashiers`), outbox, recibos, meta de caja (`cash_session`), cola de eventos de caja
-      (`cash_events`), notas de crédito locales (`credit_notes`) y cola de devoluciones
-      (`return_outbox`); faltan clientes.
+      (`cash_events`), notas de crédito locales (`credit_notes`), cola de devoluciones
+      (`return_outbox`) y meta local (cursor, numeración, descuentos, ventas en espera).
 - [x] Cajero/PIN offline: selección de cajero sincronizado con PIN POS, desbloqueo local con hash,
       bloqueo/cambio de cajero, `cashier_uuid` en ventas/eventos de caja y ticket con cajero; el
       turno se bloquea al recargar y no se cobra sin cajero desbloqueado.
@@ -446,9 +453,11 @@ del backoffice hechos; faltan reportes por cajero y endurecimiento offline).**
       cierre con efectivo contado/notas/diferencia calculada localmente, resumen de cierre con
       estado de sincronización, y cola ordenada de eventos de caja + ventas. El POS bloquea el
       cobro sin caja abierta y recupera la sesión abierta del servidor al iniciar.
-- [~] Outbox y sincronización push/pull con reintentos: ventas encoladas por UUID, vaciado al
-      reconectar o sincronizar y baseline de stock local; falta operar todo el carrito sin red y
-      reintentos automáticos en segundo plano.
+- [x] Outbox y sincronización push/pull con reintentos: ventas/devoluciones/caja encoladas por
+      UUID, un solo vaciado activo ordenado por secuencia, rango de folios pre-reclamado al
+      sincronizar para vender sin red, ticket pendiente si el servidor no responde, recibos
+      rechazados visibles en la cola, y reintentos automáticos en segundo plano con backoff
+      exponencial (5 s a 60 s) disparados al reconectar, al fallar o si queda cola pendiente.
 - [x] UUID generado en cliente e idempotencia (cada venta usa `crypto.randomUUID()` y push
       idempotente; los recibos y la cola sobreviven recargas).
 - [x] Emparejamiento de terminales y tokens de dispositivo (pantalla de pairing en `/pos`, token
@@ -458,8 +467,13 @@ del backoffice hechos; faltan reportes por cajero y endurecimiento offline).**
       falta vista de revisión dentro del POS).
 - [x] Recalculo de totales en servidor y marcado de diferencias (`SaleSyncService` + modal de
       ticket con estados `accepted`/`needs_review`/`queued`).
-- [ ] Storage persistente (navigator.storage.persist), actualización controlada y modo kiosco.
-- [ ] Pruebas de red intermitente/offline (Playwright bloquea el SW por ahora).
+- [x] Storage persistente (`navigator.storage.persist` al iniciar y solicitud manual en la cola),
+      modal de cola/mantenimiento (pendientes, rechazadas, para revisar, uso de almacenamiento,
+      limpieza de recibos >30 días), actualización controlada del SW y botón de pantalla completa
+      como base de modo kiosco (el bloqueo dedicado del sistema operativo queda fuera de la app).
+- [~] Pruebas de red intermitente/offline: `pos-sale.spec.ts` vende con `context.setOffline(true)`,
+      verifica el ticket en cola y la sincronización automática al reconectar; Playwright sigue
+      bloqueando el SW, por lo que la recarga sin red no está cubierta por E2E automatizado.
 
 ## Fase 5 — Reportes, empleados, chat y configuración avanzada
 
@@ -504,10 +518,12 @@ del backoffice hechos; faltan reportes por cajero y endurecimiento offline).**
 - [ ] Catálogo maestro opcional y enriquecimiento por código de barras.
 - [~] Sincronización POS offline: Tandas 2A-2C (UUIDs, tombstones, contrato, auth, `pull`
       incremental, `push` idempotente de ventas, rangos de numeración), backoffice de ventas (3A),
-      PWA `/pos` (3B/3C/4A) y caja por terminal con sync/offline (3D/4A) hechos; faltan validar
-      con terminales reales, movimientos manuales de efectivo y endurecimiento offline.
-- [~] POS online y offline: venta y caja offline operativas en `/pos`; faltan devoluciones,
-      descuentos con permiso, roles/cajero, propina y pruebas de red intermitente.
+      PWA `/pos` (3B/3C/4A/4B/3F/3G/4C), caja por terminal con sync/offline (3D/4A), devoluciones,
+      cajero/PIN, descuentos/propina y endurecimiento offline hechos; faltan validar con
+      terminales reales y movimientos manuales de efectivo.
+- [~] POS online y offline: venta, caja, devoluciones, descuentos, propina, cajero/PIN y
+      reintentos/storage/cola offline operativos en `/pos`; faltan impresión silenciosa, hardware
+      real y bloqueo kiosco del sistema operativo.
 - [ ] Reportes (incluido ventas por cajero) y chat.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
@@ -604,6 +620,14 @@ del backoffice hechos; faltan reportes por cajero y endurecimiento offline).**
     se guarda ni transmite en claro y es solo bloqueo operativo local. Las ventas y eventos de caja
     validan `cashier_uuid` con `PosCashierResolver` (mismo tenant y rol habilitado) y guardan FK
     nullable + snapshot de UUID/nombre; las cajas distinguen cajero de apertura y cierre.
+26. El POS mantiene la operación offline con un vaciado único de cola ordenado por secuencia
+    (`sales`/`cash_events`/`return_outbox`), reintentos en segundo plano con backoff 5-60 s, rango
+    de folios pre-reclamado al sincronizar (unpair limpia `numbering_state`) y recibos/rechazos
+    locales visibles en la cola. Las fallas después de encolar muestran la venta/devolución como
+    pendiente para no duplicarla; el service worker precachea shell/assets de Vite, no se activa
+    solo ante actualizaciones y el almacenamiento persistente se solicita sin bloquear la operación
+    si el navegador lo deniega. Mantener `tsc`, build y el spec manual del POS en verde al tocar
+    esta capa (no hay Vitest).
 
 ---
 
@@ -622,9 +646,10 @@ del backoffice hechos; faltan reportes por cajero y endurecimiento offline).**
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
   caja por terminal con backoffice/sync (3D), caja offline en el POS (4A), roles/equipo del
-  backoffice (3E), cajero/PIN con atribución (4B) y devoluciones/notas de crédito (3F) listos;
-  faltan movimientos manuales de efectivo, cancelaciones, endurecimiento offline, reportes por
-  cajero, definir hardware (PC/tablet) e impresión silenciosa.
+  backoffice (3E), cajero/PIN con atribución (4B), devoluciones/notas de crédito (3F),
+  descuentos/propina (3G) y endurecimiento offline (4C) listos; faltan movimientos manuales de
+  efectivo, cancelaciones, reportes por cajero, definir hardware (PC/tablet) e impresión
+  silenciosa/bloqueo kiosco del sistema operativo.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
@@ -655,9 +680,8 @@ del backoffice hechos; faltan reportes por cajero y endurecimiento offline).**
 
 1. Movimientos manuales de efectivo (retiros/depósitos/ajustes) con auditoría y efecto en el
    esperado de caja/POS.
-2. Endurecimiento del POS offline (4C: reintentos en segundo plano, storage persistente, pruebas
-   de red intermitente) y reportes básicos (5A: ventas, cajas, productos, utilidad y ventas por
-   cajero).
+2. Reportes básicos (5A: ventas, cajas, productos, utilidad y ventas por cajero) y validación en
+   hardware real/impresión silenciosa del POS.
 3. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
    de Fase 1 (pasarela, suscripción recurrente, webhooks idempotentes).
 

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PosApiError, fetchMe } from './api';
 import { adoptServerCashSession } from './cash';
 import PairingScreen from './components/PairingScreen';
 import PosSaleScreen from './components/PosSaleScreen';
 import { clearDeviceSession, getMeta, setMeta } from './db';
-import { countQueuedSales, flushOutbox, isUnauthorized } from './sales';
+import { purgeOldReceipts, requestPersistentStorage } from './maintenance';
+import { ensureNumberingRange, flushOutbox, getPendingQueueSummary, isUnauthorized } from './sales';
 import { syncCatalog } from './sync';
 import type { PosDeviceInfo, PosSyncStatus } from './types';
 
@@ -17,6 +18,9 @@ interface PosAppProps {
 
 type SessionState = 'loading' | 'unpaired' | 'ready';
 
+const RETRY_BASE_MS = 5_000;
+const RETRY_MAX_MS = 60_000;
+
 export default function PosApp({ tenantName, currency, receiptFooter }: PosAppProps) {
     const [session, setSession] = useState<SessionState>('loading');
     const [token, setToken] = useState<string | null>(null);
@@ -26,8 +30,13 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
     const [syncStatus, setSyncStatus] = useState<PosSyncStatus>({ status: 'idle', lastSyncAt: null });
     const [refreshKey, setRefreshKey] = useState(0);
     const [queuedCount, setQueuedCount] = useState(0);
+    const [updateAvailable, setUpdateAvailable] = useState(false);
+
+    const syncingRef = useRef(false);
+    const retryAttemptRef = useRef(0);
 
     const handleUnauthorized = useCallback(async (message?: string) => {
+        retryAttemptRef.current = 0;
         await clearDeviceSession();
         setToken(null);
         setDevice(null);
@@ -105,38 +114,66 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
     }, []);
 
     useEffect(() => {
+        const handleUpdateAvailable = () => setUpdateAvailable(true);
+
+        window.addEventListener('pos-update-available', handleUpdateAvailable);
+
+        return () => window.removeEventListener('pos-update-available', handleUpdateAvailable);
+    }, []);
+
+    useEffect(() => {
         if (session !== 'ready') {
             return;
         }
 
-        void countQueuedSales().then(setQueuedCount);
+        void getPendingQueueSummary().then((summary) => setQueuedCount(summary.total));
+        void requestPersistentStorage().catch(() => undefined);
+        void purgeOldReceipts().catch(() => undefined);
     }, [session]);
 
     const runSync = useCallback(
         async (activeToken: string) => {
-            setSyncStatus((previous) => ({ ...previous, status: 'syncing', message: undefined }));
+            if (syncingRef.current) {
+                return;
+            }
+
+            syncingRef.current = true;
+            setSyncStatus((previous) => ({
+                ...previous,
+                status: 'syncing',
+                message: undefined,
+                retrying: false,
+                nextRetryAt: null,
+            }));
 
             try {
                 const summary = await syncCatalog(activeToken);
+                await ensureNumberingRange(activeToken);
+
                 let queuedSynced = 0;
                 let cashProcessed = 0;
                 let returnsProcessed = 0;
+                let flushError: unknown = null;
 
                 try {
                     const outcome = await flushOutbox(activeToken);
                     queuedSynced = outcome.synced.length;
                     cashProcessed = outcome.cashProcessed;
                     returnsProcessed = outcome.returnsSynced.length + outcome.returnsRejected.length;
-                } catch (flushError) {
-                    if (isUnauthorized(flushError)) {
-                        throw flushError;
+                } catch (error) {
+                    if (isUnauthorized(error)) {
+                        throw error;
                     }
-                    // Error de red al vaciar el outbox: las ventas quedan en cola.
+                    flushError = error;
+                }
+
+                if (flushError !== null) {
+                    throw flushError;
                 }
 
                 const lastSyncAt = (await getMeta<string>('last_sync_at')) ?? summary.serverTime;
-                const remaining = await countQueuedSales();
-                setQueuedCount(remaining);
+                const pending = await getPendingQueueSummary();
+                setQueuedCount(pending.total);
                 setRefreshKey((value) => value + 1);
 
                 const parts = [summary.records === 1 ? '1 cambio aplicado' : `${summary.records} cambios aplicados`];
@@ -153,18 +190,41 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
                     parts.push(returnsProcessed === 1 ? '1 devolución enviada' : `${returnsProcessed} devoluciones enviadas`);
                 }
 
-                setSyncStatus({ status: 'idle', lastSyncAt, message: parts.join(' · ') });
+                retryAttemptRef.current = 0;
+                setSyncStatus({
+                    status: 'idle',
+                    lastSyncAt,
+                    message: parts.join(' · '),
+                    retrying: false,
+                    nextRetryAt: null,
+                    retryAttempt: 0,
+                });
             } catch (error) {
                 if (isUnauthorized(error)) {
                     await handleUnauthorized();
                     return;
                 }
 
-                setSyncStatus((previous) => ({
-                    ...previous,
+                const lastSyncAt = (await getMeta<string>('last_sync_at')) ?? null;
+                const pending = await getPendingQueueSummary();
+                setQueuedCount(pending.total);
+                setRefreshKey((value) => value + 1);
+
+                const attempt = retryAttemptRef.current + 1;
+                retryAttemptRef.current = attempt;
+                const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (attempt - 1));
+                const nextRetryAt = Date.now() + delay;
+
+                setSyncStatus({
                     status: 'error',
+                    lastSyncAt,
                     message: error instanceof Error ? error.message : 'No se pudo sincronizar el catálogo.',
-                }));
+                    retrying: true,
+                    nextRetryAt,
+                    retryAttempt: attempt,
+                });
+            } finally {
+                syncingRef.current = false;
             }
         },
         [handleUnauthorized],
@@ -178,13 +238,39 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
         void runSync(token);
     }, [session, token, online, runSync]);
 
+    useEffect(() => {
+        if (session !== 'ready' || !token || !online || syncStatus.status === 'syncing') {
+            return;
+        }
+
+        let target: number | null = null;
+
+        if (syncStatus.retrying && syncStatus.nextRetryAt) {
+            target = syncStatus.nextRetryAt;
+        } else if (queuedCount > 0) {
+            target = Date.now() + RETRY_BASE_MS;
+        }
+
+        if (target === null) {
+            return;
+        }
+
+        const delay = Math.max(0, target - Date.now());
+        const timer = window.setTimeout(() => {
+            void runSync(token);
+        }, delay);
+
+        return () => window.clearTimeout(timer);
+    }, [session, token, online, syncStatus.status, syncStatus.retrying, syncStatus.nextRetryAt, queuedCount, runSync]);
+
     const handleOutboxChanged = useCallback(async () => {
-        const count = await countQueuedSales();
-        setQueuedCount(count);
+        const pending = await getPendingQueueSummary();
+        setQueuedCount(pending.total);
         setRefreshKey((value) => value + 1);
     }, []);
 
     const handlePaired = (newToken: string, pairedDevice: PosDeviceInfo) => {
+        retryAttemptRef.current = 0;
         setBootstrapError(null);
         setToken(newToken);
         setDevice(pairedDevice);
@@ -193,6 +279,7 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
     };
 
     const handleUnpair = async () => {
+        retryAttemptRef.current = 0;
         await clearDeviceSession();
         setToken(null);
         setDevice(null);
@@ -200,6 +287,10 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
         setSyncStatus({ status: 'idle', lastSyncAt: null });
         setSession('unpaired');
     };
+
+    const applyUpdate = useCallback(() => {
+        window.dispatchEvent(new Event('pos-apply-update'));
+    }, []);
 
     if (session === 'loading') {
         return <div className="flex min-h-screen items-center justify-center bg-neutral-950 text-sm text-neutral-400">Cargando terminal POS…</div>;
@@ -220,6 +311,8 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
             syncStatus={syncStatus}
             refreshKey={refreshKey}
             queuedCount={queuedCount}
+            updateAvailable={updateAvailable}
+            onApplyUpdate={applyUpdate}
             onSync={() => void runSync(token)}
             onUnpair={() => void handleUnpair()}
             onOutboxChanged={() => void handleOutboxChanged()}

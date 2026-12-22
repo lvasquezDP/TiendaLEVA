@@ -1,10 +1,10 @@
-import { PauseCircle, Percent, Plus, RefreshCw, RotateCcw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
+import { List, Maximize2, Minimize2, PauseCircle, Percent, Plus, RefreshCw, RotateCcw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { clearClosedLocalCashSession, closeLocalCashSession, getCashSessionError, getLocalCashSession, openLocalCashSession } from '../cash';
 import { getActiveCashier, getPosCashiers, setActiveCashier as persistActiveCashier } from '../cashier';
 import { db, getMeta, setMeta } from '../db';
 import { buildCartLine, calculateCart, formatDateTime, formatQuantity, quantityToApi, round3, type CartLine } from '../pricing';
-import { buildReceipt, flushOutbox, isNetworkError, isUnauthorized, queueSale, reserveNextFolio } from '../sales';
+import { buildReceipt, flushOutbox, isUnauthorized, queueSale, reserveNextFolio } from '../sales';
 import type {
     PosCashier,
     PosCashSessionLocal,
@@ -21,6 +21,7 @@ import CashierUnlockModal from './CashierUnlockModal';
 import CloseCashSessionModal from './CloseCashSessionModal';
 import OpenCashSessionModal from './OpenCashSessionModal';
 import PaymentModal, { type PaymentSubmission } from './PaymentModal';
+import QueueModal from './QueueModal';
 import ReceiptModal from './ReceiptModal';
 import ReturnModal from './ReturnModal';
 
@@ -40,6 +41,8 @@ interface PosSaleScreenProps {
     syncStatus: PosSyncStatus;
     refreshKey: number;
     queuedCount: number;
+    updateAvailable: boolean;
+    onApplyUpdate: () => void;
     onSync: () => void;
     onUnpair: () => void;
     onOutboxChanged: () => void;
@@ -56,6 +59,8 @@ export default function PosSaleScreen({
     syncStatus,
     refreshKey,
     queuedCount,
+    updateAvailable,
+    onApplyUpdate,
     onSync,
     onUnpair,
     onOutboxChanged,
@@ -89,8 +94,10 @@ export default function PosSaleScreen({
     const [cashiersLoaded, setCashiersLoaded] = useState(false);
     const [cashierUnlocked, setCashierUnlocked] = useState(false);
     const [returnsOpen, setReturnsOpen] = useState(false);
+    const [queueOpen, setQueueOpen] = useState(false);
     const [discountsInfo, setDiscountsInfo] = useState<PosDiscountsInfo | null>(null);
     const [discountEditing, setDiscountEditing] = useState<string | null>(null);
+    const [isFullscreen, setIsFullscreen] = useState(false);
 
     const activeCurrency = device.tenant.currency ?? currency ?? 'MXN';
     const money = useMemo(
@@ -153,6 +160,14 @@ export default function PosSaleScreen({
             cancelled = true;
         };
     }, [refreshKey]);
+
+    useEffect(() => {
+        const handleFullscreenChange = () => setIsFullscreen(document.fullscreenElement !== null);
+
+        document.addEventListener('fullscreenchange', handleFullscreenChange);
+
+        return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -437,7 +452,9 @@ export default function PosSaleScreen({
 
     const cashierGateOpen = !cashiersLoaded || !cashierUnlocked || activeCashier === null;
     const cashGateOpen = !cashLoaded || cashSession === null || cashSession.status !== 'open';
-    const anyModalOpen = paymentOpen || receipt !== null || holdsOpen || closeCashOpen || returnsOpen || cashGateOpen || cashierGateOpen;
+    const anyModalOpen =
+        paymentOpen || receipt !== null || holdsOpen || queueOpen || closeCashOpen || returnsOpen || cashGateOpen || cashierGateOpen;
+    const fullscreenSupported = typeof document !== 'undefined' && document.fullscreenEnabled;
 
     useEffect(() => {
         const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -475,6 +492,8 @@ export default function PosSaleScreen({
                     setPaymentOpen(false);
                 } else if (holdsOpen) {
                     setHoldsOpen(false);
+                } else if (queueOpen) {
+                    setQueueOpen(false);
                 }
             }
         };
@@ -493,6 +512,7 @@ export default function PosSaleScreen({
         paymentOpen,
         submitting,
         holdsOpen,
+        queueOpen,
         closeCashOpen,
     ]);
 
@@ -610,6 +630,32 @@ export default function PosSaleScreen({
                     return;
                 }
 
+                // Otro vaciado pudo procesar esta venta mientras esperábamos
+                // turno; revisar el estado local antes de reportar falta de respuesta.
+                const stored = await db.receipts.get(uuid);
+
+                if (stored && (stored.status === 'accepted' || stored.status === 'needs_review')) {
+                    setReceipt(stored);
+                    setCart([]);
+                    setPaymentOpen(false);
+                    onOutboxChanged();
+                    return;
+                }
+
+                if (stored?.status === 'rejected') {
+                    setSubmitError((stored.rejection_errors ?? []).join(' ') || 'La venta fue rechazada por el servidor.');
+                    onOutboxChanged();
+                    return;
+                }
+
+                if (await db.outbox.get(uuid)) {
+                    setReceipt({ ...receiptDraft, status: 'queued' });
+                    setCart([]);
+                    setPaymentOpen(false);
+                    onOutboxChanged();
+                    return;
+                }
+
                 setSubmitError('No se recibió respuesta para la venta. Revisa las ventas en cola.');
                 onOutboxChanged();
             } catch (flushError) {
@@ -618,15 +664,13 @@ export default function PosSaleScreen({
                     return;
                 }
 
-                if (isNetworkError(flushError)) {
-                    setReceipt({ ...receiptDraft, status: 'queued' });
-                    setCart([]);
-                    setPaymentOpen(false);
-                    onOutboxChanged();
-                    return;
-                }
-
-                throw flushError;
+                // La venta ya quedó guardada en el outbox local: mostrarla como
+                // pendiente aunque el servidor no haya respondido (red o 5xx).
+                setReceipt({ ...receiptDraft, status: 'queued' });
+                setCart([]);
+                setPaymentOpen(false);
+                onOutboxChanged();
+                return;
             }
         } catch (error) {
             if (isUnauthorized(error)) {
@@ -644,6 +688,18 @@ export default function PosSaleScreen({
     const unpair = () => {
         if (window.confirm('¿Desemparejar esta terminal en este navegador? Tendrás que capturar un código nuevo.')) {
             onUnpair();
+        }
+    };
+
+    const toggleFullscreen = async () => {
+        try {
+            if (document.fullscreenElement) {
+                await document.exitFullscreen();
+            } else {
+                await document.documentElement.requestFullscreen();
+            }
+        } catch {
+            // El navegador puede bloquear pantalla completa; el POS sigue operativo.
         }
     };
 
@@ -691,11 +747,24 @@ export default function PosSaleScreen({
                             {online ? 'En línea' : 'Sin conexión'}
                         </span>
 
-                        {queuedCount > 0 && (
-                            <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2.5 py-1 font-medium text-amber-300">
-                                {queuedCount} {queuedCount === 1 ? 'venta en cola' : 'ventas en cola'}
-                            </span>
-                        )}
+                        <button
+                            type="button"
+                            data-testid="pos-queue-open"
+                            onClick={() => setQueueOpen(true)}
+                            className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 font-medium transition-colors ${
+                                queuedCount > 0
+                                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:border-amber-400'
+                                    : 'border-neutral-700 text-neutral-200 hover:border-neutral-500'
+                            }`}
+                        >
+                            <List className="size-3.5" />
+                            Cola
+                            {queuedCount > 0 && (
+                                <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                                    {queuedCount}
+                                </span>
+                            )}
+                        </button>
 
                         {cashSession?.status === 'open' && (
                             <>
@@ -739,6 +808,19 @@ export default function PosSaleScreen({
                             {syncStatus.status === 'syncing' ? 'Sincronizando…' : 'Sincronizar'}
                         </button>
 
+                        {fullscreenSupported && (
+                            <button
+                                type="button"
+                                data-testid="pos-fullscreen-toggle"
+                                onClick={() => void toggleFullscreen()}
+                                title={isFullscreen ? 'Salir de pantalla completa' : 'Modo kiosco: pantalla completa'}
+                                className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-700 px-3 font-medium text-neutral-200 transition-colors hover:border-neutral-500"
+                            >
+                                {isFullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                                {isFullscreen ? 'Salir' : 'Pantalla completa'}
+                            </button>
+                        )}
+
                         <button
                             type="button"
                             onClick={unpair}
@@ -750,10 +832,33 @@ export default function PosSaleScreen({
                     </div>
                 </div>
 
+                {updateAvailable && (
+                    <div
+                        data-testid="pos-update-banner"
+                        className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200"
+                    >
+                        <span>Hay una nueva versión del POS disponible. Se aplicará al recargar la terminal.</span>
+                        <button
+                            type="button"
+                            data-testid="pos-update-apply"
+                            onClick={onApplyUpdate}
+                            disabled={submitting || cashBusy}
+                            className="inline-flex h-8 items-center rounded-lg bg-sky-500 px-3 font-semibold text-neutral-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            Actualizar ahora
+                        </button>
+                    </div>
+                )}
+
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-500">
                     <span>Última sincronización: {formatDateTime(syncStatus.lastSyncAt)}</span>
                     {syncStatus.status === 'error' && syncStatus.message && <span className="text-red-400">{syncStatus.message}</span>}
                     {syncStatus.status === 'idle' && syncStatus.message && <span className="text-emerald-400">{syncStatus.message}</span>}
+                    {syncStatus.retrying && (
+                        <span data-testid="pos-sync-retry" className="text-amber-300">
+                            Reintento automático programado (intento {syncStatus.retryAttempt ?? 1}).
+                        </span>
+                    )}
                 </div>
             </header>
 
@@ -1088,6 +1193,18 @@ export default function PosSaleScreen({
                         }
                     }}
                     onConfirm={handleCloseCash}
+                />
+            )}
+
+            {queueOpen && (
+                <QueueModal
+                    currency={activeCurrency}
+                    online={online}
+                    syncStatus={syncStatus}
+                    refreshKey={refreshKey}
+                    onSync={onSync}
+                    onClose={() => setQueueOpen(false)}
+                    onOutboxChanged={onOutboxChanged}
                 />
             )}
 

@@ -16,11 +16,12 @@ default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and invent
 (`POST /api/pos/sync/numbering/claim`). Catalog CSV import (2D), sales backoffice (3A), the POS PWA
 at `/pos` (3B/3C), cash sessions by terminal with backoffice `/app/cash-sessions`, sync and
 offline POS open/close/arqueo (3D/4A), backoffice roles/permissions/team management (3E), and POS
-cashier PIN/unlock with sale/cash-session attribution (4B), returns/credit notes (3F), and
-line discounts/tips (3G) are done. Remaining: cash withdrawals/deposits/adjustments, offline
-hardening, real-document supplier invoice validation/credentials, reports (including per-cashier
-reports), automatic billing with webhooks. `README.md` is the architecture/roadmap reference; keep
-it in sync when changing design.
+cashier PIN/unlock with sale/cash-session attribution (4B), returns/credit notes (3F), line
+discounts/tips (3G), and offline hardening (4C: background retries, persistent storage,
+controlled PWA updates, queue maintenance and intermittent-network E2E) are done. Remaining:
+cash withdrawals/deposits/adjustments, real-document supplier invoice validation/credentials,
+reports (including per-cashier reports), automatic billing with webhooks. `README.md` is the
+architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -276,14 +277,17 @@ fail with `Vite manifest not found`.
   `return_outbox`), incremental pull in `resources/js/pos/sync.ts` (cursor advances only when
   `has_more=false`; applies `cashiers` bulkPut and `cashiers` tombstones), tax/cart math in
   `pricing.ts` (must match `SaleSyncService` and `CreditNoteManager`), sale flow in `sales.ts`
-  (`reserveNextFolio`, `queueSale`, `flushOutbox` merging sales/cash/returns by `seq`, local stock
-  update), cash session logic in `cash.ts` (local expected subtracts pending/accepted cash
-  refunds), cashier/PIN logic in `cashier.ts` (Web Crypto SHA-256 `${pin_salt}:${pin}`,
-  `getPosCashiers`, active cashier in `meta` key `active_cashier`), and returns logic in
-  `returns.ts` (`getReturnedQuantities`, `createLocalReturn`, local stock restore on sync).
+  (`ensureNumberingRange` preclaims a folio range on sync, `reserveNextFolio`, `queueSale`,
+  `flushOutbox` with a single active flush merging sales/cash/returns by `seq`, local stock
+  update, `getPendingQueueSummary`), cash session logic in `cash.ts` (local expected subtracts
+  pending/accepted cash refunds), cashier/PIN logic in `cashier.ts` (Web Crypto SHA-256
+  `${pin_salt}:${pin}`, `getPosCashiers`, active cashier in `meta` key `active_cashier`), returns
+  logic in `returns.ts` (`getReturnedQuantities`, `createLocalReturn`, local stock restore on
+  sync), and local maintenance in `maintenance.ts` (receipt retention 30 days, rejected receipt
+  purge/discard, `requestPersistentStorage`/`getStorageStatus`).
   Components: `PosSaleScreen`, `PaymentModal`, `ReceiptModal`, `NumericKeypad`, `PairingScreen`,
   `OpenCashSessionModal`, `CloseCashSessionModal`, `CashClosedSummaryModal`, `CashierUnlockModal`,
-  `ReturnModal`.
+  `ReturnModal`, `QueueModal`.
   Held sales live in `meta` key `held_sales`; the active/closed cash session lives in `meta` key
   `cash_session` with `cash_events` queued in Dexie. The POS requires a selected cashier unlocked
   with PIN (re-locks on reload; header lets lock/change cashier) before opening cash or charging,
@@ -300,25 +304,39 @@ fail with `Vite manifest not found`.
   (excluding tip), queue in `return_outbox`, and restore local stock after server acceptance; local
   returned quantities come from non-rejected `credit_notes` and refunds in cash reduce local
   expected cash. `flushOutbox` merges sales, cash events and returns by `seq` so the server receives
-  opened -> sales/returns -> closed; cash events and returns are idempotent by UUID.
+  opened -> sales/returns -> closed; cash events and returns are idempotent by UUID. If `flushOutbox`
+  fails after a sale/return was queued, the UI still shows the queued receipt/return (never keeps
+  the cart/return form reusable), and rejected sales are stored as local `rejected` receipts with
+  `rejection_errors` visible in `QueueModal`. App-level sync retries failures in the background
+  with exponential backoff (5 s to 60 s), retries pending queues even after a failed action flush,
+  and resets on success; keep `syncingRef`/the flush mutex so automatic and manual syncs do not
+  overlap. The POS preclaims a numbering range while online so offline sales do not call
+  `claimNumberRange`; unpairing clears `numbering_state`.
   Static PWA files live in `resources/pos/` (`manifest.webmanifest`, `sw.js`, `icon.svg`) and are
   served by `PosShellController` routes (`/pos/manifest.webmanifest`, `/pos/sw.js` with
   `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`); never create a `public/pos` directory because
-  it shadows the `/pos` route. SW scope is `/pos/`. Server state is read through relative
-  `/api/pos/*` calls with the device Bearer token. POS keyboard shortcuts: F2 search, F4 charge.
+  it shadows the `/pos` route. SW scope is `/pos/`; it precaches the shell and Vite `/build/` assets
+  found in the shell HTML and does not auto-activate updates. `main.tsx` dispatches
+  `pos-update-available` for waiting workers and applies on `pos-apply-update`; do not reload on
+  the first SW install. Server state is read through relative `/api/pos/*` calls with the device
+  Bearer token. POS keyboard shortcuts: F2 search, F4 charge. The header exposes the queue modal and
+  a fullscreen/kiosk-base toggle when supported.
 - E2E specs live in `tests/e2e/specs/` (`playwright.config.ts`, `npm run test:e2e`); run
   `tests/e2e/prepare.php` first to write `tests/e2e/.state.json` (gitignored) and expect a running
   app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`; main workflow is `composer dev`, Docker
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
-  logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) and stores
-  `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e` tenant,
-  users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, product/stock, POS device
-  code and a one-use password reset token. The POS spec (`specs/pos-sale.spec.ts`) selects the
-  cashier, unlocks with PIN, opens a cash session (fondo 500), sells, and registers a partial return
-  from the receipt folio. Workspace/POS specs send `X-Tenant` as a local/testing shortcut and block
-  service workers. Auth/central specs do not send `X-Tenant`. If an E2E test finds a bug, leave it
-  failing and document it in `docs/e2e-known-issues.md` instead of fixing it in the same tanda.
-  Playwright is not part of CI yet.
+  logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`
+  and stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
+  tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
+  product, POS device code, a one-use password reset token, and a separate `e2e-settings` tenant +
+  owner for account/settings E2E specs. Workspace/POS specs send `X-Tenant` as a local/testing
+  shortcut and block service workers; auth/central/account/central-settings specs do not send
+  `X-Tenant`. The POS spec (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
+  a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
+  offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks
+  the service worker, so this tests the loaded SPA/IndexedDB path, not offline reload). If an E2E
+  test finds a bug, leave it failing and document it in `docs/e2e-known-issues.md` instead of
+  fixing it in the same tanda. Playwright is not part of CI yet.
 - Supplier invoice pages live in `pages/tenant/supplier-documents/` (`index`, `create`, `show`);
   the create page has optional QR scan (uses `ocrEnabled`/`qrEnabled` props) and the review page
   shows an inline PDF/image preview, a create-product dialog per line, and uses `useForm`
@@ -424,7 +442,11 @@ fail with `Vite manifest not found`.
   note refunds using proportional discounted line totals while excluding tip. The POS discount
   editor/PaymentModal tip/receipt math has no unit harness; keep `tsc` + build green and update the
   manual E2E when changing it.
-- Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
+- Offline hardening (4C: retries/backoff, queue modal, persistent storage, SW update banner,
+  preclaimed numbering ranges) has no Vitest harness; keep `tsc` + build green and update the
+  manual Playwright POS spec when changing it. `PosShellTest` still covers shell/manifest/SW route
+  headers. Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced
+  by CI.
 
 ## Architecture guardrails
 

@@ -11,7 +11,7 @@ test.use({
     },
 });
 
-test('empareja una terminal y registra una venta en efectivo con ticket', async ({ page }) => {
+test('empareja una terminal, vende, devuelve y sincroniza una venta offline', async ({ page }) => {
     await page.goto('/pos');
 
     await expect(page.getByTestId('pos-pairing-input')).toBeVisible();
@@ -71,4 +71,29 @@ test('empareja una terminal y registra una venta en efectivo con ticket', async 
     await page.getByTestId('pos-return-submit').click();
     await expect(page.getByTestId('pos-return-done')).toBeVisible();
     await page.getByTestId('pos-return-done').click();
+
+    // Red intermitente: vender sin conexión, ver la venta en cola y sincronizarla al volver.
+    await page.context().setOffline(true);
+    await expect(page.getByText('Sin conexión')).toBeVisible();
+
+    await product.click();
+    await expect(page.getByTestId('pos-pay-open')).toBeEnabled();
+    await page.getByTestId('pos-pay-open').click();
+    await page.getByTestId('pos-received-input').fill('500');
+    await page.getByTestId('pos-payment-submit').click();
+
+    await expect(page.getByRole('heading', { name: /En cola de env.o/i })).toBeVisible();
+    const queuedReceipt = page.getByTestId('pos-receipt');
+    await expect(queuedReceipt).toContainText(/PENDIENTE DE ENV.O/i);
+    await page.getByTestId('pos-receipt-close').click();
+
+    await expect(page.getByTestId('pos-queue-open')).toContainText('1');
+    await page.getByTestId('pos-queue-open').click();
+    await expect(page.getByRole('heading', { name: 'Cola y sincronización' })).toBeVisible();
+    await expect(page.getByText('Pendientes de envío (1)')).toBeVisible();
+
+    await page.context().setOffline(false);
+    await expect(page.getByText('Todo sincronizado.')).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('pos-queue-close').click();
+    await expect(page.getByTestId('pos-queue-open')).not.toContainText('1');
 });

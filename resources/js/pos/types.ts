@@ -280,7 +280,8 @@ export interface PosReceipt {
     cash_session_uuid?: string | null;
     cashier_uuid?: string | null;
     cashier_name?: string | null;
-    status: 'queued' | 'accepted' | 'needs_review';
+    status: 'queued' | 'accepted' | 'needs_review' | 'rejected';
+    rejection_errors?: string[];
     subtotal: string;
     discount_total?: string;
     tax_total: string;
@@ -401,6 +402,9 @@ export interface PosSyncStatus {
     status: 'idle' | 'syncing' | 'error';
     message?: string;
     lastSyncAt?: string | null;
+    retrying?: boolean;
+    nextRetryAt?: number | null;
+    retryAttempt?: number;
 }
 
 export interface PosTombstone {

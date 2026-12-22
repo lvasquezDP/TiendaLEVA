@@ -1,14 +1,15 @@
 # Contrato de sincronización POS — v1
 
-> Estado: **Tandas 2A-2C, 2D, 3A-3D, 3F, 3G, 4A y 4B implementadas** (UUIDs, tombstones,
+> Estado: **Tandas 2A-2C, 2D, 3A-3D, 3F, 3G, 4A, 4B y 4C implementadas** (UUIDs, tombstones,
 > emparejamiento/autenticación de terminales, `GET /api/pos/sync/pull` incremental —incluidos
 > cajeros/PIN—, `POST /api/pos/sync/push` idempotente de ventas con descuentos por línea, propina,
 > stock vía `StockManager`, rangos de numeración por terminal con
 > `POST /api/pos/sync/numbering/claim`, sesiones de caja con `POST /api/pos/sync/cash-sessions`,
-> atribución de cajero en ventas/cajas y devoluciones/notas de crédito con
-> `POST /api/pos/sync/returns`). La PWA POS en `/pos` (caja offline, cajero/PIN, devoluciones,
-> descuentos y propina) y el backoffice de ventas/cajas/equipo/devoluciones ya existen; el
-> endurecimiento offline y los movimientos manuales de efectivo quedan para tandas posteriores.
+> atribución de cajero en ventas/cajas, devoluciones/notas de crédito con
+> `POST /api/pos/sync/returns` y endurecimiento offline de la terminal). La PWA POS en `/pos`
+> (caja offline, cajero/PIN, devoluciones, descuentos, propina y cola/reintentos offline) y el
+> backoffice de ventas/cajas/equipo/devoluciones ya existen; los movimientos manuales de efectivo
+> quedan para tandas posteriores.
 
 ## 1. Principios
 
@@ -634,6 +635,35 @@ Reglas:
   `rejected`) para calcular cantidades ya devueltas y el efectivo esperado de la caja. El backoffice
   expone `/app/credit-notes` y el formulario de devolución en `/app/sales/{sale}`.
 
+### 5.6 Operación offline y sincronización de la terminal (implementado en Tanda 4C)
+
+No agrega endpoints nuevos; endurece el comportamiento del cliente `/pos` sobre el mismo contrato:
+
+- **Cola y orden:** `outbox` (ventas), `cash_events` (caja) y `return_outbox` (devoluciones) se
+  ordenan por `seq` y se vacían con un solo proceso activo a la vez. Ventas se envían en lotes de
+  hasta 200; cualquier fallo de red/5xx deja lo no procesado en Dexie para reintentar por UUID
+  (idempotencia del servidor) sin duplicar ventas, eventos de caja ni notas de crédito.
+- **Reintentos en segundo plano:** al fallar la sincronización o el vaciado, o si queda cola
+  pendiente, la terminal reintenta automáticamente con backoff exponencial de 5 s a 60 s (intento
+  1, 2, 3...); al volver `online` reintenta de inmediato, al tener éxito reinicia el contador y
+  `QueueModal` muestra cuenta regresiva, pendientes, ventas rechazadas con errores, ventas
+  `needs_review` y el estado del almacenamiento local.
+- **Fallos después de encolar:** si una venta o devolución ya se guardó localmente y el vaciado
+  falla por red/5xx, el POS muestra el ticket/devolución como pendiente y limpia el carrito o
+  formulario para evitar cobros o devoluciones duplicadas. Una venta rechazada por el servidor
+  (`status: rejected`) se guarda como recibo local `rejected` con `rejection_errors` y se descarta
+  manualmente desde la cola (o por retención).
+- **Folios offline:** al sincronizar (`pair`/`me`/`sync`) el POS pre-reclama un rango con
+  `POST /api/pos/sync/numbering/claim` y lo guarda en `meta.numbering_state`, de modo que vender sin
+  red no requiere llamar al servidor. Si el rango se agota sin conexión, el cobro se bloquea con un
+  mensaje claro hasta sincronizar; desemparejar limpia el rango local.
+- **Almacenamiento y actualización:** al iniciar la sesión se solicita
+  `navigator.storage.persist()` (el resultado se muestra en la cola y se puede reintentar) y se
+  limpian recibos locales con más de 30 días. El service worker precachea el shell `/pos`, manifest,
+  icono y los assets versionados de `/build/` referenciados por el HTML; las nuevas versiones quedan
+  en espera y solo se activan cuando el usuario pulsa **Actualizar ahora** (`pos-update-available` /
+  `pos-apply-update`), sin recargar en la primera instalación.
+
 ## 6. Seguridad y operación
 
 - Los códigos y tokens se almacenan como HMAC-SHA256 con `app.key`; no se guardan en claro.
@@ -643,7 +673,8 @@ Reglas:
   internos ni información de otras tiendas.
 - Los endpoints `tenant.required` y `pos.device` son obligatorios en toda ruta POS.
 - Las ventas no se pueden modificar por la API de push; el reintento con el mismo UUID es
-  idempotente. Cancelaciones, devoluciones y notas de crédito se definirán en fases posteriores.
+  idempotente. Las devoluciones/notas de crédito se crean solo con `POST /api/pos/sync/returns`
+  (sección 5.5); las cancelaciones de venta siguen pendientes.
 - El arqueo de caja es responsabilidad de la terminal: la sesión se abre/cierra offline y el
   servidor recalcula el esperado al cerrar; la diferencia no modifica stock ni ventas por sí sola.
 - El PIN POS se guarda en BD como hash SHA-256 con sal aleatoria por membresía y se descarga en el
