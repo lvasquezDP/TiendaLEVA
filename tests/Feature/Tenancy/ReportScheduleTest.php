@@ -247,6 +247,28 @@ class ReportScheduleTest extends TestCase
         $this->assertSame('Ajeno', $otherSchedule->fresh()->name);
     }
 
+    public function test_custom_schedule_requires_at_least_one_section_with_spanish_message(): void
+    {
+        $this->post(route('tenant.reports.schedule.store'), [
+            'name' => 'Personalizado vacío',
+            'enabled' => true,
+            'frequency' => 'monthly',
+            'day_of_month' => 1,
+            'send_time' => '08:00',
+            'include_owners' => true,
+            'recipients' => [],
+            'content_mode' => 'custom',
+            'sections' => [],
+            'formats' => ['csv', 'xls'],
+        ])->assertSessionHasErrors('sections');
+
+        $this->assertSame(
+            'Selecciona al menos una sección para el reporte personalizado.',
+            session('errors')->first('sections'),
+        );
+        $this->assertSame(0, ReportSchedule::query()->count());
+    }
+
     public function test_test_send_resolves_recipients_and_attaches_selected_formats(): void
     {
         Mail::fake();

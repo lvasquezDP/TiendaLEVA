@@ -632,9 +632,12 @@ con IA y escalamiento humano hechos).**
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 241 tests / 4150 assertions en la suite PHP al cierre de esta actualización (incluye
-      `BillingCheckoutTest`, `BillingWebhookTest`, `BillingLifecycleTest`, `PlanLimitsTest` y
-      `PlanManagementTest` con `Http::fake`); Playwright E2E del POS es manual (no CI).
+- [~] Tests: 242 tests / 4154 assertions en la suite PHP al cierre de esta actualización (incluye
+      `BillingCheckoutTest`, `BillingWebhookTest`, `BillingLifecycleTest`, `PlanLimitsTest`,
+      `PlanManagementTest` con `Http::fake`, y `ReportScheduleTest` con el mensaje exacto de
+      secciones personalizadas); Playwright E2E del POS es manual (no CI). El spec
+      `report-schedules.spec.ts` se validó manualmente y pasa completo (incidencia #5 corregida
+      con `lang/es/validation.php`).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
       middleware `tenant.can`, props compartidos y `/app/team` con PIN POS (Tandas 3E/4B).

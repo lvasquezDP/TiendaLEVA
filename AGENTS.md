@@ -548,9 +548,9 @@ fail with `Vite manifest not found`.
   empty state, frequency-dependent fields, recipient chip validation/removal, required name and
   recipient rules, creating monthly custom schedules with branch/sections/formats, editing
   frequency/recipients/branch/content/formats, test-send confirmation/queue run history,
-  delete confirmation, and cashier/warehouse 403; the custom-sections validation test fails
-  intentionally and is tracked in `docs/e2e-known-issues.md` (#5: `validation.required` raw key
-  missing `sections.required` message/translations). The POS spec
+  delete confirmation, and cashier/warehouse 403; the custom-sections validation test now
+  passes (fixed known issue #5: `SaveReportScheduleRequest` provides the `sections.required`
+  message and `lang/es/validation.php` exists). The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks

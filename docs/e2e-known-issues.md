@@ -13,7 +13,7 @@ descripción clara del flujo y se documenta aquí para atacarlo en un cambio apa
 
 ## Incidencias registradas
 
-Las incidencias 1 a 4 ya están corregidas; se conservan como referencia del flujo y su cobertura E2E.
+Las incidencias 1 a 5 ya están corregidas; se conservan como referencia del flujo y su cobertura E2E.
 
 ### 1. Mensajes de autenticación muestran claves crudas de traducción
 
@@ -53,4 +53,4 @@ Las incidencias 1 a 4 ya están corregidas; se conservan como referencia del flu
 - **Comportamiento esperado:** al elegir “Personalizado” sin marcar secciones y guardar, se muestra el mensaje `Selecciona al menos una sección para el reporte personalizado.`
 - **Comportamiento actual:** el formulario muestra literalmente `validation.required`. `SaveReportScheduleRequest` define `sections.required_if` y `sections.min`, pero al enviar `sections: []` con `content_mode=custom` la regla `required` falla y no hay mensaje `sections.required` ni archivos de traducción de validación en `lang/`, por lo que se renderiza la clave cruda (misma causa de fondo que la incidencia #1).
 - **Test afectado:** `valida que el reporte personalizado requiera al menos una sección` (se deja fallando intencionalmente).
-- **Estado:** abierto.
+- **Estado:** corregido (`SaveReportScheduleRequest` ahora define `sections.required` con el mensaje exacto en español y se añadió `lang/es/validation.php` con los mensajes predeterminados para evitar claves crudas de validación).
