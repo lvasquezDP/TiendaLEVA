@@ -750,17 +750,18 @@ npx playwright test tests/e2e/specs/workspace.spec.ts
 npx playwright test tests/e2e/specs/categories.spec.ts
 npx playwright test tests/e2e/specs/taxes.spec.ts
 npx playwright test tests/e2e/specs/products.spec.ts
+npx playwright test tests/e2e/specs/products-import.spec.ts
 ```
 
 Specs actuales: `auth`, `central`, `account`, `settings`, `workspace`, `locations`, `categories`,
-`taxes`, `products` y `pos-sale` (se irán sumando por tanda).
+`taxes`, `products`, `products-import` y `pos-sale` (se irán sumando por tanda).
 
 `prepare.php` refresca el trial, el stock base, los PIN POS y los códigos de emparejamiento; vuelve a
 ejecutarlo antes de cada corrida completa (el token de recuperación de contraseña es de un solo uso).
 Playwright inicia sesión una vez por rol (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`)
 más `settings` (dueño de `e2e-settings`), `locations` (dueño de `e2e-locations`), `catalog`
-(dueño de `e2e-catalog`) y `products` (dueño de `e2e-products`), y guarda las sesiones en
-`tests/e2e/.auth/`. El estado (`tests/e2e/.state.json`), las sesiones y los
+(dueño de `e2e-catalog`), `products` (dueño de `e2e-products`) e `import` (dueño de `e2e-import`),
+y guarda las sesiones en `tests/e2e/.auth/`. El estado (`tests/e2e/.state.json`), las sesiones y los
 resultados (`test-results/`) están ignorados por git. Las pruebas de workspace/POS envían el header
 `X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS de subdominios. Las pruebas que
 descubren un bug se dejan fallando y se documentan en `docs/e2e-known-issues.md`. Playwright aún no

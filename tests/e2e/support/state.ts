@@ -86,6 +86,20 @@ export interface E2eState {
     productsTaxName: string;
     productsWarehouseId: number;
     productsWarehouseName: string;
+    importUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    importTenantId: number;
+    importTenantSlug: string;
+    importTenantName: string;
+    importCategoryId: number;
+    importCategoryName: string;
+    importTaxId: number;
+    importTaxName: string;
+    importWarehouseId: number;
+    importWarehouseName: string;
 }
 
 function readStateText(file: string): string {

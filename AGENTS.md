@@ -376,16 +376,18 @@ fail with `Vite manifest not found`.
   app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`; main workflow is `composer dev`, Docker
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
-  `locations`, `catalog` and `products`, and stores `storageState` in `tests/e2e/.auth/`
-  (gitignored). `prepare.php` sets up the `pos-e2e` tenant, users/PINs (owner/cashier PIN `1234`),
-  base branch/warehouses, catalog, a low-stock product, POS device code, a one-use password reset
-  token, a separate `e2e-settings` tenant + owner for account/settings specs, an `e2e-locations`
-  tenant + owner (baseline branch/warehouse default reset each run) for location CRUD specs, an
-  `e2e-catalog` tenant + owner with categories/taxes cleared each run for catalog base specs, and
-  an `e2e-products` tenant + owner (products cleared each run, baseline category/tax/warehouse) for
-  product/import specs. Workspace/locations/catalog/products/POS specs send `X-Tenant` as a
-  local/testing shortcut and block service workers; auth/central/account/central-settings specs do
-  not send `X-Tenant`. The POS spec
+  `locations`, `catalog`, `products` and `import`, and stores `storageState` in
+  `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e` tenant, users/PINs
+  (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock product, POS device
+  code, a one-use password reset token, a separate `e2e-settings` tenant + owner for
+  account/settings specs, an `e2e-locations` tenant + owner (baseline branch/warehouse default
+  reset each run) for location CRUD specs, an `e2e-catalog` tenant + owner with categories/taxes
+  cleared each run for catalog base specs, an `e2e-products` tenant + owner (products cleared each
+  run, baseline category/tax/warehouse) for product specs, and an `e2e-import` tenant + owner
+  (products cleared each run, baseline category/tax/warehouse) for CSV import specs.
+  Workspace/locations/catalog/products/import/POS specs send `X-Tenant` as a local/testing
+  shortcut and block service workers; auth/central/account/central-settings specs do not send
+  `X-Tenant`. The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks

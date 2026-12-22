@@ -282,6 +282,51 @@ $productsTax = $productsTenant->taxes()->updateOrCreate(
 $productsWarehouse = $productsTenant->warehouses()->where('is_default', true)->first()
     ?? $productsTenant->warehouses()->orderBy('id')->firstOrFail();
 
+$importUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-import@tiendaleva.test'],
+    [
+        'name' => 'Usuario Importación E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$importTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-import'],
+    [
+        'name' => 'Tienda Importación E2E',
+        'domain' => 'e2e-import.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($importTenant);
+app(SubscriptionManager::class)->startTrial($importTenant, $plan);
+
+$importTenant->memberships()->updateOrCreate(
+    ['user_id' => $importUser->id],
+    ['role' => 'owner'],
+);
+
+$importTenant->products()->get()->each->delete();
+
+$importCategory = $importTenant->categories()->updateOrCreate(
+    ['name' => 'Bebidas Import E2E'],
+    ['is_active' => true],
+);
+
+$importTax = $importTenant->taxes()->updateOrCreate(
+    ['name' => 'IVA Import E2E'],
+    ['rate' => 16, 'is_included' => false, 'is_active' => true],
+);
+
+$importWarehouse = $importTenant->warehouses()->where('is_default', true)->first()
+    ?? $importTenant->warehouses()->orderBy('id')->firstOrFail();
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -470,4 +515,18 @@ echo json_encode([
     'productsTaxName' => $productsTax->name,
     'productsWarehouseId' => $productsWarehouse->id,
     'productsWarehouseName' => $productsWarehouse->name,
+    'importUser' => [
+        'email' => $importUser->email,
+        'name' => $importUser->name,
+        'password' => $password,
+    ],
+    'importTenantId' => $importTenant->id,
+    'importTenantSlug' => $importTenant->slug,
+    'importTenantName' => $importTenant->name,
+    'importCategoryId' => $importCategory->id,
+    'importCategoryName' => $importCategory->name,
+    'importTaxId' => $importTax->id,
+    'importTaxName' => $importTax->name,
+    'importWarehouseId' => $importWarehouse->id,
+    'importWarehouseName' => $importWarehouse->name,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;
