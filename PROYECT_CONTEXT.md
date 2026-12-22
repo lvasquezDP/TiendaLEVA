@@ -36,10 +36,11 @@ atribución en el POS (Tanda 4B), las devoluciones/notas de crédito con backoff
 (Tanda 4C: rangos pre-reclamados, reintentos con backoff, storage persistente, cola/mantenimiento,
 actualización controlada, pantalla completa y prueba Playwright de red intermitente) y los reportes
 básicos (Tanda 5A: ventas, utilidad, productos, cajeros, cajas y métodos de pago en `/app/reports`)
-y los movimientos manuales de efectivo (retiros/depósitos/ajustes desde el POS con
-`POST /api/pos/sync/cash-movements`, auditoría y efecto en caja) también están hechos; faltan
-reportes avanzados/exportaciones, validación con documentos reales/credenciales externas; chat y
-producción siguen pendientes.
+los movimientos manuales de efectivo (retiros/depósitos/ajustes desde el POS con
+`POST /api/pos/sync/cash-movements`, auditoría y efecto en caja) y los reportes avanzados
+(inventario valorizado/rotación estimada, compras/proveedores con CxP estimada y exportación CSV)
+también están hechos; faltan pagos/conciliación a proveedores, reportes programados/Excel,
+validación con documentos reales/credenciales externas; chat y producción siguen pendientes.
 
 ---
 
@@ -383,15 +384,16 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       notas de crédito; devoluciones aplican descuento proporcional por cantidad.
 - [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
       descuentos por línea y propina, caja offline, cajero/PIN y devoluciones; backoffice de
-      ventas/cajas/devoluciones/equipo, endurecimiento offline (4C), reportes básicos (5A) y
-      movimientos manuales de efectivo hechos; faltan impresión silenciosa y reportes avanzados.
+      ventas/cajas/devoluciones/equipo, endurecimiento offline (4C), reportes básicos/avanzados
+      con CSV y movimientos manuales de efectivo hechos; faltan impresión silenciosa, reportes
+      programados y pagos a proveedores.
 
 ## Fase 3 — POS online
 
 **Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera, caja offline con
 movimientos manuales, cajero/PIN con atribución, devoluciones, descuentos por línea, propina y
-endurecimiento offline; roles, permisos, equipo del backoffice y reportes básicos por cajero
-hechos; faltan reportes avanzados e impresión silenciosa).**
+endurecimiento offline; roles, permisos, equipo del backoffice, reportes básicos/avanzados con
+exportación CSV por cajero e impresión silenciosa pendiente).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
@@ -423,9 +425,10 @@ hechos; faltan reportes avanzados e impresión silenciosa).**
       `/app/team` (`TeamController` + `TeamManager`) para agregar miembros nuevos o existentes,
       cambiar roles y eliminar; solo dueños administran dueños, nadie se edita/elimina a sí mismo y
       siempre queda al menos un dueño. Configuración sigue restringida a dueño/admin.
-- [~] Turnos/ventas por cajero: cajero/PIN con desbloqueo/bloqueo en el POS, atribución de ventas y
-      cajero de apertura/cierre en cajas hechos (4B); reporte de ventas por cajero en
-      `/app/reports` hecho (5A); exportación/descarga pendiente en reportes avanzados.
+- [x] Turnos/ventas por cajero: cajero/PIN con desbloqueo/bloqueo en el POS, atribución de ventas
+      y cajero de apertura/cierre en cajas hechos (4B); reporte de ventas por cajero y su
+      exportación CSV en `/app/reports` hechos (5A/5B); queda pendiente conciliación de pagos a
+      proveedores y reportes programados.
 - [x] Descuento de stock transaccional y control de sobreventa (en el push: sobreventa permitida
       con stock negativo y `needs_review`).
 - [~] Pruebas Playwright del flujo de venta: emparejamiento + venta en efectivo + ticket +
@@ -486,7 +489,8 @@ hechos; faltan reportes avanzados e impresión silenciosa).**
 
 ## Fase 5 — Reportes, empleados, chat y configuración avanzada
 
-**Estado: parcial (configuración inicial y reportes básicos 5A hechos).**
+**Estado: parcial (configuración inicial, reportes básicos 5A y reportes avanzados/CSV 5B
+hechos).**
 
 - [x] Configuración inicial: nombre, moneda, zona horaria y pie de ticket.
 - [x] Tanda 5A: reportes básicos en `/app/reports` (`ReportController` + `ReportService`, permiso
@@ -494,9 +498,16 @@ hechos; faltan reportes avanzados e impresión silenciosa).**
       ventas brutas/netas, descuentos, impuestos, propinas, devoluciones, costo de ventas y utilidad
       bruta con snapshot `sale_items.unit_cost`; cobros/reembolsos por método; ventas por día; top
       productos con devoluciones y utilidad; ventas por cajero; cierres de caja con esperado en
-      vivo para sesiones abiertas y diferencias. Sin exportaciones aún.
-- [ ] Inventario valorizado, rotación, compras y cuentas por pagar.
-- [ ] Exportaciones Excel/CSV y reportes programados.
+      vivo para sesiones abiertas y diferencias.
+- [x] Tanda 5B (reportes avanzados): inventario valorizado actual (stock × costo), stock bajo,
+      rotación estimada (costo neto vendido / valor actual del inventario), compras del periodo
+      separadas por estado y agrupadas por proveedor, cuentas por pagar estimadas (compras
+      recibidas; sin registro de pagos a proveedores) y exportación CSV UTF-8 con BOM de resumen,
+      ventas diarias, métodos de pago, productos, cajeros, cajas, inventario, compras y
+      proveedores en `GET /app/reports/export/{section}`.
+- [~] Inventario valorizado/rotación y compras/CxP: referencia hecha; falta control real de pagos
+      a proveedores y snapshots históricos de inventario para rotación promedio real.
+- [~] Exportaciones: CSV hechas; faltan Excel y reportes programados por correo/scheduler.
 - [ ] Gestión de empleados y roles con permisos por módulo.
 - [ ] Chat en tiempo real tienda ↔ plataforma (Reverb ya está configurado).
 - [ ] Bandeja de soporte, adjuntos, no leídos y presencia.
@@ -538,12 +549,13 @@ hechos; faltan reportes avanzados e impresión silenciosa).**
 - [~] POS online y offline: venta, caja, devoluciones, descuentos, propina, cajero/PIN y
       reintentos/storage/cola offline operativos en `/pos`; faltan impresión silenciosa, hardware
       real y bloqueo kiosco del sistema operativo.
-- [~] Reportes: básicos 5A (ventas, utilidad, productos, cajeros, cajas) hechos; faltan
-      inventario valorizado/rotación, compras/CxP, exportaciones/programados. Chat pendiente.
+- [~] Reportes: básicos 5A (ventas, utilidad, productos, cajeros, cajas), avanzados 5B
+      (inventario valorizado/rotación estimada, compras/proveedores y CxP estimada) y exportación
+      CSV hechos; faltan pagos reales a proveedores, Excel y reportes programados. Chat pendiente.
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 197 tests / 2920 assertions en la suite PHP al cierre de esta actualización; Playwright
+- [~] Tests: 200 tests / 3136 assertions en la suite PHP al cierre de esta actualización; Playwright
       E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
@@ -652,8 +664,14 @@ hechos; faltan reportes avanzados e impresión silenciosa).**
     de solo lectura y respetan tenant, sucursal y rango de fechas en zona horaria del tenant. La
     utilidad usa el snapshot `sale_items.unit_cost` (copiado de `products.cost` al sincronizar la
     venta) y el costo de devoluciones se calcula con la cantidad devuelta por el costo de la línea
-    original; las propinas nunca forman parte de ventas netas ni utilidad. Si se agregan campos de
-    costo o descuentos nuevos, actualizar `ReportService`, `TenantReportsTest` y estos invariantes.
+    original; las propinas nunca forman parte de ventas netas ni utilidad. Inventario valorizado
+    usa stock actual × costo y rotación = costo neto vendido / valor actual (aproximación sin
+    snapshots históricos); compras agrupa por proveedor y CxP es estimada con compras recibidas
+    porque no hay pagos a proveedores. `ReportCsvExporter` sirve CSV UTF-8 con BOM por sección
+    (`GET /app/reports/export/{section}`, mismos filtros/permiso) y neutraliza fórmulas en texto.
+    Si se agregan campos de costo, descuentos o secciones nuevas, actualizar `ReportService`,
+    `ReportCsvExporter`, la página de reportes, `TenantReportsTest`, `TenantAdvancedReportsTest` y
+    estos invariantes.
 
 ---
 
@@ -673,9 +691,10 @@ hechos; faltan reportes avanzados e impresión silenciosa).**
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
   caja por terminal con backoffice/sync (3D), caja offline en el POS (4A), roles/equipo del
   backoffice (3E), cajero/PIN con atribución (4B), devoluciones/notas de crédito (3F),
-  descuentos/propina (3G), endurecimiento offline (4C), reportes básicos (5A) y movimientos
-  manuales de efectivo listos; faltan cancelaciones, reportes avanzados/exportaciones, definir
-  hardware (PC/tablet) e impresión silenciosa/bloqueo kiosco del sistema operativo.
+  descuentos/propina (3G), endurecimiento offline (4C), reportes básicos/avanzados con CSV
+  (5A/5B) y movimientos manuales de efectivo listos; faltan cancelaciones, pagos/conciliación a
+  proveedores, reportes programados/Excel, definir hardware (PC/tablet) e impresión
+  silenciosa/bloqueo kiosco del sistema operativo.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
@@ -704,8 +723,8 @@ hechos; faltan reportes avanzados e impresión silenciosa).**
 
 ## 9. Próximo paso recomendado
 
-1. Reportes avanzados (inventario valorizado/rotación, compras/CxP, exportaciones CSV/Excel y
-   programados) y validación en hardware real/impresión silenciosa del POS.
+1. Pagos/conciliación a proveedores para CxP real, reportes programados/Excel y validación en
+   hardware real/impresión silenciosa del POS.
 2. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
    de Fase 1 (pasarela, suscripción recurrente, webhooks idempotentes).
 3. Chat/soporte en tiempo real (Reverb) y endurecimiento de producción (backups, monitoreo,

@@ -10,8 +10,8 @@ tiene un panel propio para administrar tiendas, suscripciones y métricas.
 **Fase 0 completada; Fase 1 con facturación manual (falta cobro automático); Fase 2 en curso
 (catálogo, inventario, compras, facturas de proveedor y backend de sincronización POS); Fases 3/4
 del POS operativas (ventas, caja, cajeros/PIN, devoluciones, descuentos/propina y endurecimiento
-offline de la Tanda 4C); reportes básicos de la Tanda 5A y movimientos manuales de efectivo
-hechos, con reportes avanzados/exportaciones pendientes.**
+offline de la Tanda 4C); reportes básicos/avanzados con exportación CSV y movimientos manuales de
+efectivo hechos, con pagos a proveedores/reportes programados pendientes.**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,
@@ -83,6 +83,11 @@ hechos, con reportes avanzados/exportaciones pendientes.**
   productos con cantidad devuelta y utilidad, ventas por cajero y cierres de caja con diferencias.
   La utilidad usa el costo del producto capturado como snapshot (`sale_items.unit_cost`) al
   sincronizar cada venta.
+- Reportes avanzados y CSV: `/app/reports` agrega inventario valorizado (stock actual × costo,
+  stock bajo y rotación estimada del periodo), compras del periodo por proveedor con cuentas por
+  pagar estimadas (compras recibidas, sin control de pagos a proveedores aún) y exportación CSV
+  (UTF-8 con BOM) de resumen, ventas por día, métodos de pago, productos, cajeros, cajas,
+  inventario, compras y proveedores respetando filtros de fecha/sucursal.
 - Movimientos manuales de efectivo: desde `/pos` se registran retiros, depósitos y ajustes con
   motivo obligatorio, cajero y fecha; se encolan offline en Dexie (`cash_movements`), se envían por
   `POST /api/pos/sync/cash-movements` (idempotente por UUID) y actualizan el esperado de la caja
@@ -498,8 +503,8 @@ La base técnica para el POS offline quedó documentada en
   limpieza de recibos locales de más de 30 días y el descarte de rechazados. También hay un botón
   de pantalla completa como base de modo kiosco; el bloqueo dedicado del sistema operativo queda
   fuera de la app.
-- **Pendiente para Fases 3/4/5**: reportes avanzados (inventario valorizado/rotación,
-  compras/cuentas por pagar, exportaciones y reportes programados), validación en hardware real e
+- **Pendiente para Fases 3/4/5**: pagos/conciliación a proveedores (hoy las cuentas por pagar son
+  estimadas con compras recibidas), reportes programados/Excel, validación en hardware real e
   impresión silenciosa. El backend de sincronización, el contrato v1, las ventas/cajas/
   devoluciones en `/app`, el equipo/PIN en `/app/team` y el POS `/pos` están documentados en
   `docs/sync-contract.md`.
@@ -532,9 +537,22 @@ La base técnica para el POS offline quedó documentada en
   diferencia total y cuántas tienen diferencia.
 - **Cobros por método:** cobros de `sale_payments` y reembolsos de `credit_notes.refund_method`
   agrupados por método (`Efectivo`, `Tarjeta`, `Transferencia` y otros métodos presentes), con neto.
-- **Pendiente de reportes:** exportaciones CSV/Excel, reportes programados, inventario
-  valorizado/rotación, compras y cuentas por pagar. Los reportes son de solo lectura: no modifican
-  ventas, stock ni cajas.
+- **Inventario valorizado y rotación estimada:** stock actual por producto (sumando almacenes de
+  la sucursal filtrada) × `products.cost`, total de unidades/valor, alertas de stock bajo por
+  almacén (`min_quantity > 0 && quantity <= min_quantity`) y rotación estimada = costo neto de
+  ventas del periodo / valor actual del inventario. Es una referencia: no hay snapshots históricos
+  de inventario para un promedio real.
+- **Compras y cuentas por pagar estimadas:** compras por fecha de compra dentro del rango y
+  sucursal (almacén), separando recibidas, borradores y canceladas; resumen por estado, totales y
+  agrupación por proveedor. `Cuentas por pagar estimadas` = total de compras recibidas del periodo
+  porque todavía no existe registro de pagos a proveedores; no debe interpretarse como saldo real
+  conciliado.
+- **Exportaciones CSV:** `GET /app/reports/export/{section}` (mismo permiso `reports.view` y
+  filtros) descarga secciones `summary`, `daily_sales`, `payment_methods`, `products`, `cashiers`,
+  `cash_sessions`, `inventory`, `purchases` y `suppliers` en CSV UTF-8 con BOM, comillas y escape
+  de fórmulas en celdas de texto. Se descargan desde la tarjeta **Exportar CSV** de la página.
+- **Pendiente de reportes:** reportes programados por correo, exportación Excel y conciliación real
+  de pagos a proveedores. Los reportes son de solo lectura: no modifican ventas, stock ni cajas.
 
 ## Catálogo
 
@@ -650,7 +668,7 @@ app/
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
   Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager, PosCashierResolver, PosDiscountPolicy
-  Services/Reports/         ReportService (ventas, utilidad, productos, cajeros, cajas, métodos de pago)
+  Services/Reports/         ReportService (ventas, utilidad, productos, cajeros, cajas, métodos de pago, inventario, compras) y ReportCsvExporter
   Services/Sales/           CreditNoteManager
   Services/Purchasing/      PurchaseManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
@@ -757,7 +775,7 @@ se ejecuta en CI.
 | 2 | En curso: workspace, sucursales/almacenes, catálogo (con importación CSV), inventario, compras (edición en borrador y deduplicación), lectura de facturas de proveedor (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A-1C) y sincronización POS 2A-2C; faltan catálogo maestro/variantes, validación real de facturas con credenciales y cierre de pendientes de Fases 3/4 |
 | 3 | POS online: carrito, pagos, tickets y ventas en espera hechos en `/pos`; faltan caja, devoluciones, descuentos con permiso, propina, roles/cajero y pruebas E2E en CI |
 | 4 | POS offline: PWA, IndexedDB, outbox/colas sin red, reintentos, storage persistente, actualización controlada, pantalla completa y prueba Playwright de red intermitente hechos; faltan hardware real, impresión silenciosa y bloqueo kiosco del sistema operativo |
-| 5 | Reportes básicos (ventas, utilidad, productos, cajeros, cajas), configuración inicial y permisos hechos; faltan inventario valorizado/rotación, compras/CxP, exportaciones/programados y chat |
+| 5 | Reportes básicos/avanzados (ventas, utilidad, productos, cajeros, cajas, inventario valorizado/rotación estimada, compras/proveedores con CxP estimada y CSV), configuración inicial y permisos hechos; faltan pagos a proveedores, reportes programados/Excel y chat/soporte |
 | 6 | Endurecimiento, respaldos, monitoreo, migración del sistema anterior y beta |
 
 ## POS offline (decisión de arquitectura)

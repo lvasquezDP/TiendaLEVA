@@ -7,7 +7,7 @@ import TenantLayout from '@/layouts/tenant-layout';
 import { cashSessionStatusVariant } from '@/lib/sales';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { BarChart3, Search } from 'lucide-react';
+import { BarChart3, Download, Search } from 'lucide-react';
 import { FormEventHandler, useState } from 'react';
 
 interface ReportSummary {
@@ -101,6 +101,80 @@ interface CashSessionRow {
     difference: string | null;
 }
 
+interface InventorySummary {
+    products_count: number;
+    total_units: string;
+    total_value: string;
+    low_stock_count: number;
+    cogs_net: string;
+    rotation: string;
+}
+
+interface InventoryRow {
+    product_uuid: string;
+    product_name: string;
+    sku: string | null;
+    quantity: string;
+    unit_cost: string;
+    value: string;
+    warehouses_count: number;
+    low_stock_count: number;
+}
+
+interface InventoryReport {
+    summary: InventorySummary;
+    rows: InventoryRow[];
+}
+
+interface PurchaseSummary {
+    purchases_count: number;
+    received_count: number;
+    draft_count: number;
+    canceled_count: number;
+    suppliers_count: number;
+    received_subtotal: string;
+    received_tax_total: string;
+    received_total: string;
+    draft_total: string;
+    canceled_total: string;
+    accounts_payable_total: string;
+}
+
+interface SupplierPurchaseRow {
+    supplier_id: number;
+    supplier_name: string;
+    purchases_count: number;
+    received_count: number;
+    draft_count: number;
+    canceled_count: number;
+    received_subtotal: string;
+    received_tax_total: string;
+    received_total: string;
+    draft_total: string;
+    canceled_total: string;
+    last_purchase_at: string;
+}
+
+interface PurchaseReportRow {
+    id: number;
+    document_number: string | null;
+    purchased_at: string;
+    received_at: string | null;
+    supplier: string;
+    warehouse: string;
+    status: string;
+    status_label: string;
+    subtotal: string;
+    tax_total: string;
+    total: string;
+}
+
+interface PurchasesReport {
+    summary: PurchaseSummary;
+    suppliers: SupplierPurchaseRow[];
+    rows: PurchaseReportRow[];
+}
+
 interface ReportData {
     summary: ReportSummary;
     daily_sales: DailySaleRow[];
@@ -114,6 +188,8 @@ interface ReportData {
         summary: CashSessionSummary;
         rows: CashSessionRow[];
     };
+    inventory: InventoryReport;
+    purchases: PurchasesReport;
 }
 
 interface BranchOption {
@@ -148,6 +224,18 @@ const breadcrumbs: BreadcrumbItem[] = [
         href: '/app/reports',
     },
 ];
+
+const exportSections = [
+    { key: 'summary', label: 'Resumen' },
+    { key: 'daily_sales', label: 'Ventas por día' },
+    { key: 'payment_methods', label: 'Métodos de pago' },
+    { key: 'products', label: 'Top productos' },
+    { key: 'cashiers', label: 'Cajeros' },
+    { key: 'cash_sessions', label: 'Cajas' },
+    { key: 'inventory', label: 'Inventario' },
+    { key: 'purchases', label: 'Compras' },
+    { key: 'suppliers', label: 'Proveedores' },
+] as const;
 
 const selectClassName =
     'border-input bg-background ring-offset-background focus-visible:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50';
@@ -203,6 +291,22 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
     const summary = report.summary;
     const cashSummary = report.cash_sessions.summary;
     const differenceTotal = Number(cashSummary.difference_total);
+    const inventorySummary = report.inventory.summary;
+    const purchaseSummary = report.purchases.summary;
+
+    const exportUrl = (section: string): string => {
+        const params: Record<string, string> = {
+            section,
+            from: filters.from,
+            to: filters.to,
+        };
+
+        if (filters.branch_id) {
+            params.branch_id = String(filters.branch_id);
+        }
+
+        return route('tenant.reports.export', params);
+    };
 
     return (
         <TenantLayout breadcrumbs={breadcrumbs}>
@@ -261,6 +365,25 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
                                 </Button>
                             )}
                         </form>
+                    </CardContent>
+                </Card>
+
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Exportar CSV</CardTitle>
+                        <CardDescription>Descarga cada sección con el rango de fechas y sucursal aplicados.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <div className="flex flex-wrap gap-2">
+                            {exportSections.map((section) => (
+                                <Button key={section.key} asChild variant="outline" size="sm">
+                                    <a href={exportUrl(section.key)} download>
+                                        <Download className="size-4" />
+                                        {section.label}
+                                    </a>
+                                </Button>
+                            ))}
+                        </div>
                     </CardContent>
                 </Card>
 
@@ -613,6 +736,177 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
                                                 </tr>
                                             );
                                         })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                <Card data-testid="report-inventory">
+                    <CardHeader>
+                        <CardTitle>Inventario valorizado</CardTitle>
+                        <CardDescription>
+                            {inventorySummary.products_count} productos · {formatQuantity(inventorySummary.total_units)} unidades ·{' '}
+                            {inventorySummary.low_stock_count} alertas de stock bajo · Valor {money.format(Number(inventorySummary.total_value))} ·
+                            Rotación estimada {Number(inventorySummary.rotation).toFixed(2)}x (costo neto vendido{' '}
+                            {money.format(Number(inventorySummary.cogs_net))} / inventario actual)
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        {report.inventory.rows.length === 0 ? (
+                            <div className="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
+                                No hay stock registrado para los filtros seleccionados.
+                            </div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full min-w-[920px] text-sm">
+                                    <thead>
+                                        <tr className="text-muted-foreground border-b text-left">
+                                            <th className="px-3 py-2 font-medium">Producto</th>
+                                            <th className="px-3 py-2 text-right font-medium">Cantidad</th>
+                                            <th className="px-3 py-2 text-right font-medium">Costo unitario</th>
+                                            <th className="px-3 py-2 text-right font-medium">Valor</th>
+                                            <th className="px-3 py-2 text-right font-medium">Almacenes</th>
+                                            <th className="px-3 py-2 text-right font-medium">Stock bajo</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {report.inventory.rows.map((row) => (
+                                            <tr key={row.product_uuid} className="border-b last:border-0">
+                                                <td className="px-3 py-2">
+                                                    <p className="font-medium">{row.product_name}</p>
+                                                    <p className="text-muted-foreground font-mono text-xs">{row.sku ?? '—'}</p>
+                                                </td>
+                                                <td className="px-3 py-2 text-right">{formatQuantity(row.quantity)}</td>
+                                                <td className="px-3 py-2 text-right">{money.format(Number(row.unit_cost))}</td>
+                                                <td className="px-3 py-2 text-right font-medium">{money.format(Number(row.value))}</td>
+                                                <td className="px-3 py-2 text-right">{row.warehouses_count}</td>
+                                                <td className="px-3 py-2 text-right">
+                                                    <Badge variant={row.low_stock_count > 0 ? 'destructive' : 'outline'}>
+                                                        {row.low_stock_count}
+                                                    </Badge>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                <Card data-testid="report-purchases">
+                    <CardHeader>
+                        <CardTitle>Compras del periodo</CardTitle>
+                        <CardDescription>
+                            {purchaseSummary.purchases_count} compras · {purchaseSummary.received_count} recibidas por{' '}
+                            {money.format(Number(purchaseSummary.received_total))} · {purchaseSummary.draft_count} borradores por{' '}
+                            {money.format(Number(purchaseSummary.draft_total))} · {purchaseSummary.canceled_count} canceladas por{' '}
+                            {money.format(Number(purchaseSummary.canceled_total))} · Cuentas por pagar estimadas (compras recibidas sin
+                            registro de pagos): {money.format(Number(purchaseSummary.accounts_payable_total))}
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        {report.purchases.rows.length === 0 ? (
+                            <div className="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
+                                No hay compras registradas en el periodo.
+                            </div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full min-w-[960px] text-sm">
+                                    <thead>
+                                        <tr className="text-muted-foreground border-b text-left">
+                                            <th className="px-3 py-2 font-medium">Fecha</th>
+                                            <th className="px-3 py-2 font-medium">Documento</th>
+                                            <th className="px-3 py-2 font-medium">Proveedor</th>
+                                            <th className="px-3 py-2 font-medium">Almacén</th>
+                                            <th className="px-3 py-2 font-medium">Estado</th>
+                                            <th className="px-3 py-2 text-right font-medium">Subtotal</th>
+                                            <th className="px-3 py-2 text-right font-medium">Impuestos</th>
+                                            <th className="px-3 py-2 text-right font-medium">Total</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {report.purchases.rows.map((purchase) => (
+                                            <tr key={purchase.id} className="border-b last:border-0">
+                                                <td className="px-3 py-2">{formatDay(purchase.purchased_at)}</td>
+                                                <td className="px-3 py-2">
+                                                    <Link
+                                                        href={route('tenant.purchases.show', purchase.id)}
+                                                        className="font-medium underline-offset-4 hover:underline"
+                                                    >
+                                                        {purchase.document_number ?? `Compra #${purchase.id}`}
+                                                    </Link>
+                                                </td>
+                                                <td className="px-3 py-2">{purchase.supplier}</td>
+                                                <td className="px-3 py-2">{purchase.warehouse}</td>
+                                                <td className="px-3 py-2">
+                                                    <Badge
+                                                        variant={
+                                                            purchase.status === 'received'
+                                                                ? 'default'
+                                                                : purchase.status === 'canceled'
+                                                                  ? 'destructive'
+                                                                  : 'secondary'
+                                                        }
+                                                    >
+                                                        {purchase.status_label}
+                                                    </Badge>
+                                                </td>
+                                                <td className="px-3 py-2 text-right">{money.format(Number(purchase.subtotal))}</td>
+                                                <td className="px-3 py-2 text-right">{money.format(Number(purchase.tax_total))}</td>
+                                                <td className="px-3 py-2 text-right font-medium">{money.format(Number(purchase.total))}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                <Card data-testid="report-supplier-purchases">
+                    <CardHeader>
+                        <CardTitle>Compras por proveedor</CardTitle>
+                        <CardDescription>
+                            Agrupado por proveedor en el periodo. Las cuentas por pagar son estimadas con las compras recibidas; el
+                            control de pagos a proveedores aún no existe.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        {report.purchases.suppliers.length === 0 ? (
+                            <div className="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
+                                No hay compras por proveedor en el periodo.
+                            </div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full min-w-[860px] text-sm">
+                                    <thead>
+                                        <tr className="text-muted-foreground border-b text-left">
+                                            <th className="px-3 py-2 font-medium">Proveedor</th>
+                                            <th className="px-3 py-2 text-right font-medium">Compras</th>
+                                            <th className="px-3 py-2 text-right font-medium">Recibidas</th>
+                                            <th className="px-3 py-2 text-right font-medium">Total recibido (CxP)</th>
+                                            <th className="px-3 py-2 text-right font-medium">Borradores</th>
+                                            <th className="px-3 py-2 text-right font-medium">Canceladas</th>
+                                            <th className="px-3 py-2 font-medium">Última compra</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {report.purchases.suppliers.map((supplier) => (
+                                            <tr key={supplier.supplier_id} className="border-b last:border-0">
+                                                <td className="px-3 py-2 font-medium">{supplier.supplier_name}</td>
+                                                <td className="px-3 py-2 text-right">{supplier.purchases_count}</td>
+                                                <td className="px-3 py-2 text-right">{supplier.received_count}</td>
+                                                <td className="px-3 py-2 text-right font-medium">
+                                                    {money.format(Number(supplier.received_total))}
+                                                </td>
+                                                <td className="px-3 py-2 text-right">{money.format(Number(supplier.draft_total))}</td>
+                                                <td className="px-3 py-2 text-right">{money.format(Number(supplier.canceled_total))}</td>
+                                                <td className="px-3 py-2">{formatDay(supplier.last_purchase_at)}</td>
+                                            </tr>
+                                        ))}
                                     </tbody>
                                 </table>
                             </div>

@@ -3,6 +3,7 @@
 namespace App\Services\Reports;
 
 use App\Enums\CashSessionStatus;
+use App\Enums\PurchaseStatus;
 use App\Enums\SaleStatus;
 use App\Models\CashSession;
 use App\Models\Tenant;
@@ -61,6 +62,8 @@ class ReportService
         $averageTicket = $salesCount > 0 ? round($grossSales / $salesCount, 2) : 0.0;
 
         $cashSessions = $this->cashSessionReport($tenantId, $startUtc, $endUtc, $branchId);
+        $fromDate = $from->toDateString();
+        $toDate = $to->toDateString();
 
         return [
             'summary' => [
@@ -89,6 +92,8 @@ class ReportService
             'products' => $this->products($tenantId, $startUtc, $endUtc, $branchId),
             'cashiers' => $this->cashiers($tenantId, $startUtc, $endUtc, $branchId),
             'cash_sessions' => $cashSessions,
+            'inventory' => $this->inventoryReport($tenantId, $branchId, $netCost),
+            'purchases' => $this->purchasesReport($tenantId, $fromDate, $toDate, $branchId),
         ];
     }
 
@@ -502,6 +507,268 @@ class ReportService
                 'difference_total' => $this->money($summary['difference_total']),
             ],
             'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Valorización actual del inventario (stock × costo del producto) y una
+     * rotación estimada del periodo: costo neto de ventas / valor actual.
+     * No hay snapshots históricos de inventario, por lo que es una referencia.
+     *
+     * @return array{summary: array<string, mixed>, rows: list<array<string, mixed>>}
+     */
+    private function inventoryReport(int $tenantId, ?int $branchId, float $netCost): array
+    {
+        $stockRows = DB::table('stocks')
+            ->join('products', 'products.id', '=', 'stocks.product_id')
+            ->join('warehouses', 'warehouses.id', '=', 'stocks.warehouse_id')
+            ->where('stocks.tenant_id', $tenantId)
+            ->where('products.tenant_id', $tenantId)
+            ->where('warehouses.tenant_id', $tenantId)
+            ->when($branchId !== null, fn (Builder $query): Builder => $query->where('warehouses.branch_id', $branchId))
+            ->get([
+                'stocks.product_id',
+                'stocks.warehouse_id',
+                'stocks.quantity',
+                'stocks.min_quantity',
+                'products.uuid as product_uuid',
+                'products.name as product_name',
+                'products.sku as sku',
+                'products.cost as unit_cost',
+            ]);
+
+        $products = [];
+        $lowStockCount = 0;
+
+        foreach ($stockRows as $row) {
+            $productId = (int) $row->product_id;
+            $quantity = round((float) $row->quantity, 3);
+            $minQuantity = round((float) $row->min_quantity, 3);
+
+            if (! isset($products[$productId])) {
+                $products[$productId] = [
+                    'product_uuid' => (string) $row->product_uuid,
+                    'product_name' => (string) $row->product_name,
+                    'sku' => $row->sku !== null ? (string) $row->sku : null,
+                    'quantity' => 0.0,
+                    'unit_cost' => round((float) $row->unit_cost, 2),
+                    'warehouses' => [],
+                    'low_stock_count' => 0,
+                ];
+            }
+
+            $products[$productId]['quantity'] = round($products[$productId]['quantity'] + $quantity, 3);
+            $products[$productId]['warehouses'][(int) $row->warehouse_id] = true;
+
+            if ($minQuantity > 0 && $quantity <= $minQuantity) {
+                $products[$productId]['low_stock_count']++;
+                $lowStockCount++;
+            }
+        }
+
+        $rows = [];
+        $totalUnits = 0.0;
+        $totalValue = 0.0;
+
+        foreach ($products as $product) {
+            $quantity = round($product['quantity'], 3);
+            $unitCost = round($product['unit_cost'], 2);
+            $value = round($quantity * $unitCost, 2);
+            $totalUnits = round($totalUnits + $quantity, 3);
+            $totalValue = round($totalValue + $value, 2);
+
+            $rows[] = [
+                'product_uuid' => $product['product_uuid'],
+                'product_name' => $product['product_name'],
+                'sku' => $product['sku'],
+                'quantity' => $this->quantity($quantity),
+                'unit_cost' => $this->money($unitCost),
+                'value' => $this->money($value),
+                'warehouses_count' => count($product['warehouses']),
+                'low_stock_count' => $product['low_stock_count'],
+            ];
+        }
+
+        usort($rows, function (array $left, array $right): int {
+            return (float) $right['value'] <=> (float) $left['value']
+                ?: (float) $right['quantity'] <=> (float) $left['quantity']
+                ?: strcmp((string) $left['product_name'], (string) $right['product_name']);
+        });
+
+        $rotation = $totalValue > 0 ? round($netCost / $totalValue, 2) : 0.0;
+
+        return [
+            'summary' => [
+                'products_count' => count($rows),
+                'total_units' => $this->quantity($totalUnits),
+                'total_value' => $this->money($totalValue),
+                'low_stock_count' => $lowStockCount,
+                'cogs_net' => $this->money($netCost),
+                'rotation' => number_format($rotation, 2, '.', ''),
+            ],
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Compras del periodo (por fecha de compra) agrupadas por proveedor. Las
+     * cuentas por pagar son estimadas: suman las compras recibidas porque aún no
+     * existe registro de pagos a proveedores.
+     *
+     * @return array{summary: array<string, mixed>, suppliers: list<array<string, mixed>>, rows: list<array<string, mixed>>}
+     */
+    private function purchasesReport(int $tenantId, string $fromDate, string $toDate, ?int $branchId): array
+    {
+        $rows = DB::table('purchases')
+            ->join('suppliers', 'suppliers.id', '=', 'purchases.supplier_id')
+            ->join('warehouses', 'warehouses.id', '=', 'purchases.warehouse_id')
+            ->where('purchases.tenant_id', $tenantId)
+            ->where('suppliers.tenant_id', $tenantId)
+            ->where('warehouses.tenant_id', $tenantId)
+            ->whereBetween('purchases.purchased_at', [$fromDate, $toDate])
+            ->when($branchId !== null, fn (Builder $query): Builder => $query->where('warehouses.branch_id', $branchId))
+            ->orderByDesc('purchases.purchased_at')
+            ->orderByDesc('purchases.id')
+            ->get([
+                'purchases.id',
+                'purchases.document_number',
+                'purchases.purchased_at',
+                'purchases.received_at',
+                'purchases.status',
+                'purchases.subtotal',
+                'purchases.tax_total',
+                'purchases.total',
+                'suppliers.id as supplier_id',
+                'suppliers.name as supplier_name',
+                'warehouses.name as warehouse_name',
+            ]);
+
+        $appTimezone = (string) config('app.timezone', 'UTC');
+        $summary = [
+            'purchases_count' => 0,
+            'received_count' => 0,
+            'draft_count' => 0,
+            'canceled_count' => 0,
+            'suppliers_count' => 0,
+            'received_subtotal' => 0.0,
+            'received_tax_total' => 0.0,
+            'received_total' => 0.0,
+            'draft_total' => 0.0,
+            'canceled_total' => 0.0,
+        ];
+        $suppliers = [];
+        $purchaseRows = [];
+
+        foreach ($rows as $row) {
+            $status = (string) $row->status;
+            $total = round((float) $row->total, 2);
+            $subtotal = round((float) $row->subtotal, 2);
+            $taxTotal = round((float) $row->tax_total, 2);
+            $supplierId = (int) $row->supplier_id;
+            $purchaseDate = Carbon::parse((string) $row->purchased_at, $appTimezone)->toDateString();
+
+            if (! isset($suppliers[$supplierId])) {
+                $suppliers[$supplierId] = [
+                    'supplier_id' => $supplierId,
+                    'supplier_name' => (string) $row->supplier_name,
+                    'purchases_count' => 0,
+                    'received_count' => 0,
+                    'draft_count' => 0,
+                    'canceled_count' => 0,
+                    'received_subtotal' => 0.0,
+                    'received_tax_total' => 0.0,
+                    'received_total' => 0.0,
+                    'draft_total' => 0.0,
+                    'canceled_total' => 0.0,
+                    'last_purchase_at' => $purchaseDate,
+                ];
+            }
+
+            $summary['purchases_count']++;
+            $summary['suppliers_count'] = count($suppliers);
+            $suppliers[$supplierId]['purchases_count']++;
+            $suppliers[$supplierId]['last_purchase_at'] = max($suppliers[$supplierId]['last_purchase_at'], $purchaseDate);
+
+            if ($status === PurchaseStatus::Received->value) {
+                $summary['received_count']++;
+                $summary['received_subtotal'] = round($summary['received_subtotal'] + $subtotal, 2);
+                $summary['received_tax_total'] = round($summary['received_tax_total'] + $taxTotal, 2);
+                $summary['received_total'] = round($summary['received_total'] + $total, 2);
+
+                $suppliers[$supplierId]['received_count']++;
+                $suppliers[$supplierId]['received_subtotal'] = round($suppliers[$supplierId]['received_subtotal'] + $subtotal, 2);
+                $suppliers[$supplierId]['received_tax_total'] = round($suppliers[$supplierId]['received_tax_total'] + $taxTotal, 2);
+                $suppliers[$supplierId]['received_total'] = round($suppliers[$supplierId]['received_total'] + $total, 2);
+            } elseif ($status === PurchaseStatus::Draft->value) {
+                $summary['draft_count']++;
+                $summary['draft_total'] = round($summary['draft_total'] + $total, 2);
+                $suppliers[$supplierId]['draft_count']++;
+                $suppliers[$supplierId]['draft_total'] = round($suppliers[$supplierId]['draft_total'] + $total, 2);
+            } elseif ($status === PurchaseStatus::Canceled->value) {
+                $summary['canceled_count']++;
+                $summary['canceled_total'] = round($summary['canceled_total'] + $total, 2);
+                $suppliers[$supplierId]['canceled_count']++;
+                $suppliers[$supplierId]['canceled_total'] = round($suppliers[$supplierId]['canceled_total'] + $total, 2);
+            }
+
+            $purchaseRows[] = [
+                'id' => (int) $row->id,
+                'document_number' => $row->document_number !== null ? (string) $row->document_number : null,
+                'purchased_at' => $purchaseDate,
+                'received_at' => $row->received_at !== null
+                    ? Carbon::parse((string) $row->received_at, $appTimezone)->toIso8601String()
+                    : null,
+                'supplier' => (string) $row->supplier_name,
+                'warehouse' => (string) $row->warehouse_name,
+                'status' => $status,
+                'status_label' => PurchaseStatus::tryFrom($status)?->label() ?? $status,
+                'subtotal' => $this->money($subtotal),
+                'tax_total' => $this->money($taxTotal),
+                'total' => $this->money($total),
+            ];
+        }
+
+        $supplierRows = [];
+
+        foreach ($suppliers as $supplier) {
+            $supplierRows[] = [
+                'supplier_id' => $supplier['supplier_id'],
+                'supplier_name' => $supplier['supplier_name'],
+                'purchases_count' => $supplier['purchases_count'],
+                'received_count' => $supplier['received_count'],
+                'draft_count' => $supplier['draft_count'],
+                'canceled_count' => $supplier['canceled_count'],
+                'received_subtotal' => $this->money($supplier['received_subtotal']),
+                'received_tax_total' => $this->money($supplier['received_tax_total']),
+                'received_total' => $this->money($supplier['received_total']),
+                'draft_total' => $this->money($supplier['draft_total']),
+                'canceled_total' => $this->money($supplier['canceled_total']),
+                'last_purchase_at' => $supplier['last_purchase_at'],
+            ];
+        }
+
+        usort($supplierRows, function (array $left, array $right): int {
+            return (float) $right['received_total'] <=> (float) $left['received_total']
+                ?: (int) $right['purchases_count'] <=> (int) $left['purchases_count']
+                ?: strcmp((string) $left['supplier_name'], (string) $right['supplier_name']);
+        });
+
+        return [
+            'summary' => [
+                'purchases_count' => $summary['purchases_count'],
+                'received_count' => $summary['received_count'],
+                'draft_count' => $summary['draft_count'],
+                'canceled_count' => $summary['canceled_count'],
+                'suppliers_count' => $summary['suppliers_count'],
+                'received_subtotal' => $this->money($summary['received_subtotal']),
+                'received_tax_total' => $this->money($summary['received_tax_total']),
+                'received_total' => $this->money($summary['received_total']),
+                'draft_total' => $this->money($summary['draft_total']),
+                'canceled_total' => $this->money($summary['canceled_total']),
+                'accounts_payable_total' => $this->money($summary['received_total']),
+            ],
+            'suppliers' => $supplierRows,
+            'rows' => $purchaseRows,
         ];
     }
 

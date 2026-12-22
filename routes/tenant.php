@@ -141,9 +141,10 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
             Route::get('cash-sessions/{cashSession}', [CashSessionController::class, 'show'])->name('cash-sessions.show');
         });
 
-        Route::get('reports', [ReportController::class, 'index'])
-            ->middleware('tenant.can:reports.view')
-            ->name('reports.index');
+        Route::middleware('tenant.can:reports.view')->group(function () {
+            Route::get('reports', [ReportController::class, 'index'])->name('reports.index');
+            Route::get('reports/export/{section}', [ReportController::class, 'export'])->name('reports.export');
+        });
 
         Route::middleware('tenant.can:inventory.view')->group(function () {
             Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');

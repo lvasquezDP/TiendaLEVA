@@ -19,10 +19,11 @@ offline POS open/close/arqueo (3D/4A), backoffice roles/permissions/team managem
 cashier PIN/unlock with sale/cash-session attribution (4B), returns/credit notes (3F), line
 discounts/tips (3G), offline hardening (4C: background retries, persistent storage,
 controlled PWA updates, queue maintenance and intermittent-network E2E), basic reports (5A:
-sales, profit, products, cashiers, cash sessions), and manual cash movements (withdrawals,
-deposits, adjustments) are done. Remaining: advanced reports/exports, real-document supplier
-invoice validation/credentials, automatic billing with webhooks. `README.md` is the
-architecture/roadmap reference; keep it in sync when changing design.
+sales, profit, products, cashiers, cash sessions), manual cash movements (withdrawals, deposits,
+adjustments), and advanced reports (inventory valuation/estimated rotation, purchases/suppliers
+with estimated AP, CSV exports) are done. Remaining: supplier payment tracking, scheduled/Excel
+reports, real-document supplier invoice validation/credentials, automatic billing with webhooks.
+`README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
 
@@ -289,6 +290,18 @@ fail with `Vite manifest not found`.
   `sale_payments.method` and `credit_notes.refund_method`. Keep money/quantity fields formatted as
   decimal strings and preserve tenant isolation/filters. Historical `sale_items` before migration
   `2026_12_21_000005_add_unit_cost_to_sale_items_table` have `unit_cost = 0`.
+  Advanced sections: `inventory` values current stock (filtered by branch via warehouses) as
+  `quantity × products.cost`, counts low-stock warehouse rows (`min_quantity > 0 && quantity <=
+  min_quantity`), and estimates `rotation = net cogs in period / current inventory value` (no
+  historical inventory snapshots, so this is an approximation). `purchases` filters by
+  `purchased_at` date range and warehouse branch; amounts sum received purchases separately from
+  drafts/canceled, groups by supplier, and labels `accounts_payable_total` as estimated received
+  purchases because supplier payment records do not exist yet. `ReportCsvExporter` produces UTF-8
+  BOM CSV sections (`summary`, `daily_sales`, `payment_methods`, `products`, `cashiers`,
+  `cash_sessions`, `inventory`, `purchases`, `suppliers`) via `GET /app/reports/export/{section}`
+  with the same filters and `reports.view`; text cells starting with formula characters are
+  prefixed with `'`. Adding a section requires updating the exporter, `SECTIONS`, the reports page
+  export links and tests.
 - Returns/credit notes pages are `pages/tenant/credit-notes/index.tsx` and `show.tsx`; the sale
   detail page (`pages/tenant/sales/show.tsx`) hosts the return form (quantities per returnable
   sale item, refund method, notes), lists existing credit notes, and shows per-line discounts,
@@ -494,8 +507,11 @@ fail with `Vite manifest not found`.
 - Basic reports (5A) are covered in `TenantReportsTest`: sales/returns/tips aggregation, profit
   using `unit_cost` snapshots, top products with returns, cashier grouping, payment methods, open
   vs closed cash sessions, date/branch filters and cross-tenant isolation. `PosSaleSyncTest`
-  asserts the `unit_cost` snapshot on push and `TenantTeamManagementTest` checks report route
-  permissions (owner/admin allowed, cashier/warehouse forbidden). Frontend quality gate is `tsc` +
+  asserts the `unit_cost` snapshot on push and `TenantTeamManagementTest` checks report and export
+  route permissions (owner/admin allowed, cashier/warehouse forbidden). Advanced reports/exports
+  are covered in `TenantAdvancedReportsTest`: inventory valuation/low stock/estimated rotation,
+  purchases/suppliers/estimated AP with date and branch filters, cross-tenant isolation, UTF-8 CSV
+  downloads for several sections and unknown sections 404. Frontend quality gate is `tsc` +
   `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
