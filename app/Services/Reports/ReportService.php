@@ -6,6 +6,7 @@ use App\Enums\CashSessionStatus;
 use App\Enums\PurchaseStatus;
 use App\Enums\SaleStatus;
 use App\Models\CashSession;
+use App\Models\PurchasePayment;
 use App\Models\Tenant;
 use App\Services\Pos\CashSessionManager;
 use Carbon\Carbon;
@@ -611,11 +612,11 @@ class ReportService
     }
 
     /**
-     * Compras del periodo (por fecha de compra) agrupadas por proveedor. Las
-     * cuentas por pagar son estimadas: suman las compras recibidas porque aún no
-     * existe registro de pagos a proveedores.
+     * Compras del periodo (por fecha de compra) agrupadas por proveedor, con
+     * pagos aplicados y saldo pendiente real. También lista los pagos realizados
+     * dentro del rango por fecha de pago.
      *
-     * @return array{summary: array<string, mixed>, suppliers: list<array<string, mixed>>, rows: list<array<string, mixed>>}
+     * @return array{summary: array<string, mixed>, suppliers: list<array<string, mixed>>, rows: list<array<string, mixed>>, payments: list<array<string, mixed>>}
      */
     private function purchasesReport(int $tenantId, string $fromDate, string $toDate, ?int $branchId): array
     {
@@ -643,6 +644,16 @@ class ReportService
                 'warehouses.name as warehouse_name',
             ]);
 
+        $purchaseIds = $rows->pluck('id')->map(fn ($id): int => (int) $id)->all();
+        $paidTotals = $purchaseIds === []
+            ? collect()
+            : DB::table('purchase_payments')
+                ->where('tenant_id', $tenantId)
+                ->whereIn('purchase_id', $purchaseIds)
+                ->selectRaw('purchase_id, COALESCE(SUM(amount), 0) as paid_total')
+                ->groupBy('purchase_id')
+                ->pluck('paid_total', 'purchase_id');
+
         $appTimezone = (string) config('app.timezone', 'UTC');
         $summary = [
             'purchases_count' => 0,
@@ -653,6 +664,8 @@ class ReportService
             'received_subtotal' => 0.0,
             'received_tax_total' => 0.0,
             'received_total' => 0.0,
+            'received_paid_total' => 0.0,
+            'received_balance_total' => 0.0,
             'draft_total' => 0.0,
             'canceled_total' => 0.0,
         ];
@@ -664,6 +677,8 @@ class ReportService
             $total = round((float) $row->total, 2);
             $subtotal = round((float) $row->subtotal, 2);
             $taxTotal = round((float) $row->tax_total, 2);
+            $paid = round((float) ($paidTotals[$row->id] ?? 0), 2);
+            $balance = round(max(0, $total - $paid), 2);
             $supplierId = (int) $row->supplier_id;
             $purchaseDate = Carbon::parse((string) $row->purchased_at, $appTimezone)->toDateString();
 
@@ -678,6 +693,8 @@ class ReportService
                     'received_subtotal' => 0.0,
                     'received_tax_total' => 0.0,
                     'received_total' => 0.0,
+                    'received_paid_total' => 0.0,
+                    'received_balance_total' => 0.0,
                     'draft_total' => 0.0,
                     'canceled_total' => 0.0,
                     'last_purchase_at' => $purchaseDate,
@@ -694,11 +711,15 @@ class ReportService
                 $summary['received_subtotal'] = round($summary['received_subtotal'] + $subtotal, 2);
                 $summary['received_tax_total'] = round($summary['received_tax_total'] + $taxTotal, 2);
                 $summary['received_total'] = round($summary['received_total'] + $total, 2);
+                $summary['received_paid_total'] = round($summary['received_paid_total'] + $paid, 2);
+                $summary['received_balance_total'] = round($summary['received_balance_total'] + $balance, 2);
 
                 $suppliers[$supplierId]['received_count']++;
                 $suppliers[$supplierId]['received_subtotal'] = round($suppliers[$supplierId]['received_subtotal'] + $subtotal, 2);
                 $suppliers[$supplierId]['received_tax_total'] = round($suppliers[$supplierId]['received_tax_total'] + $taxTotal, 2);
                 $suppliers[$supplierId]['received_total'] = round($suppliers[$supplierId]['received_total'] + $total, 2);
+                $suppliers[$supplierId]['received_paid_total'] = round($suppliers[$supplierId]['received_paid_total'] + $paid, 2);
+                $suppliers[$supplierId]['received_balance_total'] = round($suppliers[$supplierId]['received_balance_total'] + $balance, 2);
             } elseif ($status === PurchaseStatus::Draft->value) {
                 $summary['draft_count']++;
                 $summary['draft_total'] = round($summary['draft_total'] + $total, 2);
@@ -709,6 +730,22 @@ class ReportService
                 $summary['canceled_total'] = round($summary['canceled_total'] + $total, 2);
                 $suppliers[$supplierId]['canceled_count']++;
                 $suppliers[$supplierId]['canceled_total'] = round($suppliers[$supplierId]['canceled_total'] + $total, 2);
+            }
+
+            $paymentStatus = 'not_applicable';
+            $paymentStatusLabel = 'No aplica';
+
+            if ($status === PurchaseStatus::Received->value) {
+                if ($balance < 0.005) {
+                    $paymentStatus = 'paid';
+                    $paymentStatusLabel = 'Pagada';
+                } elseif ($paid > 0.005) {
+                    $paymentStatus = 'partial';
+                    $paymentStatusLabel = 'Pago parcial';
+                } else {
+                    $paymentStatus = 'pending';
+                    $paymentStatusLabel = 'Pago pendiente';
+                }
             }
 
             $purchaseRows[] = [
@@ -725,6 +762,10 @@ class ReportService
                 'subtotal' => $this->money($subtotal),
                 'tax_total' => $this->money($taxTotal),
                 'total' => $this->money($total),
+                'paid_total' => $this->money($paid),
+                'balance_total' => $this->money($balance),
+                'payment_status' => $paymentStatus,
+                'payment_status_label' => $paymentStatusLabel,
             ];
         }
 
@@ -741,6 +782,8 @@ class ReportService
                 'received_subtotal' => $this->money($supplier['received_subtotal']),
                 'received_tax_total' => $this->money($supplier['received_tax_total']),
                 'received_total' => $this->money($supplier['received_total']),
+                'received_paid_total' => $this->money($supplier['received_paid_total']),
+                'received_balance_total' => $this->money($supplier['received_balance_total']),
                 'draft_total' => $this->money($supplier['draft_total']),
                 'canceled_total' => $this->money($supplier['canceled_total']),
                 'last_purchase_at' => $supplier['last_purchase_at'],
@@ -748,10 +791,60 @@ class ReportService
         }
 
         usort($supplierRows, function (array $left, array $right): int {
-            return (float) $right['received_total'] <=> (float) $left['received_total']
+            return (float) $right['received_balance_total'] <=> (float) $left['received_balance_total']
+                ?: (float) $right['received_total'] <=> (float) $left['received_total']
                 ?: (int) $right['purchases_count'] <=> (int) $left['purchases_count']
                 ?: strcmp((string) $left['supplier_name'], (string) $right['supplier_name']);
         });
+
+        $paymentRows = DB::table('purchase_payments')
+            ->join('purchases', 'purchases.id', '=', 'purchase_payments.purchase_id')
+            ->join('suppliers', 'suppliers.id', '=', 'purchases.supplier_id')
+            ->join('warehouses', 'warehouses.id', '=', 'purchases.warehouse_id')
+            ->where('purchase_payments.tenant_id', $tenantId)
+            ->where('purchases.tenant_id', $tenantId)
+            ->where('suppliers.tenant_id', $tenantId)
+            ->where('warehouses.tenant_id', $tenantId)
+            ->whereBetween('purchase_payments.paid_at', [$fromDate, $toDate])
+            ->when($branchId !== null, fn (Builder $query): Builder => $query->where('warehouses.branch_id', $branchId))
+            ->orderByDesc('purchase_payments.paid_at')
+            ->orderByDesc('purchase_payments.id')
+            ->get([
+                'purchase_payments.id',
+                'purchase_payments.purchase_id',
+                'purchase_payments.amount',
+                'purchase_payments.method',
+                'purchase_payments.reference',
+                'purchase_payments.notes',
+                'purchase_payments.paid_at',
+                'purchase_payments.created_by_name',
+                'purchases.document_number',
+                'suppliers.name as supplier_name',
+                'warehouses.name as warehouse_name',
+            ]);
+
+        $payments = [];
+        $paymentsTotal = 0.0;
+
+        foreach ($paymentRows as $payment) {
+            $amount = round((float) $payment->amount, 2);
+            $paymentsTotal = round($paymentsTotal + $amount, 2);
+
+            $payments[] = [
+                'id' => (int) $payment->id,
+                'purchase_id' => (int) $payment->purchase_id,
+                'document_number' => $payment->document_number !== null ? (string) $payment->document_number : null,
+                'supplier' => (string) $payment->supplier_name,
+                'warehouse' => (string) $payment->warehouse_name,
+                'paid_at' => Carbon::parse((string) $payment->paid_at, $appTimezone)->toDateString(),
+                'amount' => $this->money($amount),
+                'method' => (string) $payment->method,
+                'method_label' => PurchasePayment::methodLabel((string) $payment->method),
+                'reference' => $payment->reference !== null ? (string) $payment->reference : null,
+                'notes' => $payment->notes !== null ? (string) $payment->notes : null,
+                'created_by' => $payment->created_by_name !== null ? (string) $payment->created_by_name : null,
+            ];
+        }
 
         return [
             'summary' => [
@@ -763,12 +856,17 @@ class ReportService
                 'received_subtotal' => $this->money($summary['received_subtotal']),
                 'received_tax_total' => $this->money($summary['received_tax_total']),
                 'received_total' => $this->money($summary['received_total']),
+                'received_paid_total' => $this->money($summary['received_paid_total']),
+                'received_balance_total' => $this->money($summary['received_balance_total']),
                 'draft_total' => $this->money($summary['draft_total']),
                 'canceled_total' => $this->money($summary['canceled_total']),
-                'accounts_payable_total' => $this->money($summary['received_total']),
+                'accounts_payable_total' => $this->money($summary['received_balance_total']),
+                'payments_period_count' => count($payments),
+                'payments_period_total' => $this->money($paymentsTotal),
             ],
             'suppliers' => $supplierRows,
             'rows' => $purchaseRows,
+            'payments' => $payments,
         ];
     }
 

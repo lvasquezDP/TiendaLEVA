@@ -6,6 +6,7 @@ use App\Enums\PurchaseStatus;
 use App\Enums\SaleStatus;
 use App\Models\Product;
 use App\Models\Purchase;
+use App\Models\PurchasePayment;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\Supplier;
@@ -167,10 +168,13 @@ class TenantAdvancedReportsTest extends TestCase
         $supplierOne = $this->createSupplier('Proveedor Uno');
         $supplierTwo = $this->createSupplier('Proveedor Dos');
 
-        $this->createPurchase($supplierOne, $this->warehouse, PurchaseStatus::Received, 'FAC-001', '2026-02-05', 100, 16, 116, '2026-02-06 10:00:00');
+        $purchaseOne = $this->createPurchase($supplierOne, $this->warehouse, PurchaseStatus::Received, 'FAC-001', '2026-02-05', 100, 16, 116, '2026-02-06 10:00:00');
         $this->createPurchase($supplierOne, $this->warehouse, PurchaseStatus::Draft, 'FAC-002', '2026-02-15', 50, 0, 50);
         $this->createPurchase($supplierTwo, $this->warehouse, PurchaseStatus::Canceled, 'FAC-003', '2026-02-20', 80, 0, 80);
-        $this->createPurchase($supplierTwo, $this->secondWarehouse, PurchaseStatus::Received, 'FAC-004', '2026-02-22', 200, 32, 232, '2026-02-23 09:00:00');
+        $purchaseFour = $this->createPurchase($supplierTwo, $this->secondWarehouse, PurchaseStatus::Received, 'FAC-004', '2026-02-22', 200, 32, 232, '2026-02-23 09:00:00');
+
+        $this->createPayment($purchaseOne, 60, 'transfer', '2026-02-07', 'TRF-1');
+        $this->createPayment($purchaseFour, 100, 'cash', '2026-02-24', null);
 
         $otherTenant = Tenant::factory()->create();
         app(TenantProvisioner::class)->provision($otherTenant);
@@ -200,24 +204,47 @@ class TenantAdvancedReportsTest extends TestCase
                 ->where('report.purchases.summary.received_subtotal', '300.00')
                 ->where('report.purchases.summary.received_tax_total', '48.00')
                 ->where('report.purchases.summary.received_total', '348.00')
+                ->where('report.purchases.summary.received_paid_total', '160.00')
+                ->where('report.purchases.summary.received_balance_total', '188.00')
                 ->where('report.purchases.summary.draft_total', '50.00')
                 ->where('report.purchases.summary.canceled_total', '80.00')
-                ->where('report.purchases.summary.accounts_payable_total', '348.00')
+                ->where('report.purchases.summary.accounts_payable_total', '188.00')
+                ->where('report.purchases.summary.payments_period_count', 2)
+                ->where('report.purchases.summary.payments_period_total', '160.00')
                 ->has('report.purchases.rows', 4)
                 ->where('report.purchases.rows.0.document_number', 'FAC-004')
                 ->where('report.purchases.rows.0.supplier', 'Proveedor Dos')
                 ->where('report.purchases.rows.0.status_label', 'Recibida')
                 ->where('report.purchases.rows.0.total', '232.00')
+                ->where('report.purchases.rows.0.paid_total', '100.00')
+                ->where('report.purchases.rows.0.balance_total', '132.00')
+                ->where('report.purchases.rows.0.payment_status', 'partial')
+                ->where('report.purchases.rows.0.payment_status_label', 'Pago parcial')
                 ->where('report.purchases.rows.3.document_number', 'FAC-001')
+                ->where('report.purchases.rows.3.paid_total', '60.00')
+                ->where('report.purchases.rows.3.balance_total', '56.00')
+                ->has('report.purchases.payments', 2)
+                ->where('report.purchases.payments.0.document_number', 'FAC-004')
+                ->where('report.purchases.payments.0.paid_at', '2026-02-24')
+                ->where('report.purchases.payments.0.amount', '100.00')
+                ->where('report.purchases.payments.0.method_label', 'Efectivo')
+                ->where('report.purchases.payments.1.document_number', 'FAC-001')
+                ->where('report.purchases.payments.1.amount', '60.00')
+                ->where('report.purchases.payments.1.reference', 'TRF-1')
+                ->where('report.purchases.payments.1.created_by', 'Dueño Uno')
                 ->has('report.purchases.suppliers', 2)
                 ->where('report.purchases.suppliers.0.supplier_name', 'Proveedor Dos')
                 ->where('report.purchases.suppliers.0.purchases_count', 2)
                 ->where('report.purchases.suppliers.0.received_count', 1)
                 ->where('report.purchases.suppliers.0.received_total', '232.00')
+                ->where('report.purchases.suppliers.0.received_paid_total', '100.00')
+                ->where('report.purchases.suppliers.0.received_balance_total', '132.00')
                 ->where('report.purchases.suppliers.0.canceled_total', '80.00')
                 ->where('report.purchases.suppliers.0.last_purchase_at', '2026-02-22')
                 ->where('report.purchases.suppliers.1.supplier_name', 'Proveedor Uno')
                 ->where('report.purchases.suppliers.1.received_total', '116.00')
+                ->where('report.purchases.suppliers.1.received_paid_total', '60.00')
+                ->where('report.purchases.suppliers.1.received_balance_total', '56.00')
                 ->where('report.purchases.suppliers.1.draft_total', '50.00')
                 ->where('report.purchases.suppliers.1.last_purchase_at', '2026-02-15'));
 
@@ -231,7 +258,11 @@ class TenantAdvancedReportsTest extends TestCase
                 ->where('report.purchases.summary.purchases_count', 3)
                 ->where('report.purchases.summary.received_count', 1)
                 ->where('report.purchases.summary.received_total', '116.00')
-                ->where('report.purchases.summary.accounts_payable_total', '116.00')
+                ->where('report.purchases.summary.received_paid_total', '60.00')
+                ->where('report.purchases.summary.received_balance_total', '56.00')
+                ->where('report.purchases.summary.accounts_payable_total', '56.00')
+                ->where('report.purchases.summary.payments_period_count', 1)
+                ->where('report.purchases.summary.payments_period_total', '60.00')
                 ->has('report.purchases.rows', 3)
                 ->where('report.purchases.rows.0.document_number', 'FAC-003'));
 
@@ -241,6 +272,11 @@ class TenantAdvancedReportsTest extends TestCase
                 ->where('report.purchases.summary.purchases_count', 3)
                 ->where('report.purchases.summary.received_count', 1)
                 ->where('report.purchases.summary.received_total', '232.00')
+                ->where('report.purchases.summary.received_paid_total', '100.00')
+                ->where('report.purchases.summary.received_balance_total', '132.00')
+                ->where('report.purchases.summary.accounts_payable_total', '132.00')
+                ->where('report.purchases.summary.payments_period_count', 1)
+                ->where('report.purchases.summary.payments_period_total', '100.00')
                 ->has('report.purchases.rows', 3));
     }
 
@@ -249,7 +285,8 @@ class TenantAdvancedReportsTest extends TestCase
         $product = $this->createProduct('Cafe molido', 'CAF-1', 100, 60);
         app(StockManager::class)->recordInitial($product, $this->warehouse, 4, 60, $this->owner, 5);
         $supplier = $this->createSupplier('Proveedor Uno');
-        $this->createPurchase($supplier, $this->warehouse, PurchaseStatus::Received, 'FAC-001', '2026-02-05', 100, 16, 116, '2026-02-06 10:00:00');
+        $purchase = $this->createPurchase($supplier, $this->warehouse, PurchaseStatus::Received, 'FAC-001', '2026-02-05', 100, 16, 116, '2026-02-06 10:00:00');
+        $this->createPayment($purchase, 50, 'transfer', '2026-02-07', 'TRF-1', 'Anticipo');
 
         $query = ['from' => '2026-02-01', 'to' => '2026-02-28'];
 
@@ -265,12 +302,19 @@ class TenantAdvancedReportsTest extends TestCase
         $purchases = $this->get(route('tenant.reports.export', ['section' => 'purchases'] + $query));
         $purchases->assertOk();
         $purchasesCsv = $purchases->streamedContent();
-        $this->assertStringContainsString('Fecha,Documento,Proveedor,Almacén,Estado,Subtotal,Impuestos,Total,Recibida', $purchasesCsv);
-        $this->assertStringContainsString('2026-02-05,FAC-001,"Proveedor Uno","Almacén principal",Recibida,100.00,16.00,116.00,2026-02-06T10:00:00+00:00', $purchasesCsv);
+        $this->assertStringContainsString('Fecha,Documento,Proveedor,Almacén,Estado,Subtotal,Impuestos,Total,Pagado,Saldo,"Estado pago",Recibida', $purchasesCsv);
+        $this->assertStringContainsString('2026-02-05,FAC-001,"Proveedor Uno","Almacén principal",Recibida,100.00,16.00,116.00,50.00,66.00,"Pago parcial",2026-02-06T10:00:00+00:00', $purchasesCsv);
 
         $suppliers = $this->get(route('tenant.reports.export', ['section' => 'suppliers'] + $query));
         $suppliers->assertOk();
-        $this->assertStringContainsString('"Proveedor Uno",1,1,0,0,100.00,16.00,116.00,0.00,0.00,2026-02-05', $suppliers->streamedContent());
+        $this->assertStringContainsString('"Proveedor Uno",1,1,0,0,100.00,16.00,116.00,50.00,66.00,0.00,0.00,2026-02-05', $suppliers->streamedContent());
+
+        $payments = $this->get(route('tenant.reports.export', ['section' => 'purchase_payments'] + $query));
+        $payments->assertOk();
+        $this->assertStringContainsString(
+            '2026-02-07,"Compra #'.$purchase->id.'",FAC-001,"Proveedor Uno","Almacén principal",Transferencia,TRF-1,50.00,"Dueño Uno",Anticipo',
+            $payments->streamedContent(),
+        );
 
         $summary = $this->get(route('tenant.reports.export', ['section' => 'summary'] + $query));
         $summary->assertOk();
@@ -278,7 +322,17 @@ class TenantAdvancedReportsTest extends TestCase
         $this->assertStringContainsString('Métrica,Valor', $summaryCsv);
         $this->assertStringContainsString('"Utilidad bruta",0.00', $summaryCsv);
 
+        $excel = $this->get(route('tenant.reports.export', ['section' => 'inventory', 'format' => 'xls'] + $query));
+        $excel->assertOk()
+            ->assertHeader('Content-Type', 'application/vnd.ms-excel; charset=UTF-8');
+        $this->assertStringContainsString('attachment; filename="reporte-inventory-2026-02-01-a-2026-02-28.xls"', (string) $excel->headers->get('Content-Disposition'));
+        $excelContent = $excel->getContent();
+        $this->assertStringContainsString('<?mso-application progid="Excel.Sheet"?>', (string) $excelContent);
+        $this->assertStringContainsString('<Data ss:Type="String">Cafe molido</Data>', (string) $excelContent);
+        $this->assertStringContainsString('<Data ss:Type="Number">240.00</Data>', (string) $excelContent);
+
         $this->get(route('tenant.reports.export', ['section' => 'inventario'] + $query))->assertNotFound();
+        $this->get(route('tenant.reports.export', ['section' => 'inventory', 'format' => 'pdf'] + $query))->assertNotFound();
     }
 
     private function createProduct(string $name, string $sku, float $price, float $cost): Product
@@ -325,6 +379,27 @@ class TenantAdvancedReportsTest extends TestCase
             'subtotal' => $subtotal,
             'tax_total' => $taxTotal,
             'total' => $total,
+        ]);
+    }
+
+    private function createPayment(
+        Purchase $purchase,
+        float $amount,
+        string $method,
+        string $paidAt,
+        ?string $reference = null,
+        ?string $notes = null,
+    ): PurchasePayment {
+        return PurchasePayment::query()->create([
+            'tenant_id' => $this->tenant->id,
+            'purchase_id' => $purchase->id,
+            'amount' => $amount,
+            'method' => $method,
+            'reference' => $reference,
+            'notes' => $notes,
+            'paid_at' => $paidAt,
+            'created_by' => $this->owner->id,
+            'created_by_name' => $this->owner->name,
         ]);
     }
 }

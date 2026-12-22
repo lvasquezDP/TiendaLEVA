@@ -8,6 +8,7 @@ use App\Http\Requests\Tenant\UpdatePurchaseRequest;
 use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\PurchaseItem;
+use App\Models\PurchasePayment;
 use App\Models\Tenant;
 use App\Models\Warehouse;
 use App\Services\Inventory\StockManager;
@@ -107,7 +108,13 @@ class PurchaseController extends TenantController
             'warehouse:id,name',
             'user:id,name',
             'items.product:id,name,sku',
+            'payments' => fn ($query) => $query->orderBy('paid_at')->orderBy('id'),
         ]);
+
+        $tenant = $this->tenant();
+        $timezone = $tenant->timezone ?: (string) config('app.timezone', 'UTC');
+        $paidTotal = round((float) $purchase->payments->sum('amount'), 2);
+        $balanceTotal = round((float) $purchase->total - $paidTotal, 2);
 
         return Inertia::render('tenant/purchases/show', [
             'purchase' => [
@@ -121,6 +128,8 @@ class PurchaseController extends TenantController
                 'subtotal' => $purchase->subtotal,
                 'tax_total' => $purchase->tax_total,
                 'total' => $purchase->total,
+                'paid_total' => number_format($paidTotal, 2, '.', ''),
+                'balance_total' => number_format(max(0, $balanceTotal), 2, '.', ''),
                 'supplier' => $purchase->supplier?->only(['id', 'name']),
                 'warehouse' => $purchase->warehouse?->only(['id', 'name']),
                 'user' => $purchase->user?->only(['id', 'name']),
@@ -136,7 +145,20 @@ class PurchaseController extends TenantController
                     'line_tax' => $item->line_tax,
                     'line_total' => $item->line_total,
                 ]),
+                'payments' => $purchase->payments->map(fn (PurchasePayment $payment): array => [
+                    'id' => $payment->id,
+                    'amount' => $payment->amount,
+                    'method' => $payment->method,
+                    'method_label' => PurchasePayment::methodLabel($payment->method),
+                    'reference' => $payment->reference,
+                    'notes' => $payment->notes,
+                    'paid_at' => $payment->paid_at?->toDateString(),
+                    'created_by' => $payment->created_by_name,
+                    'created_at' => $payment->created_at?->toIso8601String(),
+                ]),
             ],
+            'paymentMethods' => PurchasePayment::methodLabels(),
+            'today' => now($timezone)->toDateString(),
         ]);
     }
 

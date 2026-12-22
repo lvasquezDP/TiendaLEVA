@@ -135,9 +135,13 @@ interface PurchaseSummary {
     received_subtotal: string;
     received_tax_total: string;
     received_total: string;
+    received_paid_total: string;
+    received_balance_total: string;
     draft_total: string;
     canceled_total: string;
     accounts_payable_total: string;
+    payments_period_count: number;
+    payments_period_total: string;
 }
 
 interface SupplierPurchaseRow {
@@ -150,6 +154,8 @@ interface SupplierPurchaseRow {
     received_subtotal: string;
     received_tax_total: string;
     received_total: string;
+    received_paid_total: string;
+    received_balance_total: string;
     draft_total: string;
     canceled_total: string;
     last_purchase_at: string;
@@ -167,12 +173,32 @@ interface PurchaseReportRow {
     subtotal: string;
     tax_total: string;
     total: string;
+    paid_total: string;
+    balance_total: string;
+    payment_status: string;
+    payment_status_label: string;
+}
+
+interface PurchasePaymentReportRow {
+    id: number;
+    purchase_id: number;
+    document_number: string | null;
+    supplier: string;
+    warehouse: string;
+    paid_at: string;
+    amount: string;
+    method: string;
+    method_label: string;
+    reference: string | null;
+    notes: string | null;
+    created_by: string | null;
 }
 
 interface PurchasesReport {
     summary: PurchaseSummary;
     suppliers: SupplierPurchaseRow[];
     rows: PurchaseReportRow[];
+    payments: PurchasePaymentReportRow[];
 }
 
 interface ReportData {
@@ -235,6 +261,7 @@ const exportSections = [
     { key: 'inventory', label: 'Inventario' },
     { key: 'purchases', label: 'Compras' },
     { key: 'suppliers', label: 'Proveedores' },
+    { key: 'purchase_payments', label: 'Pagos a proveedores' },
 ] as const;
 
 const selectClassName =
@@ -294,7 +321,7 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
     const inventorySummary = report.inventory.summary;
     const purchaseSummary = report.purchases.summary;
 
-    const exportUrl = (section: string): string => {
+    const exportUrl = (section: string, format: 'csv' | 'xls' = 'csv'): string => {
         const params: Record<string, string> = {
             section,
             from: filters.from,
@@ -303,6 +330,10 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
 
         if (filters.branch_id) {
             params.branch_id = String(filters.branch_id);
+        }
+
+        if (format !== 'csv') {
+            params.format = format;
         }
 
         return route('tenant.reports.export', params);
@@ -370,18 +401,29 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
 
                 <Card>
                     <CardHeader>
-                        <CardTitle>Exportar CSV</CardTitle>
-                        <CardDescription>Descarga cada sección con el rango de fechas y sucursal aplicados.</CardDescription>
+                        <CardTitle>Exportar reportes</CardTitle>
+                        <CardDescription>
+                            Descarga cada sección en CSV o Excel compatible (.xls) con el rango de fechas y sucursal aplicados.
+                        </CardDescription>
                     </CardHeader>
                     <CardContent>
-                        <div className="flex flex-wrap gap-2">
-                            {exportSections.map((section) => (
-                                <Button key={section.key} asChild variant="outline" size="sm">
-                                    <a href={exportUrl(section.key)} download>
-                                        <Download className="size-4" />
-                                        {section.label}
-                                    </a>
-                                </Button>
+                        <div className="grid gap-4 md:grid-cols-2">
+                            {(['csv', 'xls'] as const).map((format) => (
+                                <div key={format}>
+                                    <p className="text-muted-foreground mb-2 text-xs font-medium tracking-wide uppercase">
+                                        {format === 'csv' ? 'CSV (UTF-8)' : 'Excel (.xls)'}
+                                    </p>
+                                    <div className="flex flex-wrap gap-2">
+                                        {exportSections.map((section) => (
+                                            <Button key={`${format}-${section.key}`} asChild variant={format === 'xls' ? 'secondary' : 'outline'} size="sm">
+                                                <a href={exportUrl(section.key, format)} download>
+                                                    <Download className="size-4" />
+                                                    {section.label}
+                                                </a>
+                                            </Button>
+                                        ))}
+                                    </div>
+                                </div>
                             ))}
                         </div>
                     </CardContent>
@@ -798,13 +840,14 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
 
                 <Card data-testid="report-purchases">
                     <CardHeader>
-                        <CardTitle>Compras del periodo</CardTitle>
+                        <CardTitle>Compras y cuentas por pagar del periodo</CardTitle>
                         <CardDescription>
                             {purchaseSummary.purchases_count} compras · {purchaseSummary.received_count} recibidas por{' '}
-                            {money.format(Number(purchaseSummary.received_total))} · {purchaseSummary.draft_count} borradores por{' '}
+                            {money.format(Number(purchaseSummary.received_total))} · pagado{' '}
+                            {money.format(Number(purchaseSummary.received_paid_total))} · saldo pendiente{' '}
+                            {money.format(Number(purchaseSummary.accounts_payable_total))} · {purchaseSummary.draft_count} borradores por{' '}
                             {money.format(Number(purchaseSummary.draft_total))} · {purchaseSummary.canceled_count} canceladas por{' '}
-                            {money.format(Number(purchaseSummary.canceled_total))} · Cuentas por pagar estimadas (compras recibidas sin
-                            registro de pagos): {money.format(Number(purchaseSummary.accounts_payable_total))}
+                            {money.format(Number(purchaseSummary.canceled_total))}
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
@@ -825,6 +868,9 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
                                             <th className="px-3 py-2 text-right font-medium">Subtotal</th>
                                             <th className="px-3 py-2 text-right font-medium">Impuestos</th>
                                             <th className="px-3 py-2 text-right font-medium">Total</th>
+                                            <th className="px-3 py-2 text-right font-medium">Pagado</th>
+                                            <th className="px-3 py-2 text-right font-medium">Saldo</th>
+                                            <th className="px-3 py-2 font-medium">Pago</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -857,6 +903,23 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
                                                 <td className="px-3 py-2 text-right">{money.format(Number(purchase.subtotal))}</td>
                                                 <td className="px-3 py-2 text-right">{money.format(Number(purchase.tax_total))}</td>
                                                 <td className="px-3 py-2 text-right font-medium">{money.format(Number(purchase.total))}</td>
+                                                <td className="px-3 py-2 text-right">{money.format(Number(purchase.paid_total))}</td>
+                                                <td className="px-3 py-2 text-right font-medium">{money.format(Number(purchase.balance_total))}</td>
+                                                <td className="px-3 py-2">
+                                                    <Badge
+                                                        variant={
+                                                            purchase.payment_status === 'paid'
+                                                                ? 'default'
+                                                                : purchase.payment_status === 'partial'
+                                                                  ? 'secondary'
+                                                                  : purchase.payment_status === 'pending'
+                                                                    ? 'destructive'
+                                                                    : 'outline'
+                                                        }
+                                                    >
+                                                        {purchase.payment_status_label}
+                                                    </Badge>
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -868,10 +931,9 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
 
                 <Card data-testid="report-supplier-purchases">
                     <CardHeader>
-                        <CardTitle>Compras por proveedor</CardTitle>
+                        <CardTitle>Compras y saldo por proveedor</CardTitle>
                         <CardDescription>
-                            Agrupado por proveedor en el periodo. Las cuentas por pagar son estimadas con las compras recibidas; el
-                            control de pagos a proveedores aún no existe.
+                            Agrupado por proveedor en el periodo. El saldo pendiente descuenta los pagos registrados en las compras.
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
@@ -887,7 +949,9 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
                                             <th className="px-3 py-2 font-medium">Proveedor</th>
                                             <th className="px-3 py-2 text-right font-medium">Compras</th>
                                             <th className="px-3 py-2 text-right font-medium">Recibidas</th>
-                                            <th className="px-3 py-2 text-right font-medium">Total recibido (CxP)</th>
+                                            <th className="px-3 py-2 text-right font-medium">Total recibido</th>
+                                            <th className="px-3 py-2 text-right font-medium">Pagado</th>
+                                            <th className="px-3 py-2 text-right font-medium">Saldo pendiente</th>
                                             <th className="px-3 py-2 text-right font-medium">Borradores</th>
                                             <th className="px-3 py-2 text-right font-medium">Canceladas</th>
                                             <th className="px-3 py-2 font-medium">Última compra</th>
@@ -902,9 +966,75 @@ export default function ReportsIndex({ report, branches, filters }: ReportsIndex
                                                 <td className="px-3 py-2 text-right font-medium">
                                                     {money.format(Number(supplier.received_total))}
                                                 </td>
+                                                <td className="px-3 py-2 text-right">
+                                                    {money.format(Number(supplier.received_paid_total))}
+                                                </td>
+                                                <td className="px-3 py-2 text-right font-medium">
+                                                    {money.format(Number(supplier.received_balance_total))}
+                                                </td>
                                                 <td className="px-3 py-2 text-right">{money.format(Number(supplier.draft_total))}</td>
                                                 <td className="px-3 py-2 text-right">{money.format(Number(supplier.canceled_total))}</td>
                                                 <td className="px-3 py-2">{formatDay(supplier.last_purchase_at)}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                <Card data-testid="report-supplier-payments">
+                    <CardHeader>
+                        <CardTitle>Pagos a proveedores del periodo</CardTitle>
+                        <CardDescription>
+                            {purchaseSummary.payments_period_count}{' '}
+                            {purchaseSummary.payments_period_count === 1 ? 'pago registrado' : 'pagos registrados'} por{' '}
+                            {money.format(Number(purchaseSummary.payments_period_total))} según la fecha de pago.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        {report.purchases.payments.length === 0 ? (
+                            <div className="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
+                                No hay pagos a proveedores registrados en el periodo.
+                            </div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full min-w-[920px] text-sm">
+                                    <thead>
+                                        <tr className="text-muted-foreground border-b text-left">
+                                            <th className="px-3 py-2 font-medium">Fecha pago</th>
+                                            <th className="px-3 py-2 font-medium">Compra</th>
+                                            <th className="px-3 py-2 font-medium">Proveedor</th>
+                                            <th className="px-3 py-2 font-medium">Almacén</th>
+                                            <th className="px-3 py-2 font-medium">Método</th>
+                                            <th className="px-3 py-2 font-medium">Referencia</th>
+                                            <th className="px-3 py-2 font-medium">Registró</th>
+                                            <th className="px-3 py-2 text-right font-medium">Monto</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {report.purchases.payments.map((payment) => (
+                                            <tr key={payment.id} className="border-b last:border-0">
+                                                <td className="px-3 py-2">{formatDay(payment.paid_at)}</td>
+                                                <td className="px-3 py-2">
+                                                    <Link
+                                                        href={route('tenant.purchases.show', payment.purchase_id)}
+                                                        className="font-medium underline-offset-4 hover:underline"
+                                                    >
+                                                        {payment.document_number ?? `Compra #${payment.purchase_id}`}
+                                                    </Link>
+                                                </td>
+                                                <td className="px-3 py-2">{payment.supplier}</td>
+                                                <td className="px-3 py-2">{payment.warehouse}</td>
+                                                <td className="px-3 py-2">
+                                                    <Badge variant="outline">{payment.method_label}</Badge>
+                                                </td>
+                                                <td className="px-3 py-2 font-mono text-xs">{payment.reference ?? '—'}</td>
+                                                <td className="px-3 py-2">{payment.created_by ?? '—'}</td>
+                                                <td className="px-3 py-2 text-right font-medium">
+                                                    {money.format(Number(payment.amount))}
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>

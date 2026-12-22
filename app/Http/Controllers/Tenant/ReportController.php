@@ -6,8 +6,10 @@ use App\Models\Branch;
 use App\Models\Tenant;
 use App\Services\Reports\ReportCsvExporter;
 use App\Services\Reports\ReportService;
+use App\Services\Reports\ReportSpreadsheetExporter;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -38,10 +40,17 @@ class ReportController extends TenantController
     public function export(
         Request $request,
         string $section,
-        ReportService $reportService,
-        ReportCsvExporter $exporter,
-    ): StreamedResponse {
+        string $format = 'csv',
+        ?ReportService $reportService = null,
+        ?ReportCsvExporter $exporter = null,
+        ?ReportSpreadsheetExporter $spreadsheet = null,
+    ): StreamedResponse|HttpResponse {
         abort_unless(in_array($section, ReportCsvExporter::SECTIONS, true), 404);
+        abort_unless(in_array($format, ['csv', 'xls'], true), 404);
+
+        $reportService ??= app(ReportService::class);
+        $exporter ??= app(ReportCsvExporter::class);
+        $spreadsheet ??= app(ReportSpreadsheetExporter::class);
 
         $tenant = $this->tenant();
         $filters = $this->filters($request, $tenant);
@@ -50,7 +59,16 @@ class ReportController extends TenantController
 
         abort_if($export === null, 404);
 
-        $filename = 'reporte-'.$section.'-'.$filters['from'].'-a-'.$filters['to'].'.csv';
+        $baseName = 'reporte-'.$section.'-'.$filters['from'].'-a-'.$filters['to'];
+
+        if ($format === 'xls') {
+            $contents = $spreadsheet->render($export['headers'], $export['rows']);
+
+            return response($contents, 200, [
+                'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+                'Content-Disposition' => 'attachment; filename="'.$baseName.'.xls"',
+            ]);
+        }
 
         return response()->streamDownload(function () use ($export): void {
             $output = fopen('php://output', 'w');
@@ -67,7 +85,7 @@ class ReportController extends TenantController
             }
 
             fclose($output);
-        }, $filename, [
+        }, $baseName.'.csv', [
             'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
     }

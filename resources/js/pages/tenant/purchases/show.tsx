@@ -1,10 +1,15 @@
+import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowLeft, CheckCircle2, Pencil, XCircle } from 'lucide-react';
+import { FormEventHandler } from 'react';
 
 interface PurchaseItemRow {
     id: number;
@@ -19,6 +24,18 @@ interface PurchaseItemRow {
     line_total: string;
 }
 
+interface PurchasePaymentRow {
+    id: number;
+    amount: string;
+    method: string;
+    method_label: string;
+    reference: string | null;
+    notes: string | null;
+    paid_at: string | null;
+    created_by: string | null;
+    created_at: string | null;
+}
+
 interface PurchaseShowProps {
     purchase: {
         id: number;
@@ -31,11 +48,25 @@ interface PurchaseShowProps {
         subtotal: string;
         tax_total: string;
         total: string;
+        paid_total: string;
+        balance_total: string;
         supplier: { id: number; name: string } | null;
         warehouse: { id: number; name: string } | null;
         user: { id: number; name: string } | null;
         items: PurchaseItemRow[];
+        payments: PurchasePaymentRow[];
     };
+    paymentMethods: Record<string, string>;
+    today: string;
+}
+
+interface PaymentForm {
+    [key: string]: string;
+    amount: string;
+    method: string;
+    paid_at: string;
+    reference: string;
+    notes: string;
 }
 
 interface TenantSharedData {
@@ -69,8 +100,32 @@ function statusVariant(status: string): 'default' | 'secondary' | 'outline' | 'd
     }
 }
 
-export default function PurchaseShow({ purchase }: PurchaseShowProps) {
+export default function PurchaseShow({ purchase, paymentMethods, today }: PurchaseShowProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { can } = useTenantPermissions();
+    const paidTotal = Number(purchase.paid_total);
+    const balanceTotal = Number(purchase.balance_total);
+    const isReceived = purchase.status === 'received';
+    const isPaid = isReceived && balanceTotal < 0.005;
+    const isPartialPayment = isReceived && paidTotal > 0 && !isPaid;
+    const canRegisterPayment = can('purchasing.manage') && isReceived && !isPaid;
+
+    const paymentForm = useForm<PaymentForm>({
+        amount: balanceTotal > 0 ? balanceTotal.toFixed(2) : '',
+        method: 'transfer',
+        paid_at: today,
+        reference: '',
+        notes: '',
+    });
+
+    const submitPayment: FormEventHandler = (event) => {
+        event.preventDefault();
+
+        paymentForm.post(route('tenant.purchases.payments.store', purchase.id), {
+            preserveScroll: true,
+            onSuccess: () => paymentForm.reset('amount', 'reference', 'notes'),
+        });
+    };
 
     const breadcrumbs: BreadcrumbItem[] = [
         {
@@ -120,6 +175,11 @@ export default function PurchaseShow({ purchase }: PurchaseShowProps) {
                         <div className="flex flex-wrap items-center gap-3">
                             <h1 className="text-2xl font-semibold tracking-tight">Compra #{purchase.id}</h1>
                             <Badge variant={statusVariant(purchase.status)}>{purchase.status_label}</Badge>
+                            {isReceived && (
+                                <Badge variant={isPaid ? 'default' : isPartialPayment ? 'secondary' : 'outline'}>
+                                    {isPaid ? 'Pagada' : isPartialPayment ? 'Pago parcial' : 'Pago pendiente'}
+                                </Badge>
+                            )}
                         </div>
                         <p className="text-muted-foreground text-sm">
                             {purchase.purchased_at ? formatDate(purchase.purchased_at) : 'Sin fecha'}
@@ -201,6 +261,150 @@ export default function PurchaseShow({ purchase }: PurchaseShowProps) {
                             </CardContent>
                         </Card>
 
+                        <Card data-testid="purchase-payments">
+                            <CardHeader>
+                                <CardTitle>Pagos a proveedor</CardTitle>
+                                <CardDescription>
+                                    {purchase.payments.length === 0
+                                        ? 'Aún no hay pagos registrados para esta compra.'
+                                        : `${purchase.payments.length} ${purchase.payments.length === 1 ? 'pago registrado' : 'pagos registrados'} · Pagado ${money.format(paidTotal)} · Saldo ${money.format(balanceTotal)}`}
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="space-y-4">
+                                {purchase.payments.length > 0 ? (
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full min-w-[720px] text-sm">
+                                            <thead>
+                                                <tr className="text-muted-foreground border-b text-left">
+                                                    <th className="px-3 py-2 font-medium">Fecha</th>
+                                                    <th className="px-3 py-2 font-medium">Método</th>
+                                                    <th className="px-3 py-2 font-medium">Referencia</th>
+                                                    <th className="px-3 py-2 font-medium">Notas</th>
+                                                    <th className="px-3 py-2 font-medium">Registró</th>
+                                                    <th className="px-3 py-2 text-right font-medium">Monto</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {purchase.payments.map((payment) => (
+                                                    <tr key={payment.id} className="border-b last:border-0">
+                                                        <td className="px-3 py-2">{formatDate(payment.paid_at)}</td>
+                                                        <td className="px-3 py-2">
+                                                            <Badge variant="outline">{payment.method_label}</Badge>
+                                                        </td>
+                                                        <td className="px-3 py-2 font-mono text-xs">{payment.reference ?? '—'}</td>
+                                                        <td className="px-3 py-2">{payment.notes ?? '—'}</td>
+                                                        <td className="px-3 py-2">{payment.created_by ?? '—'}</td>
+                                                        <td className="px-3 py-2 text-right font-medium">{money.format(Number(payment.amount))}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                ) : (
+                                    <div className="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
+                                        {isReceived
+                                            ? 'Registra el primer pago para llevar el saldo pendiente.'
+                                            : 'Los pagos se pueden registrar cuando la compra esté recibida.'}
+                                    </div>
+                                )}
+
+                                {canRegisterPayment && (
+                                    <form onSubmit={submitPayment} className="space-y-3 rounded-xl border p-4">
+                                        <div>
+                                            <h3 className="font-medium">Registrar pago</h3>
+                                            <p className="text-muted-foreground text-xs">
+                                                Saldo pendiente: {money.format(balanceTotal)}. No se pueden registrar pagos mayores al saldo.
+                                            </p>
+                                        </div>
+
+                                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                            <div className="grid gap-2">
+                                                <Label htmlFor="payment_amount">Monto</Label>
+                                                <Input
+                                                    id="payment_amount"
+                                                    data-testid="purchase-payment-amount"
+                                                    type="number"
+                                                    min="0.01"
+                                                    max={balanceTotal.toFixed(2)}
+                                                    step="0.01"
+                                                    value={paymentForm.data.amount}
+                                                    onChange={(event) => paymentForm.setData('amount', event.target.value)}
+                                                    disabled={paymentForm.processing}
+                                                />
+                                            </div>
+                                            <div className="grid gap-2">
+                                                <Label htmlFor="payment_method">Método</Label>
+                                                <select
+                                                    id="payment_method"
+                                                    data-testid="purchase-payment-method"
+                                                    value={paymentForm.data.method}
+                                                    onChange={(event) => paymentForm.setData('method', event.target.value)}
+                                                    disabled={paymentForm.processing}
+                                                    className="border-input bg-background ring-offset-background focus-visible:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                                                >
+                                                    {Object.entries(paymentMethods).map(([value, label]) => (
+                                                        <option key={value} value={value}>
+                                                            {label}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div className="grid gap-2">
+                                                <Label htmlFor="payment_paid_at">Fecha del pago</Label>
+                                                <Input
+                                                    id="payment_paid_at"
+                                                    data-testid="purchase-payment-date"
+                                                    type="date"
+                                                    value={paymentForm.data.paid_at}
+                                                    onChange={(event) => paymentForm.setData('paid_at', event.target.value)}
+                                                    disabled={paymentForm.processing}
+                                                />
+                                            </div>
+                                            <div className="grid gap-2">
+                                                <Label htmlFor="payment_reference">Referencia (opcional)</Label>
+                                                <Input
+                                                    id="payment_reference"
+                                                    data-testid="purchase-payment-reference"
+                                                    value={paymentForm.data.reference}
+                                                    onChange={(event) => paymentForm.setData('reference', event.target.value)}
+                                                    maxLength={120}
+                                                    disabled={paymentForm.processing}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="grid gap-2">
+                                            <Label htmlFor="payment_notes">Notas (opcional)</Label>
+                                            <Input
+                                                id="payment_notes"
+                                                data-testid="purchase-payment-notes"
+                                                value={paymentForm.data.notes}
+                                                onChange={(event) => paymentForm.setData('notes', event.target.value)}
+                                                maxLength={1000}
+                                                disabled={paymentForm.processing}
+                                            />
+                                        </div>
+
+                                        <InputError
+                                            message={
+                                                paymentForm.errors.amount ??
+                                                paymentForm.errors.method ??
+                                                paymentForm.errors.paid_at ??
+                                                paymentForm.errors.reference ??
+                                                paymentForm.errors.notes
+                                            }
+                                        />
+
+                                        <div className="flex justify-end">
+                                            <Button type="submit" data-testid="purchase-payment-submit" disabled={paymentForm.processing}>
+                                                {paymentForm.processing ? 'Registrando…' : 'Registrar pago'}
+                                            </Button>
+                                        </div>
+                                    </form>
+                                )}
+                            </CardContent>
+                        </Card>
+
                         {purchase.notes && (
                             <Card>
                                 <CardHeader>
@@ -231,6 +435,20 @@ export default function PurchaseShow({ purchase }: PurchaseShowProps) {
                                     <span>Total</span>
                                     <span>{money.format(Number(purchase.total))}</span>
                                 </div>
+                                {isReceived && (
+                                    <>
+                                        <div className="flex justify-between">
+                                            <span className="text-muted-foreground">Pagado</span>
+                                            <span>{money.format(paidTotal)}</span>
+                                        </div>
+                                        <div className="flex justify-between border-t pt-2 font-semibold">
+                                            <span>Saldo pendiente</span>
+                                            <span className={isPaid ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                                                {money.format(balanceTotal)}
+                                            </span>
+                                        </div>
+                                    </>
+                                )}
                             </CardContent>
                         </Card>
 

@@ -9,6 +9,7 @@ use App\Http\Controllers\Tenant\PosDeviceController;
 use App\Http\Controllers\Tenant\ProductController;
 use App\Http\Controllers\Tenant\ProductImportController;
 use App\Http\Controllers\Tenant\PurchaseController;
+use App\Http\Controllers\Tenant\PurchasePaymentController;
 use App\Http\Controllers\Tenant\ReportController;
 use App\Http\Controllers\Tenant\SaleController;
 use App\Http\Controllers\Tenant\SupplierController;
@@ -97,6 +98,7 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
             Route::put('purchases/{purchase}', [PurchaseController::class, 'update'])->name('purchases.update');
             Route::post('purchases/{purchase}/receive', [PurchaseController::class, 'receive'])->name('purchases.receive');
             Route::post('purchases/{purchase}/cancel', [PurchaseController::class, 'cancel'])->name('purchases.cancel');
+            Route::post('purchases/{purchase}/payments', [PurchasePaymentController::class, 'store'])->name('purchases.payments.store');
         });
 
         Route::middleware('tenant.can:pos-devices.manage')->group(function () {
@@ -143,7 +145,7 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
 
         Route::middleware('tenant.can:reports.view')->group(function () {
             Route::get('reports', [ReportController::class, 'index'])->name('reports.index');
-            Route::get('reports/export/{section}', [ReportController::class, 'export'])->name('reports.export');
+            Route::get('reports/export/{section}/{format?}', [ReportController::class, 'export'])->name('reports.export');
         });
 
         Route::middleware('tenant.can:inventory.view')->group(function () {

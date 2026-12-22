@@ -70,4 +70,9 @@ class Purchase extends Model
     {
         return $this->hasOne(SupplierDocument::class, 'purchase_id');
     }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(PurchasePayment::class);
+    }
 }

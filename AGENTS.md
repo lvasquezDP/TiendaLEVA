@@ -20,8 +20,8 @@ cashier PIN/unlock with sale/cash-session attribution (4B), returns/credit notes
 discounts/tips (3G), offline hardening (4C: background retries, persistent storage,
 controlled PWA updates, queue maintenance and intermittent-network E2E), basic reports (5A:
 sales, profit, products, cashiers, cash sessions), manual cash movements (withdrawals, deposits,
-adjustments), and advanced reports (inventory valuation/estimated rotation, purchases/suppliers
-with estimated AP, CSV exports) are done. Remaining: supplier payment tracking, scheduled/Excel
+adjustments), advanced reports (inventory valuation/estimated rotation, purchases/suppliers with
+real payments/AP, CSV and Excel exports), and supplier payments are done. Remaining: scheduled
 reports, real-document supplier invoice validation/credentials, automatic billing with webhooks.
 `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
@@ -100,6 +100,14 @@ fail with `Vite manifest not found`.
   canceled. Purchase items keep product name/SKU/tax snapshots; suppliers with purchases cannot be
   deleted. Imported invoice lines can pass `tax_rate`/`tax_included` per item so the purchase matches
   the supplier document; manual purchase items still use the product tax.
+- Supplier payments are `PurchasePayment` rows (`purchase_payments`: tenant, purchase, amount,
+  method cash/transfer/card/check, reference, notes, paid_at date, created_by FK + name snapshot)
+  registered only through `PurchasePaymentManager::register` from `POST
+  /app/purchases/{purchase}/payments` (`purchasing.manage`). Only `received` purchases can be paid;
+  amount must be > 0 and <= remaining balance under `lockForUpdate`, preventing overpayment. The
+  purchase show page exposes paid/balance and payment history; reports compute paid/balance from
+  payments and must never treat received_total as AP without subtracting payments. Payments are
+  immutable audit rows; no delete/edit flow yet.
 - Supplier documents (`SupplierDocument`, `SupplierDocumentLine`, `SupplierProductMapping`) are
   tenant-owned and orchestrated by `App\Services\Purchasing\SupplierDocumentManager` (private disk,
   `ProcessSupplierDocument` job under `TenantContext`, review status, confirm). Extractors implement
@@ -269,7 +277,8 @@ fail with `Vite manifest not found`.
   only, no deletes.
 - Suppliers/purchases pages are under `pages/tenant/suppliers` and `pages/tenant/purchases`;
   purchases share `components/tenant/purchase-form.tsx`, are created/edited as drafts and received
-  from the show page.
+  from the show page. The purchase detail (`show.tsx`) shows paid/balance and payment history for
+  received purchases and hosts the payment form when the user has `purchasing.manage`.
 - Sales backoffice pages are `pages/tenant/sales/index.tsx` and `show.tsx`; they read `sales`/
   `sale_items`/`sale_payments` (shared labels in `lib/sales.ts`) and review `needs_review` sales via
   `SaleController@review` (`reviewed_at`/`reviewed_by`), never touching stock.
@@ -295,13 +304,16 @@ fail with `Vite manifest not found`.
   min_quantity`), and estimates `rotation = net cogs in period / current inventory value` (no
   historical inventory snapshots, so this is an approximation). `purchases` filters by
   `purchased_at` date range and warehouse branch; amounts sum received purchases separately from
-  drafts/canceled, groups by supplier, and labels `accounts_payable_total` as estimated received
-  purchases because supplier payment records do not exist yet. `ReportCsvExporter` produces UTF-8
-  BOM CSV sections (`summary`, `daily_sales`, `payment_methods`, `products`, `cashiers`,
-  `cash_sessions`, `inventory`, `purchases`, `suppliers`) via `GET /app/reports/export/{section}`
-  with the same filters and `reports.view`; text cells starting with formula characters are
-  prefixed with `'`. Adding a section requires updating the exporter, `SECTIONS`, the reports page
-  export links and tests.
+  drafts/canceled, groups by supplier with paid/balance, and computes `accounts_payable_total =
+  received_total - received_paid_total` from `purchase_payments`; `payments` lists payments dated
+  within the range by `paid_at` and `purchases.rows` expose paid/balance/payment status. Workflows
+  must not assume received purchases are unpaid. `ReportCsvExporter` produces UTF-8 BOM CSV
+  sections (`summary`, `daily_sales`, `payment_methods`, `products`, `cashiers`, `cash_sessions`,
+  `inventory`, `purchases`, `suppliers`, `purchase_payments`); `ReportSpreadsheetExporter` renders
+  the same rows as SpreadsheetML 2003 `.xls` (Excel-compatible XML) via `GET
+  /app/reports/export/{section}/{format?}` (`csv` default or `xls`) with the same filters and
+  `reports.view`; text cells starting with formula characters are prefixed with `'`. Adding a
+  section requires updating both exporters/sections, the reports page links and tests.
 - Returns/credit notes pages are `pages/tenant/credit-notes/index.tsx` and `show.tsx`; the sale
   detail page (`pages/tenant/sales/show.tsx`) hosts the return form (quantities per returnable
   sale item, refund method, notes), lists existing credit notes, and shows per-line discounts,
@@ -376,18 +388,19 @@ fail with `Vite manifest not found`.
   app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`; main workflow is `composer dev`, Docker
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
-  `locations`, `catalog`, `products` and `import`, and stores `storageState` in
+  `locations`, `catalog`, `products`, `import` and `inventory`, and stores `storageState` in
   `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e` tenant, users/PINs
   (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock product, POS device
   code, a one-use password reset token, a separate `e2e-settings` tenant + owner for
   account/settings specs, an `e2e-locations` tenant + owner (baseline branch/warehouse default
   reset each run) for location CRUD specs, an `e2e-catalog` tenant + owner with categories/taxes
   cleared each run for catalog base specs, an `e2e-products` tenant + owner (products cleared each
-  run, baseline category/tax/warehouse) for product specs, and an `e2e-import` tenant + owner
-  (products cleared each run, baseline category/tax/warehouse) for CSV import specs.
-  Workspace/locations/catalog/products/import/POS specs send `X-Tenant` as a local/testing
-  shortcut and block service workers; auth/central/account/central-settings specs do not send
-  `X-Tenant`. The POS spec
+  run, baseline category/tax/warehouse) for product specs, an `e2e-import` tenant + owner
+  (products cleared each run, baseline category/tax/warehouse) for CSV import specs, and an
+  `e2e-inventory` tenant + owner (two warehouses and three baseline products/stocks recreated
+  each run) for inventory/movement specs. Workspace/locations/catalog/products/import/inventory/
+  POS specs send `X-Tenant` as a local/testing shortcut and block service workers; auth/central/
+  account/central-settings specs do not send `X-Tenant`. The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks
@@ -461,6 +474,9 @@ fail with `Vite manifest not found`.
 - Branch/warehouse management is covered in `TenantLocationsTest`.
 - Purchases (totals, editing drafts, document dedup, date filters, receiving into stock, double
   receive, cancel, cross-tenant refs, supplier deletion) are covered in `TenantPurchaseTest`.
+- Supplier payments (partial/full payments and balance on the purchase detail, positive amount,
+  method/date validation, no overpayment, only received purchases, purchasing permission and
+  cross-tenant isolation) are covered in `PurchasePaymentTest`.
 - Supplier invoice XML extraction, OCR for image/PDF with text/scanned PDF fallback, QR prefill/
   fallback, Tesseract config toggle, product creation from review, matching/mappings, review
   confirmation (draft and receive), duplicate document handling, failures, preview and tenant
@@ -512,9 +528,10 @@ fail with `Vite manifest not found`.
   asserts the `unit_cost` snapshot on push and `TenantTeamManagementTest` checks report and export
   route permissions (owner/admin allowed, cashier/warehouse forbidden). Advanced reports/exports
   are covered in `TenantAdvancedReportsTest`: inventory valuation/low stock/estimated rotation,
-  purchases/suppliers/estimated AP with date and branch filters, cross-tenant isolation, UTF-8 CSV
-  downloads for several sections and unknown sections 404. Frontend quality gate is `tsc` +
-  `npm run build` only; ESLint/Prettier are not enforced by CI.
+  purchases/suppliers with real payments/AP and payment listing, date and branch filters,
+  cross-tenant isolation, UTF-8 CSV downloads for several sections, `.xls` SpreadsheetML download,
+  and unknown section/format 404. Frontend quality gate is `tsc` + `npm run build` only;
+  ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
 
@@ -532,7 +549,9 @@ fail with `Vite manifest not found`.
   return `duplicate` without creating another sale or movement, and oversold sales are recorded
   with negative stock plus `needs_review` per the documented offline policy.
 - Purchase receiving is idempotent only by status check (`draft` -> `received`); do not add a second
-  path that increments stock for a received purchase.
+  path that increments stock for a received purchase. Supplier payments go through
+  `PurchasePaymentManager` with row locking and remaining-balance validation; never write
+  `purchase_payments` ad hoc from controllers or mutate paid totals without payments.
 - Supplier invoice OCR/QR must stay behind `InvoiceExtractor`/`ProcessRunner`; never interpolate user
   input into shell commands and do not make tests depend on real Tesseract/poppler/zbarimg binaries
   or external credentials. Cloud/AI drivers stay disabled by default unless env toggles and keys are

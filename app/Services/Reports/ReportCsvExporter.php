@@ -17,6 +17,7 @@ class ReportCsvExporter
         'inventory',
         'purchases',
         'suppliers',
+        'purchase_payments',
     ];
 
     /**
@@ -35,6 +36,7 @@ class ReportCsvExporter
             'inventory' => $this->inventory($report),
             'purchases' => $this->purchases($report),
             'suppliers' => $this->suppliers($report),
+            'purchase_payments' => $this->purchasePayments($report),
             default => null,
         };
     }
@@ -204,7 +206,7 @@ class ReportCsvExporter
     private function purchases(array $report): array
     {
         return [
-            'headers' => ['Fecha', 'Documento', 'Proveedor', 'Almacén', 'Estado', 'Subtotal', 'Impuestos', 'Total', 'Recibida'],
+            'headers' => ['Fecha', 'Documento', 'Proveedor', 'Almacén', 'Estado', 'Subtotal', 'Impuestos', 'Total', 'Pagado', 'Saldo', 'Estado pago', 'Recibida'],
             'rows' => array_map(fn (array $row): array => [
                 $row['purchased_at'],
                 $this->text($row['document_number'] ?? ''),
@@ -214,6 +216,9 @@ class ReportCsvExporter
                 $row['subtotal'],
                 $row['tax_total'],
                 $row['total'],
+                $row['paid_total'],
+                $row['balance_total'],
+                $this->text($row['payment_status_label']),
                 $row['received_at'] ?? '',
             ], $report['purchases']['rows']),
         ];
@@ -226,7 +231,7 @@ class ReportCsvExporter
     private function suppliers(array $report): array
     {
         return [
-            'headers' => ['Proveedor', 'Compras', 'Recibidas', 'Borradores', 'Canceladas', 'Subtotal recibido', 'Impuestos recibidos', 'Total recibido (CxP estimada)', 'Total borradores', 'Total canceladas', 'Última compra'],
+            'headers' => ['Proveedor', 'Compras', 'Recibidas', 'Borradores', 'Canceladas', 'Subtotal recibido', 'Impuestos recibidos', 'Total recibido', 'Pagado', 'Saldo pendiente', 'Total borradores', 'Total canceladas', 'Última compra'],
             'rows' => array_map(fn (array $row): array => [
                 $this->text($row['supplier_name']),
                 $row['purchases_count'],
@@ -236,10 +241,35 @@ class ReportCsvExporter
                 $row['received_subtotal'],
                 $row['received_tax_total'],
                 $row['received_total'],
+                $row['received_paid_total'],
+                $row['received_balance_total'],
                 $row['draft_total'],
                 $row['canceled_total'],
                 $row['last_purchase_at'],
             ], $report['purchases']['suppliers']),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $report
+     * @return array{headers: list<string>, rows: list<list<mixed>>}
+     */
+    private function purchasePayments(array $report): array
+    {
+        return [
+            'headers' => ['Fecha pago', 'Compra', 'Documento', 'Proveedor', 'Almacén', 'Método', 'Referencia', 'Monto', 'Registró', 'Notas'],
+            'rows' => array_map(fn (array $row): array => [
+                $row['paid_at'],
+                'Compra #'.$row['purchase_id'],
+                $this->text($row['document_number'] ?? ''),
+                $this->text($row['supplier']),
+                $this->text($row['warehouse']),
+                $this->text($row['method_label']),
+                $this->text($row['reference'] ?? ''),
+                $row['amount'],
+                $this->text($row['created_by'] ?? ''),
+                $this->text($row['notes'] ?? ''),
+            ], $report['purchases']['payments']),
         ];
     }
 
