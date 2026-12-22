@@ -826,11 +826,12 @@ npx playwright test tests/e2e/specs/pos-devices.spec.ts
 npx playwright test tests/e2e/specs/support.spec.ts
 npx playwright test tests/e2e/specs/team.spec.ts
 npx playwright test tests/e2e/specs/sales.spec.ts
+npx playwright test tests/e2e/specs/returns.spec.ts
 ```
 
 Specs actuales: `auth`, `central`, `account`, `settings`, `workspace`, `locations`, `categories`,
 `taxes`, `products`, `products-import`, `inventory`, `suppliers`, `purchases`, `supplier-documents`,
-`pos-devices`, `support`, `team`, `sales` y `pos-sale` (se irán sumando por tanda).
+`pos-devices`, `support`, `team`, `sales`, `returns` y `pos-sale` (se irán sumando por tanda).
 
 `prepare.php` refresca el trial, el stock base, los PIN POS y los códigos de emparejamiento; vuelve a
 ejecutarlo antes de cada corrida completa (el token de recuperación de contraseña es de un solo uso).
@@ -840,12 +841,13 @@ más `settings` (dueño de `e2e-settings`), `locations` (dueño de `e2e-location
 `inventory` (dueño de `e2e-inventory`), `suppliers` (dueño de `e2e-suppliers`), `purchases`
 (dueño de `e2e-purchases`), `documents` (dueño de `e2e-documents`), `posDevices` (dueño de
 `e2e-pos-devices`), `support` (dueño de `e2e-support`), `team` (dueño de `e2e-team`), `teamAdmin`
-(administrador de `e2e-team`), `sales` (dueño de `e2e-sales`) y `salesCashier` (cajera de
-`e2e-sales`), y guarda las sesiones en
+(administrador de `e2e-team`), `sales` (dueño de `e2e-sales`), `salesCashier` (cajera de
+`e2e-sales`), `returns` (dueño de `e2e-returns`) y `returnsCashier` (cajera de `e2e-returns`), y
+guarda las sesiones en
 `tests/e2e/.auth/`. El estado
 (`tests/e2e/.state.json`), las sesiones y los
 resultados (`test-results/`) están ignorados por git. Las pruebas de workspace/POS/facturas de
-proveedor/terminales POS/soporte de tienda/equipo/ventas envían el header
+proveedor/terminales POS/soporte de tienda/equipo/ventas/devoluciones envían el header
 `X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS de subdominios. Las pruebas que
 descubren un bug se dejan fallando y se documentan en `docs/e2e-known-issues.md`. Playwright aún no
 se ejecuta en CI.

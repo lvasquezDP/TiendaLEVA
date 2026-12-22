@@ -433,7 +433,8 @@ fail with `Vite manifest not found`.
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
   `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers`, `purchases`,
-  `documents`, `posDevices`, `support`, `team`, `teamAdmin`, `sales` and `salesCashier`, and
+  `documents`, `posDevices`, `support`, `team`, `teamAdmin`, `sales`, `salesCashier`, `returns`
+  and `returnsCashier`, and
   stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
   tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
   product, POS device code, a one-use password reset token, a separate `e2e-settings` tenant +
@@ -457,9 +458,12 @@ fail with `Vite manifest not found`.
   tenant + owner/cashier with two POS devices, two baseline products/stocks and two fixture sales
   pushed through `SaleSyncService` (one accepted with discount/tip/payments and one
   `needs_review` with totals/payment mismatches; sales, credit notes, ranges, devices and
-  products are cleared and recreated each run) for sales specs.
+  products are cleared and recreated each run) for sales specs, and an `e2e-returns` tenant +
+  owner/cashier with a POS device, product/stock and three fixture sales pushed through
+  `SaleSyncService` (card-only, cash-only and card-only for validation; credit notes, sales,
+  ranges, devices and products cleared and recreated each run) for returns specs.
   Workspace/locations/catalog/
-  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/POS
+  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/returns/POS
   specs
   send
   `X-Tenant` as a
@@ -489,7 +493,12 @@ fail with `Vite manifest not found`.
   mixed payments, notes, return form with override methods), cashier access with original payment
   methods and no review override, warehouse 403, and a `needs_review` detail/review flow that
   intentionally fails and is tracked in `docs/e2e-known-issues.md` (#3: React receives
-  `review_reasons` objects instead of strings and renders a blank page). The POS spec
+  `review_reasons` objects instead of strings and renders a blank page). The returns spec
+  (`specs/returns.spec.ts`) covers browser max-quantity validation without creating a credit
+  note, the empty credit-notes list, original-method restriction for cashiers vs owner override
+  methods, warehouse 403/sidebar hiding, and a full owner partial-return flow that intentionally
+  fails and is tracked in `docs/e2e-known-issues.md` (#4: credit-notes index/show eager-load
+  `cashier:id,name` on a membership relation without `name`, returning 500). The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks

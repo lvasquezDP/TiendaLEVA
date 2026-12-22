@@ -36,3 +36,11 @@ descripción clara del flujo y se documenta aquí para atacarlo en un cambio apa
 - **Comportamiento actual:** la página queda en blanco por un error de React: `Objects are not valid as a React child (found: object with keys {type, field, client, server})`. `SaleController@show` envía `review_reasons` como objetos crudos (los que guarda `SaleSyncService`: `type`, `field`, `client`, `server`, etc.) y `resources/js/pages/tenant/sales/show.tsx` los trata como strings (`reviewReasonLabel(reason)` devuelve el objeto). Además React avisa de claves duplicadas `[object Object]` en la lista de motivos. Afecta a cualquier venta con `review_reasons` no vacío, incluido el flujo de revisión desde el backoffice.
 - **Test afectado:** `muestra los motivos, pide confirmación y marca la venta como revisada` (se deja fallando intencionalmente).
 - **Estado:** abierto.
+
+### 4. El listado y el detalle de notas de crédito fallan con error 500
+
+- **Módulo / spec:** `tests/e2e/specs/returns.spec.ts` — devoluciones y notas de crédito.
+- **Comportamiento esperado:** tras registrar una devolución desde el detalle de una venta, redirige a `/app/credit-notes/{id}` mostrando la nota, y `/app/credit-notes` lista las notas emitidas.
+- **Comportamiento actual:** `CreditNoteController@index` y `CreditNoteController@show` hacen eager loading de la relación `cashier` con `cashier:id,name`, pero `CreditNote::cashier()` es una relación `belongsTo(Membership::class)` y `memberships` no tiene columna `name`. En cuanto existe una nota, `/app/credit-notes` y `/app/credit-notes/{id}` devuelven 500 con `SQLSTATE[42S22]: Column not found: 1054 Unknown column 'name' in 'SELECT' ... from memberships`. La devolución sí se persiste (nota y reposición de stock), pero el formulario queda con la petición colgada/`nprogress-busy` sin redirigir. La lista vacía sí carga porque no ejecuta el eager load.
+- **Test afectado:** `registra una devolución parcial con método distinto al original, muestra la nota y repone stock` (se deja fallando intencionalmente).
+- **Estado:** abierto.

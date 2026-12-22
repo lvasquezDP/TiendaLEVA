@@ -1042,6 +1042,176 @@ if ($salesPreviousTenant !== null) {
     $salesTenantContext->forget();
 }
 
+$returnsUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-returns@tiendaleva.test'],
+    [
+        'name' => 'Dueño Devoluciones E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$returnsCashierUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-returns-cashier@tiendaleva.test'],
+    [
+        'name' => 'Cajera Devoluciones E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$returnsTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-returns'],
+    [
+        'name' => 'Tienda Devoluciones E2E',
+        'domain' => 'e2e-returns.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($returnsTenant);
+app(SubscriptionManager::class)->startTrial($returnsTenant, $plan);
+
+$returnsTenant->memberships()->updateOrCreate(
+    ['user_id' => $returnsUser->id],
+    ['role' => 'owner'],
+);
+$returnsCashierMembership = $returnsTenant->memberships()->updateOrCreate(
+    ['user_id' => $returnsCashierUser->id],
+    ['role' => 'cashier'],
+);
+
+$returnsTenantContext = app(TenantContext::class);
+$returnsPreviousTenant = $returnsTenantContext->get();
+$returnsTenantContext->set($returnsTenant);
+
+DB::table('credit_note_items')->where('tenant_id', $returnsTenant->id)->delete();
+DB::table('credit_notes')->where('tenant_id', $returnsTenant->id)->delete();
+DB::table('cash_movements')->where('tenant_id', $returnsTenant->id)->delete();
+DB::table('sales')->where('tenant_id', $returnsTenant->id)->delete();
+$returnsTenant->cashSessions()->delete();
+DB::table('pos_number_ranges')->where('tenant_id', $returnsTenant->id)->delete();
+DB::table('pos_number_sequences')->where('tenant_id', $returnsTenant->id)->delete();
+$returnsTenant->posDevices()->get()->each->delete();
+$returnsTenant->products()->get()->each->delete();
+
+$returnsWarehouse = $returnsTenant->warehouses()->where('is_default', true)->first()
+    ?? $returnsTenant->warehouses()->orderBy('id')->firstOrFail();
+$returnsBranch = $returnsTenant->branches()->findOrFail($returnsWarehouse->branch_id);
+
+$returnsCategory = $returnsTenant->categories()->updateOrCreate(
+    ['name' => 'Devoluciones E2E'],
+    ['is_active' => true],
+);
+$returnsTax = $returnsTenant->taxes()->updateOrCreate(
+    ['name' => 'IVA Devoluciones E2E'],
+    ['rate' => 16, 'is_included' => false, 'is_active' => true],
+);
+
+$returnsProduct = $returnsTenant->products()->create([
+    'name' => 'Producto Devolución E2E',
+    'sku' => 'DEV-001',
+    'category_id' => $returnsCategory->id,
+    'tax_id' => $returnsTax->id,
+    'unit' => 'unit',
+    'price' => 100,
+    'cost' => 60,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+
+app(StockManager::class)->recordInitial($returnsProduct, $returnsWarehouse, 30, 60, $returnsUser, 1);
+
+$returnsDevice = app(PosDeviceManager::class)->create(
+    $returnsTenant,
+    $returnsBranch,
+    $returnsWarehouse,
+    'Caja Devoluciones E2E',
+)['device'];
+
+$returnsRange = app(PosNumberingService::class)->claimRange($returnsDevice, 'POS', 10);
+$returnsSync = app(SaleSyncService::class);
+$returnsDate = now()->subDays(2)->setTime(12, 0)->toIso8601String();
+
+$returnsSalePayloads = [
+    [
+        'series' => 'POS',
+        'number' => $returnsRange['start'],
+        'items' => [[
+            'product_uuid' => $returnsProduct->uuid,
+            'quantity' => '3',
+            'unit_price' => '100.00',
+            'tax_rate' => '16.00',
+            'tax_included' => false,
+        ]],
+        'payments' => [
+            ['method' => 'card', 'amount' => '348.00', 'reference' => 'AUTH-DEV-A'],
+        ],
+        'totals' => ['subtotal' => '300.00', 'tax_total' => '48.00', 'total' => '348.00'],
+    ],
+    [
+        'series' => 'POS',
+        'number' => $returnsRange['start'] + 1,
+        'items' => [[
+            'product_uuid' => $returnsProduct->uuid,
+            'quantity' => '2',
+            'unit_price' => '100.00',
+            'tax_rate' => '16.00',
+            'tax_included' => false,
+        ]],
+        'payments' => [
+            ['method' => 'cash', 'amount' => '232.00'],
+        ],
+        'totals' => ['subtotal' => '200.00', 'tax_total' => '32.00', 'total' => '232.00'],
+    ],
+    [
+        'series' => 'POS',
+        'number' => $returnsRange['start'] + 2,
+        'items' => [[
+            'product_uuid' => $returnsProduct->uuid,
+            'quantity' => '1',
+            'unit_price' => '100.00',
+            'tax_rate' => '16.00',
+            'tax_included' => false,
+        ]],
+        'payments' => [
+            ['method' => 'card', 'amount' => '116.00', 'reference' => 'AUTH-DEV-C'],
+        ],
+        'totals' => ['subtotal' => '100.00', 'tax_total' => '16.00', 'total' => '116.00'],
+    ],
+];
+
+$returnsSales = [];
+
+foreach ($returnsSalePayloads as $returnsPayload) {
+    $returnsResult = $returnsSync->push($returnsDevice, [[
+        'uuid' => (string) Str::uuid(),
+        'sold_at' => $returnsDate,
+        'cashier_uuid' => $returnsCashierMembership->uuid,
+        ...$returnsPayload,
+    ]]);
+
+    if (($returnsResult['results'][0]['status'] ?? null) !== 'accepted') {
+        throw new RuntimeException('No se pudo preparar una venta para devoluciones: '.json_encode($returnsResult['results'][0] ?? $returnsResult, JSON_UNESCAPED_UNICODE));
+    }
+
+    $returnsSales[] = $returnsTenant->sales()
+        ->where('series', 'POS')
+        ->where('number', $returnsPayload['number'])
+        ->firstOrFail();
+}
+
+if ($returnsPreviousTenant !== null) {
+    $returnsTenantContext->set($returnsPreviousTenant);
+} else {
+    $returnsTenantContext->forget();
+}
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -1396,4 +1566,33 @@ echo json_encode([
     'salesOldDate' => $salesOldAt->toDateString(),
     'salesRecentDate' => $salesRecentAt->toDateString(),
     'salesCashierName' => $salesCashierUser->name,
+    'returnsUser' => [
+        'email' => $returnsUser->email,
+        'name' => $returnsUser->name,
+        'password' => $password,
+    ],
+    'returnsCashierUser' => [
+        'email' => $returnsCashierUser->email,
+        'name' => $returnsCashierUser->name,
+        'password' => $password,
+    ],
+    'returnsTenantId' => $returnsTenant->id,
+    'returnsTenantSlug' => $returnsTenant->slug,
+    'returnsTenantName' => $returnsTenant->name,
+    'returnsBranchId' => $returnsBranch->id,
+    'returnsBranchName' => $returnsBranch->name,
+    'returnsWarehouseId' => $returnsWarehouse->id,
+    'returnsWarehouseName' => $returnsWarehouse->name,
+    'returnsProductName' => $returnsProduct->name,
+    'returnsProductSku' => $returnsProduct->sku,
+    'returnsDeviceId' => $returnsDevice->id,
+    'returnsDeviceName' => $returnsDevice->name,
+    'returnsOwnerSaleId' => $returnsSales[0]->id,
+    'returnsOwnerSaleFolio' => $returnsSales[0]->folio(),
+    'returnsCashierSaleId' => $returnsSales[1]->id,
+    'returnsCashierSaleFolio' => $returnsSales[1]->folio(),
+    'returnsValidationSaleId' => $returnsSales[2]->id,
+    'returnsValidationSaleFolio' => $returnsSales[2]->folio(),
+    'returnsOwnerName' => $returnsUser->name,
+    'returnsCashierName' => $returnsCashierUser->name,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;
