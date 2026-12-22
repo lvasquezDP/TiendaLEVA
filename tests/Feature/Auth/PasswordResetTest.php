@@ -65,6 +65,7 @@ class PasswordResetTest extends TestCase
 
             $response
                 ->assertSessionHasNoErrors()
+                ->assertSessionHas('status', 'Your password has been reset!')
                 ->assertRedirect(route('login'));
 
             return true;

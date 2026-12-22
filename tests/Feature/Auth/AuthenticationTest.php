@@ -37,6 +37,8 @@ class AuthenticationTest extends TestCase
         $this->post('/login', [
             'email' => $user->email,
             'password' => 'wrong-password',
+        ])->assertSessionHasErrors([
+            'email' => 'These credentials do not match our records.',
         ]);
 
         $this->assertGuest();

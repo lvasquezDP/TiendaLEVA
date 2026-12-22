@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
-import { paymentMethodLabel, reviewReasonLabel, saleStatusVariant } from '@/lib/sales';
+import { paymentMethodLabel, reviewReasonKey, reviewReasonLabel, saleStatusVariant, type SaleReviewReason } from '@/lib/sales';
 import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
@@ -59,7 +59,7 @@ interface SaleShowProps {
         number: number;
         status: string;
         status_label: string;
-        review_reasons: string[];
+        review_reasons: SaleReviewReason[];
         subtotal: string;
         discount_total: string;
         tax_total: string;
@@ -227,8 +227,8 @@ export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
                             Esta venta fue marcada para revisión
                         </p>
                         <ul className="list-inside list-disc space-y-1">
-                            {sale.review_reasons.map((reason) => (
-                                <li key={reason}>{reviewReasonLabel(reason)}</li>
+                            {sale.review_reasons.map((reason, index) => (
+                                <li key={reviewReasonKey(reason, index)}>{reviewReasonLabel(reason)}</li>
                             ))}
                         </ul>
                         {sale.reviewed_at && (

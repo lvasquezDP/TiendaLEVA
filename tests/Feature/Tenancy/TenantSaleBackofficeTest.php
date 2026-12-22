@@ -144,6 +144,36 @@ class TenantSaleBackofficeTest extends TestCase
                 ->where('sale.review_reasons.1', 'totals_mismatch'));
     }
 
+    public function test_sale_show_keeps_structured_review_reasons_for_the_frontend(): void
+    {
+        $sale = $this->createSale([
+            'status' => SaleStatus::NeedsReview,
+            'review_reasons' => [
+                [
+                    'type' => 'totals_mismatch',
+                    'field' => 'total',
+                    'client' => '400.00',
+                    'server' => '348.00',
+                ],
+                [
+                    'type' => 'payments_mismatch',
+                    'client' => '100.00',
+                    'server' => '348.00',
+                ],
+            ],
+        ]);
+
+        $this->get(route('tenant.sales.show', $sale))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('tenant/sales/show')
+                ->has('sale.review_reasons', 2)
+                ->where('sale.review_reasons.0.type', 'totals_mismatch')
+                ->where('sale.review_reasons.0.client', '400.00')
+                ->where('sale.review_reasons.1.type', 'payments_mismatch')
+                ->where('sale.review_reasons.1.server', '348.00'));
+    }
+
     public function test_marking_a_sale_reviewed_updates_status_and_audit(): void
     {
         $sale = $this->createSale([

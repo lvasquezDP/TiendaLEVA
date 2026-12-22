@@ -17,7 +17,7 @@ class CreditNoteController extends TenantController
     public function index(Request $request): Response
     {
         $creditNotes = CreditNote::query()
-            ->with(['sale:id,series,number', 'cashier:id,name'])
+            ->with(['sale:id,series,number'])
             ->withCount('items')
             ->orderByDesc('returned_at')
             ->orderByDesc('id')
@@ -51,7 +51,6 @@ class CreditNoteController extends TenantController
             'sale:id,series,number,uuid,total',
             'branch:id,name',
             'warehouse:id,name',
-            'cashier:id,name',
             'creator:id,name',
         ]);
 

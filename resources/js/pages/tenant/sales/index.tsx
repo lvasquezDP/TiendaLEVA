@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
-import { saleStatusVariant } from '@/lib/sales';
+import { saleStatusVariant, type SaleReviewReason } from '@/lib/sales';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { Eye, Search } from 'lucide-react';
@@ -18,7 +18,7 @@ interface SaleRow {
     sold_at: string | null;
     status: string;
     status_label: string;
-    review_reasons: string[];
+    review_reasons: SaleReviewReason[];
     items_count: number;
     subtotal: string;
     tax_total: string;
