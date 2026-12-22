@@ -1,7 +1,7 @@
 # PROYECT_CONTEXT.md — TiendaLEVA
 
 > Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
-> Última actualización: **2026-12-22**.
+> Última actualización: **2026-12-22** (cobro automático y paquetes).
 >
 > Leyenda:
 > - `[x]` hecho y probado.
@@ -18,31 +18,33 @@ Cada negocio (tenant) se registra, paga una mensualidad, tiene su propio subdomi
 de forma aislada. La plataforma tiene un panel propio para administrar todas las tiendas,
 suscripciones y métricas.
 
-**Estado general:** Fase 0 completada. Fase 1 casi completa (falta cobro automático). Fase 2 en
-curso: catálogo, inventario y compras operativos (incluye edición de borradores, deduplicación de
-documentos y lectura de facturas de proveedor en México: XML CFDI en Tanda 1A, PDF/fotos con
-Tesseract local en Tanda 1B y QR + creación de producto en revisión + drivers nube/IA configurables
-en Tanda 1C). La sincronización 2A, 2B y 2C está hecha: UUIDs y tombstones en entidades
-sincronizables, contrato en `docs/sync-contract.md`, emparejamiento/autenticación de terminales POS
-(`/app/pos-devices`, `/api/pos/pair`, `/api/pos/me`), `GET /api/pos/sync/pull` incremental de
-catálogo/stock/tombstones con cursor opaco/filtro/paginación, `POST /api/pos/sync/push` idempotente
-de ventas/líneas/pagos con descuento de stock vía `StockManager` y `POST /api/pos/sync/numbering/claim`
-para rangos de folios por terminal. La importación CSV de catálogo (Tanda 2D), el backoffice de
-ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C) y las sesiones de
-caja por terminal con backoffice `/app/cash-sessions`, sync y apertura/cierre/arqueo offline en el
-POS (Tandas 3D/4A), los roles/permisos/equipo del backoffice (Tanda 3E), el cajero/PIN con
-atribución en el POS (Tanda 4B), las devoluciones/notas de crédito con backoffice y POS
-(Tanda 3F), los descuentos por línea con propina (Tanda 3G), el endurecimiento offline del POS
-(Tanda 4C: rangos pre-reclamados, reintentos con backoff, storage persistente, cola/mantenimiento,
-actualización controlada, pantalla completa y prueba Playwright de red intermitente) y los reportes
-básicos (Tanda 5A: ventas, utilidad, productos, cajeros, cajas y métodos de pago en `/app/reports`)
-los movimientos manuales de efectivo (retiros/depósitos/ajustes desde el POS con
-`POST /api/pos/sync/cash-movements`, auditoría y efecto en caja), los reportes avanzados
-(inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, y
-exportación CSV/Excel), los reportes programados por correo, el chat/soporte en tiempo real con
-asistente IA y escalamiento humano, y los pagos a proveedores también están hechos; faltan la
-validación con documentos reales/credenciales externas y el cobro automático; producción sigue
-pendiente.
+**Estado general:** Fase 0 completada. Fase 1 completa en cobro automático: paquetes con precio
+mensual con IVA incluido, límites y funciones, suscripciones con Stripe o MercadoPago seleccionable
+por `.env`, webhooks idempotentes, portal/cancelación, periodo de gracia de 5 días y activación
+manual desde `/admin`. Fase 2 en curso: catálogo, inventario y compras operativos (incluye edición de
+borradores, deduplicación de documentos, pagos a proveedores con cuentas por pagar reales y lectura de
+facturas de proveedor en México: XML CFDI en Tanda 1A, PDF/fotos con Tesseract local en Tanda 1B y QR
++ creación de producto en revisión + drivers nube/IA configurables en Tanda 1C). La sincronización 2A,
+2B y 2C está hecha: UUIDs y tombstones en entidades sincronizables, contrato en `docs/sync-contract.md`,
+emparejamiento/autenticación de terminales POS (`/app/pos-devices`, `/api/pos/pair`, `/api/pos/me`),
+`GET /api/pos/sync/pull` incremental de catálogo/stock/tombstones con cursor opaco/filtro/paginación,
+`POST /api/pos/sync/push` idempotente de ventas/líneas/pagos con descuento de stock vía `StockManager`
+y `POST /api/pos/sync/numbering/claim` para rangos de folios por terminal. La importación CSV de
+catálogo (Tanda 2D), el backoffice de ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en
+espera (3B/3C) y las sesiones de caja por terminal con backoffice `/app/cash-sessions`, sync y
+apertura/cierre/arqueo offline en el POS (Tandas 3D/4A), los roles/permisos/equipo del backoffice
+(Tanda 3E), el cajero/PIN con atribución en el POS (Tanda 4B), las devoluciones/notas de crédito con
+backoffice y POS (Tanda 3F), los descuentos por línea con propina (Tanda 3G), el endurecimiento
+offline del POS (Tanda 4C: rangos pre-reclamados, reintentos con backoff, storage persistente,
+cola/mantenimiento, actualización controlada, pantalla completa y prueba Playwright de red
+intermitente) y los reportes básicos (Tanda 5A: ventas, utilidad, productos, cajeros, cajas y métodos
+de pago en `/app/reports`), los movimientos manuales de efectivo (retiros/depósitos/ajustes desde el
+POS con `POST /api/pos/sync/cash-movements`, auditoría y efecto en caja), los reportes avanzados
+(inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, y exportación
+CSV/Excel), los reportes programados por correo, el chat/soporte en tiempo real con asistente IA y
+escalamiento humano, y los pagos a proveedores también están hechos; faltan la validación con
+documentos reales/credenciales externas, credenciales reales de cobro y facturación fiscal
+(CFDI/PAC queda para un sistema separado); producción sigue pendiente.
 
 ---
 
@@ -60,6 +62,7 @@ pendiente.
 | Correo local | SMTP en `127.0.0.1:1025`; tests usan driver `array` |
 | CI | GitHub Actions: build, TypeScript, Pint y tests |
 | API POS | `routes/api.php` bajo `/api/pos`; emparejamiento por código, Bearer token hasheado (sin Sanctum), pull incremental, push de ventas y numeración |
+| Cobro de suscripciones | `BILLING_GATEWAY=manual|stripe|mercadopago`; Checkout/Portal de Stripe y `preapproval` de MercadoPago; webhooks firmados en `/webhooks/billing/{provider}`; gracia `BILLING_GRACE_DAYS=5`; scheduler `billing:process-subscriptions` |
 
 **Comandos principales**
 
@@ -73,6 +76,7 @@ php artisan migrate --seed           # migraciones + datos demo
 php artisan schedule:list            # recordatorios y reportes programados
 php artisan tenants:send-trial-reminders
 php artisan reports:send-scheduled
+php artisan billing:process-subscriptions  # pruebas vencidas, gracia y cancelaciones
 ```
 
 ---
@@ -98,7 +102,9 @@ Plataforma (SaaS)
         │     └── Purchase / compra
         │           └── PurchaseItem
         ├── StockMovement (inicial, ajuste, transferencia, compra, futuras ventas)
-        └── Subscription → Plan
+        └── Subscription (proveedor, gracia, cancelación) → Plan / paquete (precio IVA incluido,
+              límites numéricos y features JSON)
+BillingWebhookEvent (plataforma: provider + event_id idempotente, payload y processed_at)
 ```
 
 ### Separación de superficies
@@ -107,10 +113,11 @@ Plataforma (SaaS)
 |---|---|---|
 | `/` | Landing | Público |
 | `/register` | Registro de negocio + trial + dueño | Público |
-| `/dashboard` | Cuenta central: “Mis tiendas” (negocios del usuario) | Usuarios autenticados |
+| `/dashboard` | Cuenta central: “Mis tiendas”, suscripción, uso, checkout/portal/cancelar (dueño/admin plataforma) | Usuarios autenticados |
 | `/stores/{tenant}/settings` | Configuración inicial/tienda | Dueño/admin del tenant o platform admin |
 | `/app` | Workspace operativo de una tienda | Miembros del tenant; platform admin para soporte |
-| `/admin` | Panel de plataforma: todas las tiendas, planes, suscripciones | Solo `is_platform_admin` |
+| `/admin` | Panel de plataforma: tiendas, paquetes, suscripciones | Solo `is_platform_admin` |
+| `/webhooks/billing/{provider}` | Webhooks firmados de Stripe/MercadoPago (sin CSRF) | Proveedor de pago |
 | `/pos` | POS PWA (Fases 3/4): emparejamiento, catálogo, ventas, devoluciones, caja y cajero/PIN offline | Terminal emparejada por tienda |
 
 **Importante:** “Mis tiendas” son cuentas de negocio, no sucursales. Las sucursales viven dentro del
@@ -123,6 +130,8 @@ tenant y se gestionan en `/app/locations`.
 - `App\Tenancy\TenantContext`: tienda activa durante la petición.
 - `ResolveTenant`: resuelve por subdominio/dominio; `X-Tenant` solo en local/testing.
 - `tenant.required` + `tenant.member` protegen `/app`; platform admins pueden entrar.
+- `tenant.can:<permiso>` aplica roles/permisos; `tenant.feature:<feature>` aplica funciones del
+  paquete (platform admin exento) y responde 403 si el paquete no la incluye.
 - Regla: toda tabla de negocio debe tener `tenant_id`, usar el trait e incluir `tenant_id` en sus
   índices únicos. Cada módulo necesita pruebas de aislamiento.
 
@@ -161,28 +170,61 @@ tenant y se gestionan en `/app/locations`.
 - [x] Tests forzados a SQLite en memoria (CI no depende de MariaDB).
 - [x] MariaDB local y seed demo.
 
-## Fase 1 — Onboarding, planes y facturación manual
+## Fase 1 — Onboarding, paquetes y facturación automática
 
-**Estado: casi completa. Falta cobro automático.**
+**Estado: completa en cobro automático y paquetes; faltan credenciales reales de producción,
+precios definitivos y facturación fiscal (CFDI/PAC diferida a un sistema separado).**
 
 - [x] Registro que crea usuario + tienda + trial de 14 días + membresía `owner`.
 - [x] Slugs normalizados, reservados y únicos por tienda.
 - [x] `RegisterRequest` (validación fuera del controlador).
-- [x] Planes CRUD en `/admin/plans`.
-- [x] Suscripción por tenant con estados `trialing`, `active`, `past_due`, `suspended`, `canceled`.
-- [x] Acciones manuales en `/admin/tenants`: extender prueba, activar con plan, suspender.
-- [x] Correo de bienvenida, prueba extendida, suscripción activada y tienda suspendida.
+- [x] Paquetes (`plans`, antes “planes”) CRUD en `/admin/plans` con etiqueta **paquetes**: precio
+      mensual con **IVA incluido**, moneda, `stripe_price_id`, límites numéricos (`max_employees`,
+      `max_pos_devices`, `max_warehouses`, `max_branches`, `max_products`, `max_suppliers`; `null` =
+      ilimitado, `0` = no permitido) y `features` JSON (`supplier_documents`, `advanced_reports`,
+      `scheduled_reports`, `support_chat`; `null` legado = todas, `[]` = ninguna).
+- [x] Suscripción por tenant con estados `trialing`, `active`, `past_due`, `suspended`, `canceled` y
+      campos de proveedor (`billing_provider`, `provider_customer_id`, `provider_subscription_id`,
+      `provider_status`, `cancel_at_period_end`, `grace_ends_at`, `last_payment_at`,
+      `last_payment_failed_at`, `canceled_at`).
+- [x] Acciones manuales en `/admin/tenants`: extender prueba, activar con paquete, suspender.
+- [x] Límites aplicados centralmente con `PlanAccess` y `PlanLimitException` en empleados (sin contar
+      al dueño), terminales POS, sucursales/almacenes, productos, proveedores, productos nuevos por
+      CSV e importación desde factura de proveedor. Bajar de límite no borra datos: solo bloquea
+      creaciones nuevas; editar/actualizar sigue permitido.
+- [x] Funciones de paquete aplicadas con middleware `tenant.feature`: bloquea facturas de proveedor,
+      reportes avanzados/exportaciones, reportes programados y chat de soporte; sidebar, panel y
+      reportes reciben `tenantFeatures`/`features` para ocultar lo no incluido. Platform admin exento.
+- [x] Correo de bienvenida, prueba extendida, suscripción activada, pago recibido, pago fallido con
+      gracia, suscripción cancelada y tienda suspendida.
 - [x] Recordatorio de fin de prueba (comando + scheduler diario 09:00).
+- [x] Cobro automático con **Stripe** o **MercadoPago** seleccionable en `.env`
+      (`BILLING_GATEWAY=manual|stripe|mercadopago`, default `manual`) mediante `BillingManager` +
+      `BillingGateway`: Stripe Checkout Session (`mode=subscription`), portal de pagos y cancelación
+      al final del periodo; MercadoPago `preapproval` mensual y cancelación.
+- [x] Webhooks públicos firmados e idempotentes (`/webhooks/billing/stripe` y
+      `/webhooks/billing/mercadopago`, CSRF exento) verificados con `Stripe-Signature` / `x-signature`,
+      guardados en `billing_webhook_events` (único `provider+event_id`) y procesados por
+      `ProcessBillingWebhook`; eventos Stripe de checkout, suscripción, factura pagada/fallida y
+      borrado; MercadoPago preapproval y authorized_payments con consulta a su API.
+- [x] Ciclo de vida centralizado en `SubscriptionManager`: prueba vencida o pago fallido pasa a
+      `past_due` con `grace_ends_at = vencimiento + BILLING_GRACE_DAYS` (5 días por defecto); al
+      expirar la gracia suspende tienda y suscripción; cancelación programada se ejecuta al final del
+      periodo; pago exitoso reactiva y limpia la gracia. Scheduler `billing:process-subscriptions`
+      cada 10 minutos.
+- [x] Dashboard central `/dashboard` muestra paquete (precio con IVA incluido), uso por recurso y
+      funciones; solo dueño o admin de plataforma puede iniciar checkout, abrir portal o cancelar.
 - [x] Configuración inicial de tienda: nombre, moneda, zona horaria y pie de ticket.
 - [x] Página de configuración con layout central o de tenant según contexto.
 - [x] Mensajes flash en el workspace.
-- [ ] Stripe (suscripciones/checkout).
-- [ ] MercadoPago (preapproval/checkout).
-- [ ] Webhooks idempotentes de pago.
-- [ ] Facturas/recibos de suscripción y historial de pagos.
-- [ ] Cobro automático, reintentos y `past_due` automático.
-- [ ] Precios definitivos de planes (el plan sembrado `basico` tiene precio 0 como marcador).
-- [ ] Correos de cobro fallido/cancelación y preferencias de notificación.
+- [x] Reinicio de prueba desde `/admin` y registro de correos en cola (`BillingNotifier`).
+- [ ] Credenciales reales/sandbox de Stripe y MercadoPago y validación de webhooks en producción.
+- [ ] Facturas/recibos de suscripción e historial de pagos locales (el historial vive en el
+      proveedor).
+- [ ] Precios definitivos de paquetes (el seeder crea `basico` con precio 0 como marcador).
+- [ ] Preferencias de notificación de cobro por usuario/tienda.
+- [ ] Facturación fiscal CFDI/PAC (diferida a un sistema de facturación separado; los precios se
+      manejan con IVA incluido).
 
 ## Fase 2 — Catálogo, inventario y compras
 
@@ -247,7 +289,9 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
 - [x] Referencia polimórfica compra → movimiento de stock.
 - [x] Edición de compras en borrador con recálculo de líneas y totales.
 - [x] Filtro por rango de fechas en el historial de compras.
-- [ ] Pagos a proveedores / cuentas por pagar.
+- [x] Pagos a proveedores / cuentas por pagar: `purchase_payments` inmutables vía
+      `PurchasePaymentManager` (solo compras recibidas, monto positivo contra saldo con
+      `lockForUpdate`), detalle con pagado/saldo/historial y reportes/CxP con pagos reales.
 - [x] Lectura XML CFDI 4.0/3.3 (México): emisor/RFC, folio o UUID, fecha, moneda, conceptos,
       impuestos trasladados por línea y totales (`CfdiXmlExtractor` + `config/purchasing.php`).
       Las retenciones se guardan en metadata pero no se descuentan del costo de compra; el aviso de
@@ -353,8 +397,10 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       `expected_amount = opening_amount + pagos en efectivo de ventas vinculadas`, contado,
       diferencia y notas; las ventas aceptan `cash_session_uuid` de una sesión abierta de la misma
       terminal. `/api/pos/me` y `/api/pos/pair` exponen `cash_session`; backoffice `/app/cash-sessions`
-      con filtros y detalle. Movimientos manuales de efectivo (retiros/depósitos/ajustes) quedan para
-      una tanda posterior.
+      con filtros y detalle. Los movimientos manuales de efectivo (retiros/depósitos/ajustes por
+      `POST /api/pos/sync/cash-movements`, tabla `cash_movements`, idempotentes por UUID y con efecto
+      firmado en el esperado) se completaron en la Tanda 4C/5 junto con el modal del POS y el detalle
+      auditable en caja.
 - [x] Tanda 4A: caja offline en el POS `/pos` (`resources/js/pos/cash.ts` + `cash_events` en
       Dexie): apertura con fondo inicial, chip de caja abierta, cierre con arqueo local
       (fondo + pagos en efectivo de ventas locales), notas y resumen de cierre; bloquea el cobro
@@ -504,10 +550,11 @@ con IA y escalamiento humano hechos).**
       vivo para sesiones abiertas y diferencias.
 - [x] Tanda 5B (reportes avanzados): inventario valorizado actual (stock × costo), stock bajo,
       rotación estimada (costo neto vendido / valor actual del inventario), compras del periodo
-      separadas por estado y agrupadas por proveedor, cuentas por pagar estimadas (compras
-      recibidas; sin registro de pagos a proveedores) y exportación CSV UTF-8 con BOM de resumen,
-      ventas diarias, métodos de pago, productos, cajeros, cajas, inventario, compras y
-      proveedores en `GET /app/reports/export/{section}`.
+      separadas por estado y agrupadas por proveedor, cuentas por pagar reales (compras recibidas
+      menos pagos registrados) y exportación CSV UTF-8 con BOM de resumen, ventas diarias, métodos
+      de pago, productos, cajeros, cajas, inventario, compras, proveedores y pagos a proveedores en
+      `GET /app/reports/export/{section}/{format?}` (también Excel SpreadsheetML `.xls`; exportaciones
+      y secciones avanzadas sujetas a la función `advanced_reports` del paquete).
 - [x] Pagos a proveedores y CxP real: tabla/modelo `purchase_payments` (monto, método
       efectivo/transferencia/tarjeta/cheque, fecha, referencia, notas, usuario snapshot),
       `PurchasePaymentManager` con bloqueo/validación de saldo y solo compras recibidas,
@@ -560,7 +607,11 @@ con IA y escalamiento humano hechos).**
 
 ## 5. Pendientes transversales
 
-- [ ] Cobros automáticos (Stripe/MercadoPago), webhooks e invoices.
+- [x] Cobros automáticos (Stripe y MercadoPago seleccionables por `.env`), checkout/portal/cancelación,
+      webhooks idempotentes, paquetes con límites/funciones, periodo de gracia de 5 días y correos de
+      cobro; faltan credenciales reales/sandbox de producción y facturación fiscal CFDI/PAC (diferida).
+- [x] Suscripciones con prueba vencida → `past_due` con gracia → suspensión automática y cancelación
+      programada al final del periodo vía `billing:process-subscriptions`.
 - [~] Lectura de facturas/tickets de proveedor: XML CFDI (México), OCR local con Tesseract
       (PDF/fotos), QR + prellenado de cabecera, creación de producto en revisión y drivers nube/IA
       (deshabilitados por defecto) hechos; faltan credenciales/pruebas reales de proveedores
@@ -581,8 +632,9 @@ con IA y escalamiento humano hechos).**
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 217 tests / 3741 assertions en la suite PHP al cierre de esta actualización; Playwright
-      E2E del POS es manual (no CI).
+- [~] Tests: 241 tests / 4150 assertions en la suite PHP al cierre de esta actualización (incluye
+      `BillingCheckoutTest`, `BillingWebhookTest`, `BillingLifecycleTest`, `PlanLimitsTest` y
+      `PlanManagementTest` con `Http::fake`); Playwright E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
       middleware `tenant.can`, props compartidos y `/app/team` con PIN POS (Tandas 3E/4B).
@@ -725,6 +777,36 @@ con IA y escalamiento humano hechos).**
     `routes/channels.php` con aislamiento por tenant y `is_platform_admin`; `config/filament.php`
     configura Echo para `/admin/soporte`. Añadir notificaciones por correo del chat queda para
     después; actualizar `SupportChatTest`, `SupportInboxTest` y estos invariantes al cambiarlo.
+29. La facturación de suscripciones vive en `SubscriptionManager` (`startTrial`, `extendTrial`,
+    `activate`, `suspend`, `attachProviderDetails`, `activateFromProvider`, `renewFromProvider`,
+    `markPastDue`, `markCancelAtPeriodEnd`, `markCanceled` y `processScheduledBilling`); ningún
+    controlador muta estados de suscripción/tienda a mano. Los paquetes (`plans`, etiqueta
+    **paquetes** en `/admin/plans`) llevan precio mensual con **IVA incluido**, `stripe_price_id`,
+    límites numéricos (`max_employees`, `max_pos_devices`, `max_warehouses`, `max_branches`,
+    `max_products`, `max_suppliers`; `null` = ilimitado, `0` = bloqueado) y `features` JSON
+    (`supplier_documents`, `advanced_reports`, `scheduled_reports`, `support_chat`; `null` legado =
+    todas, `[]` = ninguna). Los límites se aplican al crear (empleados sin contar al dueño,
+    terminales POS, sucursales/almacenes, productos, proveedores, productos nuevos por CSV y
+    creación desde factura) con `PlanAccess::ensureWithinLimit` y `PlanLimitException` (422 JSON o
+    flash de error); bajar de límite nunca borra datos existentes, solo bloquea altas nuevas. Las
+    funciones se aplican en rutas con middleware `tenant.feature:<feature>` (403; platform admin
+    exento) y se reflejan en props compartidos `tenantFeatures`/`useTenantFeatures()` y
+    `advancedEnabled`; no confiar solo en ocultar UI. `BillingManager` selecciona
+    `StripeGateway` o `MercadoPagoGateway` según `BILLING_GATEWAY` (default `manual` con activación
+    manual en `/admin/tenants`). Checkout, portal y cancelación son solo para dueño o platform
+    admin (`TenantPolicy::manageBilling`) desde `/dashboard` (`BillingController`). Los webhooks
+    `/webhooks/billing/{provider}` son públicos sin CSRF pero exigen firma válida, se guardan una
+    sola vez por `(provider, event_id)` en `billing_webhook_events` y procesan con
+    `ProcessBillingWebhook`; nunca se confía en IDs de tenant sin verificar/relacionar el payload.
+    Prueba vencida o pago fallido pasa a `past_due` con `grace_ends_at = vencimiento + 5 días`;
+    `billing:process-subscriptions` (cada 10 minutos) suspende al expirar la gracia o al terminar
+    un periodo con `cancel_at_period_end`, y un pago/reactivación limpia la gracia. Los correos
+    salen por `BillingNotifier` (`SubscriptionActivatedMail`, `PaymentReceivedMail`,
+    `PaymentFailedMail`, `SubscriptionCanceledMail`, `TenantSuspendedMail`, `TrialEndingSoonMail`,
+    `TrialExtendedMail`, `TenantWelcomeMail`). CFDI/PAC queda para un sistema fiscal separado.
+    Mantener `PlanLimitsTest`, `BillingCheckoutTest`, `BillingWebhookTest`, `BillingLifecycleTest`,
+    `BillingMailTest` y `PlanManagementTest` en verde; los tests de proveedores usan `Http::fake` y
+    nunca credenciales reales.
 
 ---
 
@@ -740,7 +822,10 @@ con IA y escalamiento humano hechos).**
   implementados pero deshabilitados por defecto: falta decidir proveedor/credenciales definitivos y
   validarlos con documentos reales; la descarga automática de XML desde el QR queda descartada por
   ahora por seguridad (SSRF).
-- **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
+- **Cobros:** Stripe y MercadoPago implementados y seleccionables globalmente con
+  `BILLING_GATEWAY` (no por tienda); default `manual`. Planes mensuales por ahora (anual después),
+  precios capturados con **IVA incluido**; el cobro automático solo para dueño (platform admin puede
+  dar soporte). Faltan credenciales reales/sandbox y precios definitivos.
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
   caja por terminal con backoffice/sync (3D), caja offline en el POS (4A), roles/equipo del
   backoffice (3E), cajero/PIN con atribución (4B), devoluciones/notas de crédito (3F),
@@ -750,7 +835,8 @@ con IA y escalamiento humano hechos).**
   sistema operativo.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
-  proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
+  proveedor); CFDI/PAC de las suscripciones de TiendaLEVA queda diferido para un sistema de
+  facturación fiscal separado que podrá integrarse después.
 
 ---
 
@@ -771,17 +857,21 @@ con IA y escalamiento humano hechos).**
 | `17451c7` | Entorno Docker de desarrollo y documentación. |
 | `cc046f2` | Edición de compras en borrador, deduplicación y filtros por fecha. |
 | `78b2cd1` | Bloqueo de borrado de productos con historial de stock. |
+| `3b66389` | Chat de soporte en tiempo real en `/app/support` y bandeja `/admin/soporte`. |
+| `31bd7e2` | Correcciones E2E de auth, ventas y notas de crédito. |
+| `0a3403e` | Cobro automático con Stripe/MercadoPago y paquetes con límites/funciones, gracia y webhooks. |
 
 ---
 
 ## 9. Próximo paso recomendado
 
-1. Validación en hardware real/impresión silenciosa del POS y endurecimiento de producción
+1. Configurar credenciales reales/sandbox de Stripe y MercadoPago, validar webhooks y precios
+   definitivos de los paquetes en producción.
+2. Validación en hardware real/impresión silenciosa del POS y endurecimiento de producción
    (backups, monitoreo, 2FA, despliegue y beta).
-2. Validar facturas de proveedor con documentos reales/credenciales externas y cobros automáticos
-   de Fase 1 (pasarela, suscripción recurrente, webhooks idempotentes).
-3. Configuración avanzada de tienda, dashboard de plataforma con métricas reales e impersonation
-   de soporte con auditoría.
+3. Validar facturas de proveedor con documentos reales/credenciales externas; configuración avanzada
+   de tienda, dashboard de plataforma con métricas reales e impersonation de soporte con auditoría.
+4. Integrar facturación fiscal CFDI/PAC mediante un sistema separado cuando se decida.
 
 > Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay
 > una limitación. Mantener las fases y los invariantes actualizados cuando cambie el diseño.
