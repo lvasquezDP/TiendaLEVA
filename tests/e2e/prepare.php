@@ -1,27 +1,59 @@
 <?php
 
 /**
- * Prepara datos deterministas para la prueba Playwright del POS y publica un
- * JSON en stdout con el código de emparejamiento y el producto de prueba.
+ * Prepara datos deterministas para las pruebas Playwright y publica un JSON
+ * en stdout con el estado que consumen los tests (`tests/e2e/.state.json`).
  *
- * Uso:
+ * Uso local (composer dev):
  *   php tests/e2e/prepare.php > tests/e2e/.state.json
+ *
+ * Uso con Docker:
  *   docker compose exec -T app php tests/e2e/prepare.php > tests/e2e/.state.json
  */
 
+use App\Models\CashSession;
+use App\Models\Plan;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Billing\SubscriptionManager;
 use App\Services\Inventory\StockManager;
+use App\Services\Pos\CashSessionManager;
 use App\Services\Pos\PosDeviceManager;
 use App\Services\Tenancy\TenantProvisioner;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 
 require __DIR__.'/../../vendor/autoload.php';
 
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+
+$runId = strtolower(Str::random(8));
+$password = 'password';
+
+$plan = Plan::query()->updateOrCreate(
+    ['slug' => 'basico'],
+    [
+        'name' => 'Plan Básico',
+        'price' => 0,
+        'currency' => 'MXN',
+        'interval' => 'monthly',
+        'description' => 'Plan inicial. Edita el precio y las condiciones desde /admin.',
+        'is_active' => true,
+    ],
+);
+
+$platformAdmin = User::query()->updateOrCreate(
+    ['email' => 'admin@tiendaleva.test'],
+    [
+        'name' => 'Platform Admin',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => true,
+    ],
+);
 
 $slug = 'pos-e2e';
 
@@ -37,32 +69,63 @@ $tenant = Tenant::query()->updateOrCreate(
     ],
 );
 
-$owner = User::query()->updateOrCreate(
-    ['email' => 'e2e-owner@tiendaleva.test'],
+$ensureMember = function (string $email, string $name, string $role, ?string $pin = null) use ($tenant, $password): User {
+    $user = User::query()->updateOrCreate(
+        ['email' => $email],
+        [
+            'name' => $name,
+            'password' => Hash::make($password),
+            'email_verified_at' => now(),
+            'is_platform_admin' => false,
+        ],
+    );
+
+    $membership = $tenant->memberships()->updateOrCreate(
+        ['user_id' => $user->id],
+        ['role' => $role],
+    );
+
+    if ($pin !== null) {
+        $pinSalt = Str::random(32);
+
+        $membership->update([
+            'uuid' => $membership->uuid ?: (string) Str::uuid(),
+            'pos_pin_salt' => $pinSalt,
+            'pos_pin_hash' => hash('sha256', $pinSalt.':'.$pin),
+            'pos_pin_set_at' => now(),
+        ]);
+    } else {
+        $membership->update([
+            'uuid' => $membership->uuid ?: (string) Str::uuid(),
+            'pos_pin_salt' => null,
+            'pos_pin_hash' => null,
+            'pos_pin_set_at' => null,
+        ]);
+    }
+
+    return $user;
+};
+
+$owner = $ensureMember('e2e-owner@tiendaleva.test', 'Dueño E2E', 'owner', '1234');
+$tenantAdmin = $ensureMember('e2e-admin@tiendaleva.test', 'Administrador E2E', 'admin');
+$cashier = $ensureMember('e2e-cashier@tiendaleva.test', 'Cajera E2E', 'cashier', '1234');
+$warehouseUser = $ensureMember('e2e-warehouse@tiendaleva.test', 'Almacén E2E', 'warehouse');
+
+$resetUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-reset@tiendaleva.test'],
     [
-        'name' => 'Dueño E2E',
-        'password' => Hash::make('password'),
+        'name' => 'Usuario Reset E2E',
+        'password' => Hash::make($password),
         'email_verified_at' => now(),
+        'is_platform_admin' => false,
     ],
 );
 
-$membership = $tenant->memberships()->updateOrCreate(
-    ['user_id' => $owner->id],
-    ['role' => 'owner'],
-);
-
-$cashierPin = '1234';
-$pinSalt = Str::random(32);
-
-$membership->update([
-    'uuid' => $membership->uuid ?: (string) Str::uuid(),
-    'pos_pin_salt' => $pinSalt,
-    'pos_pin_hash' => hash('sha256', $pinSalt.':'.$cashierPin),
-    'pos_pin_set_at' => now(),
-]);
+$resetToken = Password::broker()->createToken($resetUser);
 
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
+app(SubscriptionManager::class)->startTrial($tenant, $plan);
 
 $branch = $tenant->branches()->orderBy('id')->firstOrFail();
 $warehouse = $tenant->warehouses()
@@ -70,19 +133,36 @@ $warehouse = $tenant->warehouses()
     ->orderBy('id')
     ->firstOrFail();
 
-$tax = $tenant->taxes()->firstOrCreate(
+$secondBranch = $tenant->branches()->updateOrCreate(
+    ['name' => 'Sucursal E2E 2'],
+    ['is_active' => true],
+);
+
+$secondWarehouse = $tenant->warehouses()->updateOrCreate(
+    ['branch_id' => $secondBranch->id, 'name' => 'Almacén E2E 2'],
+    ['code' => 'E2E-2', 'is_default' => false],
+);
+
+$tax = $tenant->taxes()->updateOrCreate(
     ['name' => 'IVA 16%'],
     ['rate' => 16, 'is_included' => false, 'is_active' => true],
 );
 
-$product = $tenant->products()->firstOrCreate(
+$category = $tenant->categories()->updateOrCreate(
+    ['name' => 'Bebidas E2E'],
+    ['is_active' => true],
+);
+
+$product = $tenant->products()->updateOrCreate(
     ['sku' => 'E2E-1'],
     [
         'name' => 'Producto E2E',
+        'barcode' => '7501234567890',
+        'category_id' => $category->id,
+        'tax_id' => $tax->id,
         'unit' => 'unit',
         'price' => 100,
         'cost' => 60,
-        'tax_id' => $tax->id,
         'track_stock' => true,
         'is_active' => true,
     ],
@@ -92,25 +172,73 @@ $stockManager = app(StockManager::class);
 $stock = $product->stocks()->where('warehouse_id', $warehouse->id)->first();
 
 if ($stock === null) {
-    $stockManager->recordInitial($product, $warehouse, 50, 60, null, 5);
+    $stockManager->recordInitial($product, $warehouse, 50, 60, $owner, 5);
 } else {
-    $stockManager->adjust($product, $warehouse, 50);
+    $stockManager->adjust($product, $warehouse, 50, $owner, 'Stock base E2E');
 }
+
+$product->stocks()
+    ->where('warehouse_id', $warehouse->id)
+    ->update(['min_quantity' => 5]);
 
 $deviceName = 'Caja E2E';
 $deviceManager = app(PosDeviceManager::class);
 $existing = $tenant->posDevices()->where('name', $deviceName)->first();
-$pairingCode = $existing !== null
-    ? $deviceManager->refreshPairingCode($existing)
-    : $deviceManager->create($tenant, $branch, $warehouse, $deviceName)['code'];
+$pairing = $existing !== null
+    ? ['device' => $existing, 'code' => $deviceManager->refreshPairingCode($existing)]
+    : $deviceManager->create($tenant, $branch, $warehouse, $deviceName);
+$device = $pairing['device'];
+$pairingCode = $pairing['code'];
+
+$cashSessionManager = app(CashSessionManager::class);
+
+CashSession::query()
+    ->where('tenant_id', $tenant->id)
+    ->where('pos_device_id', $device->id)
+    ->where('status', 'open')
+    ->get()
+    ->each(function (CashSession $session) use ($cashSessionManager, $device): void {
+        $cashSessionManager->push($device, [[
+            'uuid' => $session->uuid,
+            'type' => 'closed',
+            'counted_amount' => 0,
+            'notes' => 'Cierre automático E2E',
+            'closed_at' => now()->toIso8601String(),
+        ]]);
+    });
 
 echo json_encode([
+    'runId' => $runId,
+    'tenantId' => $tenant->id,
     'tenantSlug' => $tenant->slug,
     'tenantName' => $tenant->name,
-    'pairingCode' => $pairingCode,
+    'centralDomain' => (string) config('tenancy.central_domain'),
+    'password' => $password,
+    'branchId' => $branch->id,
+    'warehouseId' => $warehouse->id,
+    'secondBranchId' => $secondBranch->id,
+    'secondWarehouseId' => $secondWarehouse->id,
+    'categoryName' => $category->name,
+    'taxName' => $tax->name,
+    'productId' => $product->id,
     'productSku' => $product->sku,
     'productName' => $product->name,
+    'deviceId' => $device->id,
     'deviceName' => $deviceName,
+    'pairingCode' => $pairingCode,
     'cashierName' => $owner->name,
-    'cashierPin' => $cashierPin,
+    'cashierPin' => '1234',
+    'users' => [
+        'owner' => ['email' => $owner->email, 'name' => $owner->name, 'pin' => '1234'],
+        'admin' => ['email' => $tenantAdmin->email, 'name' => $tenantAdmin->name, 'pin' => null],
+        'cashier' => ['email' => $cashier->email, 'name' => $cashier->name, 'pin' => '1234'],
+        'warehouse' => ['email' => $warehouseUser->email, 'name' => $warehouseUser->name, 'pin' => null],
+        'platformAdmin' => ['email' => $platformAdmin->email, 'name' => $platformAdmin->name, 'pin' => null],
+    ],
+    'passwordReset' => [
+        'email' => $resetUser->email,
+        'token' => $resetToken,
+        'currentPassword' => $password,
+        'newPassword' => 'password-reset-e2e',
+    ],
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

@@ -636,24 +636,41 @@ MariaDB para correr la suite.
 
 El flujo de GitHub Actions (`.github/workflows/ci.yml`) ejecuta todo lo anterior.
 
-### Pruebas E2E del POS (Playwright)
+### Pruebas E2E (Playwright)
 
-Requiere la app levantada (por ejemplo `docker compose up -d` o `composer dev`). Una sola vez:
-`npx playwright install chromium`. Luego se prepara un tenant dedicado `pos-e2e` con producto,
-stock y código de emparejamiento, y se ejecuta el flujo de venta:
+Cubren el frontend por tandas y módulos: autenticación, dashboard central, workspace de tienda,
+catálogo, inventario, compras, POS y panel de plataforma. Requieren la app levantada con el worker
+de cola activo y los assets disponibles. El comando principal es `composer dev`; la alternativa con
+Docker es `docker compose up -d` (y `npm run dev` en el host si necesitas Vite/HMR).
+
+Una sola vez: `npx playwright install chromium`.
+
+1. Prepara el tenant dedicado `pos-e2e`, sus usuarios por rol, datos base y códigos de un solo uso:
 
 ```bash
-# En Docker:
-docker compose exec -T app php tests/e2e/prepare.php > tests/e2e/.state.json
-# En local con PHP + pdo_sqlite:
+# Principal (con composer dev corriendo en otra terminal):
 php tests/e2e/prepare.php > tests/e2e/.state.json
 
-E2E_BASE_URL=http://127.0.0.1:8000 npm run test:e2e
+# Alternativa con Docker:
+docker compose exec -T app php tests/e2e/prepare.php > tests/e2e/.state.json
 ```
 
-El estado generado (`tests/e2e/.state.json`) y los resultados (`test-results/`) están ignorados por
-git. Las pruebas envían el header `X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS
-de subdominios. Playwright aún no se ejecuta en CI.
+2. Ejecuta la suite completa o una tanda/módulo:
+
+```bash
+npm run test:e2e
+npx playwright test tests/e2e/specs/auth.spec.ts
+npx playwright test tests/e2e/specs/central.spec.ts
+```
+
+`prepare.php` refresca el trial, el stock base, los PIN POS y los códigos de emparejamiento; vuelve a
+ejecutarlo antes de cada corrida completa (el token de recuperación de contraseña es de un solo uso).
+Playwright inicia sesión una vez por rol (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`)
+y guarda las sesiones en `tests/e2e/.auth/`. El estado (`tests/e2e/.state.json`), las sesiones y los
+resultados (`test-results/`) están ignorados por git. Las pruebas de workspace/POS envían el header
+`X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS de subdominios. Las pruebas que
+descubren un bug se dejan fallando y se documentan en `docs/e2e-known-issues.md`. Playwright aún no
+se ejecuta en CI.
 
 ## Roadmap
 

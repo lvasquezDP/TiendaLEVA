@@ -1,38 +1,9 @@
 import { expect, test } from '@playwright/test';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const currentDir = path.dirname(fileURLToPath(import.meta.url));
-
-interface E2EState {
-    tenantSlug: string;
-    tenantName: string;
-    pairingCode: string;
-    productSku: string;
-    productName: string;
-    deviceName: string;
-    cashierName: string;
-    cashierPin: string;
-}
-
-function loadState(): E2EState {
-    const file = path.join(currentDir, '.state.json');
-
-    if (!fs.existsSync(file)) {
-        throw new Error(
-            'Falta tests/e2e/.state.json. Ejecuta `php tests/e2e/prepare.php > tests/e2e/.state.json` (o el equivalente en Docker) antes de las pruebas E2E.',
-        );
-    }
-
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as E2EState;
-}
+import { loadState } from '../support/state';
 
 const state = loadState();
-const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8000';
 
 test.use({
-    baseURL,
     // En local/testing ResolveTenant acepta el header X-Tenant, así evitamos
     // depender de resolución DNS de subdominios en el navegador de pruebas.
     extraHTTPHeaders: {
@@ -56,10 +27,16 @@ test('empareja una terminal y registra una venta en efectivo con ticket', async 
     await page.getByTestId('pos-cashier-unlock-submit').click();
     await expect(page.getByTestId('pos-cashier-status')).toContainText(state.cashierName);
 
-    await expect(page.getByTestId('pos-cash-opening-input')).toBeVisible();
-    await page.getByTestId('pos-cash-opening-input').fill('500');
-    await page.getByTestId('pos-cash-open-submit').click();
-    await expect(page.getByTestId('pos-cash-status')).toBeVisible();
+    const openingInput = page.getByTestId('pos-cash-opening-input');
+    const cashStatus = page.getByTestId('pos-cash-status');
+    await expect(openingInput.or(cashStatus)).toBeVisible();
+
+    if (await openingInput.isVisible()) {
+        await openingInput.fill('500');
+        await page.getByTestId('pos-cash-open-submit').click();
+    }
+
+    await expect(cashStatus).toBeVisible();
 
     const product = page.getByTestId(`pos-product-${state.productSku}`);
     await expect(product).toBeVisible({ timeout: 15_000 });

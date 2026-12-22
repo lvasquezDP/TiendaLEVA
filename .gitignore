@@ -29,5 +29,6 @@ npm-debug.log
 yarn-error.log
 
 /tests/e2e/.state.json
+/tests/e2e/.auth/
 /test-results/
 /playwright-report/

@@ -306,13 +306,19 @@ fail with `Vite manifest not found`.
   `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`); never create a `public/pos` directory because
   it shadows the `/pos` route. SW scope is `/pos/`. Server state is read through relative
   `/api/pos/*` calls with the device Bearer token. POS keyboard shortcuts: F2 search, F4 charge.
-- POS E2E lives in `tests/e2e/pos-sale.spec.ts` (`playwright.config.ts`, `npm run test:e2e`); run
+- E2E specs live in `tests/e2e/specs/` (`playwright.config.ts`, `npm run test:e2e`); run
   `tests/e2e/prepare.php` first to write `tests/e2e/.state.json` (gitignored) and expect a running
-  app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`). `prepare.php` sets an owner PIN (1234) and
-  emits `cashierName`/`cashierPin`; the spec selects the cashier, unlocks with PIN, opens a cash
-  session (fondo 500), sells, and registers a partial return from the receipt folio. It sends
-  `X-Tenant` as a local/testing shortcut and blocks service workers. Playwright is not part of CI
-  yet.
+  app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`; main workflow is `composer dev`, Docker
+  variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
+  logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) and stores
+  `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e` tenant,
+  users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, product/stock, POS device
+  code and a one-use password reset token. The POS spec (`specs/pos-sale.spec.ts`) selects the
+  cashier, unlocks with PIN, opens a cash session (fondo 500), sells, and registers a partial return
+  from the receipt folio. Workspace/POS specs send `X-Tenant` as a local/testing shortcut and block
+  service workers. Auth/central specs do not send `X-Tenant`. If an E2E test finds a bug, leave it
+  failing and document it in `docs/e2e-known-issues.md` instead of fixing it in the same tanda.
+  Playwright is not part of CI yet.
 - Supplier invoice pages live in `pages/tenant/supplier-documents/` (`index`, `create`, `show`);
   the create page has optional QR scan (uses `ocrEnabled`/`qrEnabled` props) and the review page
   shows an inline PDF/image preview, a create-product dialog per line, and uses `useForm`

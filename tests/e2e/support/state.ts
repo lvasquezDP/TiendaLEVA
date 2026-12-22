@@ -1,0 +1,70 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+
+export const e2eDir = path.resolve(currentDir, '..');
+export const stateFile = path.join(e2eDir, '.state.json');
+
+export type E2eRole = 'owner' | 'admin' | 'cashier' | 'warehouse' | 'platformAdmin';
+
+export interface E2eUser {
+    email: string;
+    name: string;
+    pin: string | null;
+}
+
+export interface E2eState {
+    runId: string;
+    tenantId: number;
+    tenantSlug: string;
+    tenantName: string;
+    centralDomain: string;
+    password: string;
+    branchId: number;
+    warehouseId: number;
+    secondBranchId: number;
+    secondWarehouseId: number;
+    categoryName: string;
+    taxName: string;
+    productId: number;
+    productSku: string;
+    productName: string;
+    deviceId: number;
+    deviceName: string;
+    pairingCode: string;
+    cashierName: string;
+    cashierPin: string;
+    users: Record<E2eRole, E2eUser>;
+    passwordReset: {
+        email: string;
+        token: string;
+        currentPassword: string;
+        newPassword: string;
+    };
+}
+
+function readStateText(file: string): string {
+    const buffer = fs.readFileSync(file);
+
+    if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+        return buffer.subarray(2).toString('utf16le');
+    }
+
+    if (buffer.length >= 4 && buffer[0] === 0x00 && buffer[1] === 0x7b) {
+        return buffer.toString('utf16le');
+    }
+
+    return buffer.toString('utf8').replace(/^\uFEFF/, '');
+}
+
+export function loadState(): E2eState {
+    if (!fs.existsSync(stateFile)) {
+        throw new Error(
+            'Falta tests/e2e/.state.json. Ejecuta `php tests/e2e/prepare.php > tests/e2e/.state.json` (en Docker: `docker compose exec -T app php tests/e2e/prepare.php > tests/e2e/.state.json`) antes de las pruebas E2E.',
+        );
+    }
+
+    return JSON.parse(readStateText(stateFile)) as E2eState;
+}
