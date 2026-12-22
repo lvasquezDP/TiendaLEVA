@@ -146,6 +146,9 @@ export default function ReceiptModal({ receipt, currency, onClose }: ReceiptModa
                                                 {Number(item.quantity).toLocaleString('es', { maximumFractionDigits: 3 })} x {money(item.unit_price)}
                                                 {item.tax_included ? ' (IVA incl.)' : ''}
                                             </p>
+                                            {item.discount_amount !== undefined && Number(item.discount_amount) > 0 && (
+                                                <p>Descuento -{money(item.discount_amount)}</p>
+                                            )}
                                         </td>
                                         <td className="pt-0 pb-1 text-right whitespace-nowrap">{money(item.line_total)}</td>
                                     </tr>
@@ -168,6 +171,18 @@ export default function ReceiptModal({ receipt, currency, onClose }: ReceiptModa
                                 <span>TOTAL</span>
                                 <span>{money(receipt.total)}</span>
                             </div>
+                            {receipt.tip_amount !== undefined && Number(receipt.tip_amount) > 0 && (
+                                <>
+                                    <div className="flex justify-between">
+                                        <span>Propina</span>
+                                        <span>{money(receipt.tip_amount)}</span>
+                                    </div>
+                                    <div className="flex justify-between text-[13px] font-bold">
+                                        <span>TOTAL A PAGAR</span>
+                                        <span>{money(Number(receipt.total) + Number(receipt.tip_amount))}</span>
+                                    </div>
+                                </>
+                            )}
                         </div>
 
                         <div className="my-2 border-t border-dashed border-black" />

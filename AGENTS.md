@@ -16,11 +16,11 @@ default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and invent
 (`POST /api/pos/sync/numbering/claim`). Catalog CSV import (2D), sales backoffice (3A), the POS PWA
 at `/pos` (3B/3C), cash sessions by terminal with backoffice `/app/cash-sessions`, sync and
 offline POS open/close/arqueo (3D/4A), backoffice roles/permissions/team management (3E), and POS
-cashier PIN/unlock with sale/cash-session attribution (4B), and returns/credit notes (3F) are
-done. Remaining: cash withdrawals/deposits/adjustments, discounts/tips, offline hardening,
-real-document supplier invoice validation/credentials, reports (including per-cashier reports),
-automatic billing with webhooks. `README.md` is the architecture/roadmap reference; keep it in
-sync when changing design.
+cashier PIN/unlock with sale/cash-session attribution (4B), returns/credit notes (3F), and
+line discounts/tips (3G) are done. Remaining: cash withdrawals/deposits/adjustments, offline
+hardening, real-document supplier invoice validation/credentials, reports (including per-cashier
+reports), automatic billing with webhooks. `README.md` is the architecture/roadmap reference; keep
+it in sync when changing design.
 
 ## Commands
 
@@ -224,6 +224,17 @@ fail with `Vite manifest not found`.
   sale warehouse); never increment stock ad hoc. Cash refunds linked to a `cash_session_id`
   subtract from `CashSessionManager::expectedAmount`. Do not edit/delete credit notes; use audit
   snapshots (`cashier_*`, `created_by_*`, notes).
+- Line discounts and tips are processed by `SaleSyncService` with `PosDiscountPolicy`: per line
+  `discount_type` (`percent`/`amount`) + `discount_value` + `discount_reason`; discount applies to
+  `quantity * unit_price` before taxes, line totals use the net base, and `sales.discount_total`
+  sums discounts. Discounts require a valid `cashier_uuid`; role `cashier` is capped by
+  `POS_CASHIER_DISCOUNT_LIMIT_PERCENT` (config `pos.cashier_discount_limit_percent`, default 10)
+  using the effective discount percent of each line; `owner`/`admin` are unlimited. `tip_amount` is
+  stored separately from `sales.total`; payments are validated against `total + tip_amount`
+  (`payments_mismatch.server` uses the payable total). Tips are excluded from credit note refunds
+  and included in cash sale payments for cash-session expected amounts. Keep the PHP formula and
+  `resources/js/pos/pricing.ts` (`calculateLine`) exactly aligned, and expose the cashier limit in
+  `pair`/`me` (`discounts.cashier_limit_percent`) stored in Dexie `meta.discounts`.
 - `Tenant` carries `currency` and `timezone`; use those for tenant-facing money/dates, not global config.
 
 ## Frontend / Inertia
@@ -250,8 +261,9 @@ fail with `Vite manifest not found`.
   sales). Do not add stock or sale mutations there.
 - Returns/credit notes pages are `pages/tenant/credit-notes/index.tsx` and `show.tsx`; the sale
   detail page (`pages/tenant/sales/show.tsx`) hosts the return form (quantities per returnable
-  sale item, refund method, notes) and lists existing credit notes. Actions are gated by
-  `returns.manage`; override methods by `canOverrideRefund`/`returns.refund_override`.
+  sale item, refund method, notes), lists existing credit notes, and shows per-line discounts,
+  discount total, tip and total charged. Actions are gated by `returns.manage`; override methods by
+  `canOverrideRefund`/`returns.refund_override`.
 - Team page is `pages/tenant/team/index.tsx` (`/app/team`): list members, add by email/role/password,
   change role and remove with confirmation. It relies on shared `tenantPermissions`/`tenantRole`;
   owner rows are locked for admins and self rows are locked for everyone. Sidebar, dashboard quick
@@ -280,12 +292,15 @@ fail with `Vite manifest not found`.
   expected cash = opening amount + cash payments of receipts/outbox entries for that session. On
   load/pair it adopts the server's open `cash_session` when local state has none. Closed session
   summary blocks selling until a new session is opened; do not add a path that sells without an
-  unlocked cashier and an open session. POS returns (`ReturnModal`) only accept synced local
-  receipts, compute refunds with `calculateLine`, queue in `return_outbox`, and restore local stock
-  after server acceptance; local returned quantities come from non-rejected `credit_notes` and
-  refunds in cash reduce local expected cash. `flushOutbox` merges sales, cash events and returns
-  by `seq` so the server receives opened -> sales/returns -> closed; cash events and returns are
-  idempotent by UUID.
+  unlocked cashier and an open session. Cart lines support per-line discounts (`%`/`$` + reason)
+  validated client-side against `meta.discounts`/cashier role and again server-side; payment modal
+  manages optional tip (`PaymentSubmission.tipAmount`), validates payments against total+tip, and
+  receipts store discount/tip snapshots. POS returns (`ReturnModal`) only accept synced local
+  receipts, compute refunds with `calculateLine` using the line's proportional `discount_amount`
+  (excluding tip), queue in `return_outbox`, and restore local stock after server acceptance; local
+  returned quantities come from non-rejected `credit_notes` and refunds in cash reduce local
+  expected cash. `flushOutbox` merges sales, cash events and returns by `seq` so the server receives
+  opened -> sales/returns -> closed; cash events and returns are idempotent by UUID.
   Static PWA files live in `resources/pos/` (`manifest.webmanifest`, `sw.js`, `icon.svg`) and are
   served by `PosShellController` routes (`/pos/manifest.webmanifest`, `/pos/sw.js` with
   `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`); never create a `public/pos` directory because
@@ -397,6 +412,12 @@ fail with `Vite manifest not found`.
   expected subtraction for cash refunds, closed-session rejection and tenant isolation. The POS
   offline `ReturnModal`/`returns.ts` flow has no unit harness; keep `tsc` + build green and update
   the manual E2E when changing it.
+- Line discounts and tips are covered in `DiscountTipTest`: server re-computation of percent
+  discounts and tip, payment mismatch against total+tip, cashier limit vs owner override, rejected
+  discount without cashier/invalid values, handshake `discounts.cashier_limit_percent`, and credit
+  note refunds using proportional discounted line totals while excluding tip. The POS discount
+  editor/PaymentModal tip/receipt math has no unit harness; keep `tsc` + build green and update the
+  manual E2E when changing it.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails

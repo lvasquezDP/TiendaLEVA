@@ -34,6 +34,7 @@ export default function PairingScreen({ tenantName, initialError, onPaired }: Pa
             await setMeta('token', result.token);
             await setMeta('device', result.device);
             await setMeta('numbering', result.numbering);
+            await setMeta('discounts', result.discounts);
             await adoptServerCashSession(result.cash_session);
 
             onPaired(result.token, result.device);

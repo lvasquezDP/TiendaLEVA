@@ -21,6 +21,7 @@ class SaleSyncService
     public function __construct(
         private readonly StockManager $stockManager,
         private readonly PosCashierResolver $cashierResolver,
+        private readonly PosDiscountPolicy $discountPolicy,
     ) {}
 
     /**
@@ -177,6 +178,7 @@ class SaleSyncService
 
         $items = [];
         $subtotal = 0.0;
+        $discountTotal = 0.0;
         $taxTotal = 0.0;
         $total = 0.0;
 
@@ -208,7 +210,55 @@ class SaleSyncService
                 ? (bool) $itemData['tax_included']
                 : (bool) ($product->tax?->is_included ?? false);
 
-            $lineBase = round($quantity * $unitPrice, 2);
+            $grossBase = round($quantity * $unitPrice, 2);
+            $discountType = array_key_exists('discount_type', $itemData) && $itemData['discount_type'] !== null
+                ? Str::lower(trim((string) $itemData['discount_type']))
+                : null;
+            $discountValue = array_key_exists('discount_value', $itemData) && $itemData['discount_value'] !== null
+                ? round((float) $itemData['discount_value'], 2)
+                : 0.0;
+            $discountError = null;
+
+            if ($discountValue < 0) {
+                $discountError = 'El descuento de la línea '.($index + 1).' no puede ser negativo.';
+            } elseif ($discountType !== null && ! in_array($discountType, ['percent', 'amount'], true)) {
+                $discountError = 'El tipo de descuento de la línea '.($index + 1).' no es válido.';
+            } elseif ($discountType === null && $discountValue > 0) {
+                $discountError = 'La línea '.($index + 1).' tiene descuento sin tipo válido.';
+            } elseif ($discountType === 'percent' && $discountValue > 100) {
+                $discountError = 'El descuento porcentual de la línea '.($index + 1).' no puede superar 100%.';
+            } elseif ($discountType === 'amount' && $discountValue > $grossBase + 0.0001) {
+                $discountError = 'El descuento de la línea '.($index + 1).' no puede superar su importe.';
+            }
+
+            if ($discountError !== null) {
+                $errors[] = $discountError;
+
+                continue;
+            }
+
+            $discountAmount = 0.0;
+
+            if ($discountType === 'percent') {
+                $discountAmount = round($grossBase * ($discountValue / 100), 2);
+            } elseif ($discountType === 'amount') {
+                $discountAmount = round(min($discountValue, $grossBase), 2);
+            }
+
+            if ($discountAmount > 0) {
+                $policyError = $this->discountPolicy->discountError($cashier, $grossBase, $discountAmount, $index + 1);
+
+                if ($policyError !== null) {
+                    $errors[] = $policyError;
+
+                    continue;
+                }
+            }
+
+            $discountReason = isset($itemData['discount_reason']) && trim((string) $itemData['discount_reason']) !== ''
+                ? mb_substr(trim((string) $itemData['discount_reason']), 0, 120)
+                : null;
+            $lineBase = round($grossBase - $discountAmount, 2);
 
             if ($taxIncluded) {
                 $lineSubtotal = round($lineBase / (1 + ($taxRate / 100)), 2);
@@ -221,6 +271,7 @@ class SaleSyncService
             }
 
             $subtotal += $lineSubtotal;
+            $discountTotal += $discountAmount;
             $taxTotal += $lineTax;
             $total += $lineTotal;
 
@@ -232,6 +283,10 @@ class SaleSyncService
                 'sku' => $product->sku,
                 'quantity' => number_format($quantity, 3, '.', ''),
                 'unit_price' => number_format($unitPrice, 2, '.', ''),
+                'discount_type' => $discountAmount > 0 ? $discountType : null,
+                'discount_value' => number_format($discountAmount > 0 ? $discountValue : 0, 2, '.', ''),
+                'discount_amount' => number_format($discountAmount, 2, '.', ''),
+                'discount_reason' => $discountAmount > 0 ? $discountReason : null,
                 'tax_rate' => number_format($taxRate, 2, '.', ''),
                 'tax_included' => $taxIncluded,
                 'line_subtotal' => number_format($lineSubtotal, 2, '.', ''),
@@ -245,8 +300,17 @@ class SaleSyncService
         }
 
         $subtotal = round($subtotal, 2);
+        $discountTotal = round($discountTotal, 2);
         $taxTotal = round($taxTotal, 2);
         $total = round($total, 2);
+        $tipInput = $saleData['tip_amount'] ?? 0;
+
+        if (! is_numeric($tipInput) || (float) $tipInput < 0) {
+            return $this->rejectedResult($uuid, ['La propina debe ser un número mayor o igual a cero.'], $series, $number);
+        }
+
+        $tipAmount = round((float) $tipInput, 2);
+        $payableTotal = round($total + $tipAmount, 2);
 
         $reviewReasons = [];
         $clientTotals = $saleData['totals'] ?? null;
@@ -304,11 +368,11 @@ class SaleSyncService
 
         $paymentSum = round($paymentSum, 2);
 
-        if (abs($paymentSum - $total) > 0.01) {
+        if (abs($paymentSum - $payableTotal) > 0.01) {
             $reviewReasons[] = [
                 'type' => 'payments_mismatch',
                 'client' => number_format($paymentSum, 2, '.', ''),
-                'server' => number_format($total, 2, '.', ''),
+                'server' => number_format($payableTotal, 2, '.', ''),
             ];
         }
 
@@ -336,8 +400,10 @@ class SaleSyncService
                 $series,
                 $number,
                 $subtotal,
+                $discountTotal,
                 $taxTotal,
                 $total,
+                $tipAmount,
                 $soldAt,
                 $notes,
                 $items,
@@ -359,8 +425,10 @@ class SaleSyncService
                     'number' => $number,
                     'status' => SaleStatus::Accepted,
                     'subtotal' => number_format($subtotal, 2, '.', ''),
+                    'discount_total' => number_format($discountTotal, 2, '.', ''),
                     'tax_total' => number_format($taxTotal, 2, '.', ''),
                     'total' => number_format($total, 2, '.', ''),
+                    'tip_amount' => number_format($tipAmount, 2, '.', ''),
                     'sold_at' => $soldAt,
                     'synced_at' => now(),
                     'review_reasons' => null,
@@ -421,6 +489,8 @@ class SaleSyncService
             'sale_status' => $sale->status->value,
             'cashier_uuid' => $sale->cashier_uuid,
             'cashier_name' => $sale->cashier_name,
+            'discount_total' => (string) $sale->discount_total,
+            'tip_amount' => (string) $sale->tip_amount,
             'totals' => [
                 'subtotal' => (string) $sale->subtotal,
                 'tax_total' => (string) $sale->tax_total,

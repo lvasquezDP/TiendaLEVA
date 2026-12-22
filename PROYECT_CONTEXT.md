@@ -31,10 +31,10 @@ para rangos de folios por terminal. La importación CSV de catálogo (Tanda 2D),
 ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C) y las sesiones de
 caja por terminal con backoffice `/app/cash-sessions`, sync y apertura/cierre/arqueo offline en el
 POS (Tandas 3D/4A), los roles/permisos/equipo del backoffice (Tanda 3E), el cajero/PIN con
-atribución en el POS (Tanda 4B) y las devoluciones/notas de crédito con backoffice y POS
-(Tanda 3F) también están hechos; faltan movimientos manuales de efectivo, offline completo,
-descuentos/propina, validación con documentos reales/credenciales externas; reportes (incluido por
-cajero), chat y producción siguen pendientes.
+atribución en el POS (Tanda 4B), las devoluciones/notas de crédito con backoffice y POS
+(Tanda 3F) y los descuentos por línea con propina (Tanda 3G) también están hechos; faltan
+movimientos manuales de efectivo, offline completo, validación con documentos
+reales/credenciales externas; reportes (incluido por cajero), chat y producción siguen pendientes.
 
 ---
 
@@ -368,26 +368,35 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       `/app/credit-notes` + formulario en `/app/sales/{sale}`. POS: búsqueda de ticket local,
       devolución offline en `return_outbox`/`credit_notes`, `POST /api/pos/sync/returns`
       idempotente y resta de reembolsos en efectivo del esperado de caja.
+- [x] Tanda 3G: descuentos por línea y propina opcional. Descuento `percent`/`amount` con motivo
+      sobre `quantity * unit_price` antes de impuestos; `sales.discount_total` y snapshots en
+      `sale_items`; recálculo autoritativo en `SaleSyncService` + `pricing.ts`. Límite por línea
+      para rol cajero (`POS_CASHIER_DISCOUNT_LIMIT_PERCENT`, default 10%, expuesto en
+      `pair`/`me` -> `meta.discounts`) y dueño/admin sin límite; ventas con descuento exigen
+      cajero identificado. Propina opcional (`tip_amount`) separada del total de productos, validada
+      contra pagos (`total + tip_amount`), incluida en tickets y efectivo de caja pero excluida de
+      notas de crédito; devoluciones aplican descuento proporcional por cantidad.
 - [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
-      caja offline, cajero/PIN y devoluciones; backoffice de ventas/cajas/devoluciones/equipo
-      hechos; faltan movimientos manuales de efectivo, descuentos, impresión silenciosa, reportes
-      y endurecimiento offline.
+      descuentos por línea y propina, caja offline, cajero/PIN y devoluciones; backoffice de
+      ventas/cajas/devoluciones/equipo hechos; faltan movimientos manuales de efectivo, impresión
+      silenciosa, reportes y endurecimiento offline.
 
 ## Fase 3 — POS online
 
 **Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera, caja offline,
-cajero/PIN con atribución y devoluciones; roles, permisos y equipo del backoffice hechos; faltan
-descuentos con permiso, propina y reportes por cajero).**
+cajero/PIN con atribución, devoluciones, descuentos por línea y propina; roles, permisos y equipo
+del backoffice hechos; faltan reportes por cajero y endurecimiento offline).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
       con líneas/pagos y revisión de ventas `needs_review` (`reviewed_at`/`reviewed_by`).
 - [x] Carrito con búsqueda por nombre/SKU/código de barras y lectura del lector como teclado.
 - [x] Teclado numérico, atajos (`F2` buscar, `F4` cobrar, `Esc` cerrar) y ventas en espera locales.
 - [x] Ventas con snapshot de precio/costo/impuesto (vía `SaleSyncService`).
-- [~] Descuentos con permiso y ventas en espera: ventas en espera hechas; descuentos pendientes
-      (requieren esquema en ventas y permisos de empleados).
-- [~] Pagos mixtos, cálculo de cambio y propina opcional: pagos mixtos (efectivo/tarjeta/
-      transferencia) y cambio hechos; propina pendiente (requiere campo/regla en servidor).
+- [x] Descuentos con permiso y ventas en espera: ventas en espera hechas; descuentos por línea
+      (`percent`/`amount` con motivo) en Tanda 3G, límite configurable para cajero y sin límite para
+      dueño/admin, validados también en servidor.
+- [x] Pagos mixtos, cálculo de cambio y propina opcional: pagos mixtos (efectivo/tarjeta/
+      transferencia), cambio y propina opcional separada del total de productos (Tanda 3G).
 - [x] Sesiones de caja (Tandas 3D/4A): apertura, cierre y arqueo por terminal con backoffice
       `/app/cash-sessions`, sync y flujo offline en el POS; movimientos manuales de efectivo
       (retiros/depósitos/ajustes) pendientes para una tanda posterior.
@@ -430,6 +439,9 @@ descuentos con permiso, propina y reportes por cajero).**
       parciales con validación local, método de reembolso permitido por rol, cola `return_outbox`
       ordenada con ventas/caja, actualización de stock local y resta de reembolsos en efectivo del
       esperado de la caja; las ventas aún en cola no se pueden devolver hasta sincronizarse.
+- [x] Descuentos y propina offline: editor de descuento por línea en el carrito con límite de
+      cajero desde `meta.discounts`, propina opcional en el modal de cobro, ticket con descuentos y
+      propina, y validación de pagos contra total + propina.
 - [x] Caja offline en POS: modal de apertura con fondo inicial, indicador de sesión abierta,
       cierre con efectivo contado/notas/diferencia calculada localmente, resumen de cierre con
       estado de sincronización, y cola ordenada de eventos de caja + ventas. El POS bloquea el
@@ -500,7 +512,7 @@ descuentos con permiso, propina y reportes por cajero).**
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 189 tests / 2408 assertions en la suite PHP al cierre de esta actualización; Playwright
+- [~] Tests: 192 tests / 2482 assertions en la suite PHP al cierre de esta actualización; Playwright
       E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
@@ -579,7 +591,14 @@ descuentos con permiso, propina y reportes por cajero).**
     nota y almacén de la venta) y restan los reembolsos en efectivo del esperado de la sesión de
     caja vinculada. `POST /api/pos/sync/returns` es idempotente por UUID y el POS encola las
     devoluciones en `return_outbox` junto con ventas/caja por secuencia.
-24. Los cajeros del POS son membresías (`Syncable`, recurso `cashiers`) con rol que puede operar POS
+24. Los descuentos por línea y la propina los procesa `SaleSyncService` con `PosDiscountPolicy`:
+    el descuento se aplica sobre `quantity * unit_price` antes de impuestos y exige cajero
+    identificado; cajero está limitado por `POS_CASHIER_DISCOUNT_LIMIT_PERCENT` (default 10%) y
+    dueño/admin no tienen límite. La propina se guarda separada (`sales.tip_amount`), los pagos se
+    comparan contra `total + tip_amount`, no entra en notas de crédito y sí en pagos/efectivo de
+    caja. `pricing.ts` y PHP deben mantener la misma fórmula; el POS recibe el límite en
+    `pair`/`me` (`discounts.cashier_limit_percent`).
+25. Los cajeros del POS son membresías (`Syncable`, recurso `cashiers`) con rol que puede operar POS
     (`owner`/`admin`/`cashier`). El PIN POS de 4 dígitos se guarda con sal aleatoria y hash SHA-256
     (`salt:pin`), se sincroniza como hash/sal en el pull y se verifica offline en la terminal; nunca
     se guarda ni transmite en claro y es solo bloqueo operativo local. Las ventas y eventos de caja
@@ -634,8 +653,8 @@ descuentos con permiso, propina y reportes por cajero).**
 
 ## 9. Próximo paso recomendado
 
-1. Movimientos manuales de efectivo (retiros/depósitos/ajustes) y descuentos/propina (3G) con
-   permisos y recálculo consistente servidor/POS.
+1. Movimientos manuales de efectivo (retiros/depósitos/ajustes) con auditoría y efecto en el
+   esperado de caja/POS.
 2. Endurecimiento del POS offline (4C: reintentos en segundo plano, storage persistente, pruebas
    de red intermitente) y reportes básicos (5A: ventas, cajas, productos, utilidad y ventas por
    cajero).

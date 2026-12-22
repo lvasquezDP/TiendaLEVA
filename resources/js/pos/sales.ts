@@ -76,6 +76,8 @@ export function buildReceipt(params: {
     items: PosReceiptItem[];
     payments: PosReceiptPayment[];
     totals: PosSaleTotals;
+    discountTotal: string;
+    tipAmount: string;
     cashReceived: string | null;
     change: string | null;
     device: PosDeviceInfo;
@@ -93,8 +95,10 @@ export function buildReceipt(params: {
         cashier_name: params.cashierName,
         status: 'queued',
         subtotal: params.totals.subtotal,
+        discount_total: params.discountTotal,
         tax_total: params.totals.tax_total,
         total: params.totals.total,
+        tip_amount: params.tipAmount,
         items: params.items,
         payments: params.payments,
         review_reasons: [],

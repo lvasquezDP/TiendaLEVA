@@ -1,13 +1,14 @@
 # Contrato de sincronización POS — v1
 
-> Estado: **Tandas 2A-2C, 2D, 3A-3D, 3F, 4A y 4B implementadas** (UUIDs, tombstones, emparejamiento/
-> autenticación de terminales, `GET /api/pos/sync/pull` incremental —incluidos cajeros/PIN—,
-> `POST /api/pos/sync/push` idempotente de ventas con stock vía `StockManager`, rangos de
-> numeración por terminal con `POST /api/pos/sync/numbering/claim`, sesiones de caja con
-> `POST /api/pos/sync/cash-sessions`, atribución de cajero en ventas/cajas y devoluciones/notas de
-> crédito con `POST /api/pos/sync/returns`). La PWA POS en `/pos` (caja offline, cajero/PIN y
-> devoluciones) y el backoffice de ventas/cajas/equipo/devoluciones ya existen; el endurecimiento
-> offline y los movimientos manuales de efectivo quedan para tandas posteriores.
+> Estado: **Tandas 2A-2C, 2D, 3A-3D, 3F, 3G, 4A y 4B implementadas** (UUIDs, tombstones,
+> emparejamiento/autenticación de terminales, `GET /api/pos/sync/pull` incremental —incluidos
+> cajeros/PIN—, `POST /api/pos/sync/push` idempotente de ventas con descuentos por línea, propina,
+> stock vía `StockManager`, rangos de numeración por terminal con
+> `POST /api/pos/sync/numbering/claim`, sesiones de caja con `POST /api/pos/sync/cash-sessions`,
+> atribución de cajero en ventas/cajas y devoluciones/notas de crédito con
+> `POST /api/pos/sync/returns`). La PWA POS en `/pos` (caja offline, cajero/PIN, devoluciones,
+> descuentos y propina) y el backoffice de ventas/cajas/equipo/devoluciones ya existen; el
+> endurecimiento offline y los movimientos manuales de efectivo quedan para tandas posteriores.
 
 ## 1. Principios
 
@@ -78,6 +79,7 @@ Respuesta `201`:
     "ranges": []
   },
   "cash_session": null,
+  "discounts": { "cashier_limit_percent": "10.00" },
   "server_time": "2026-12-17T10:00:00+00:00"
 }
 ```
@@ -100,6 +102,7 @@ Respuesta `200`:
     "claim_endpoint": "/api/pos/sync/numbering/claim",
     "ranges": [{ "series": "POS", "start": 1, "end": 100 }]
   },
+  "discounts": { "cashier_limit_percent": "10.00" },
   "cash_session": {
     "uuid": "660e8400-e29b-41d4-a716-446655440000",
     "status": "open",
@@ -121,6 +124,9 @@ Respuesta `200`:
 
 - `cash_session` es la sesión de caja abierta de la terminal o `null` si no hay ninguna; el POS la
   usa para recuperar la caja tras recargar/emparejar sin perder el fondo inicial.
+- `discounts.cashier_limit_percent` es el límite vigente para descuentos por línea cuando el
+  cajero tiene rol `cashier`; el POS lo guarda en Dexie (`meta.discounts`) para validar antes de
+  enviar. `owner`/`admin` no tienen límite (`100%` efectivo como máximo por línea).
 
 - El middleware `pos.device` busca el hash del token dentro del tenant activo, exige `paired_at`
   no nulo y `revoked_at` nulo, actualiza `last_seen_at` y expone la terminal en
@@ -270,12 +276,16 @@ Request:
       "sold_at": "2026-12-17T10:30:00-06:00",
       "cash_session_uuid": "660e8400-e29b-41d4-a716-446655440000",
       "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000",
+      "tip_amount": "20.00",
       "notes": "Venta mostrador",
       "items": [
         {
           "product_uuid": "…",
           "quantity": "2",
           "unit_price": "150.00",
+          "discount_type": "percent",
+          "discount_value": "10",
+          "discount_reason": "Promo mostrador",
           "tax_rate": "16.00",
           "tax_included": false
         }
@@ -304,6 +314,18 @@ Request:
   (`owner`, `admin` o `cashier`); la venta guarda `cashier_membership_id` (FK nullable), el snapshot
   `cashier_uuid` y `cashier_name`. Un UUID inexistente, de otro tenant o de un rol no habilitado
   rechaza la venta sin guardar nada.
+- Descuentos por línea (opcionales): `discount_type` (`percent` o `amount`), `discount_value`
+  (>= 0) y `discount_reason` (hasta 120 caracteres). El descuento se calcula sobre
+  `quantity * unit_price` antes de impuestos (capado al importe de la línea) y los totales de línea
+  se calculan sobre la base neta; `discount_total` es la suma de descuentos. Si hay descuento se
+  exige `cashier_uuid`: rol `cashier` solo puede aplicar hasta
+  `POS_CASHIER_DISCOUNT_LIMIT_PERCENT` (default 10%) efectivo por línea; `owner`/`admin` no tienen
+  límite. Descuento porcentual >100, monto mayor al importe de la línea o límite excedido rechazan la
+  venta (`rejected`) sin guardar nada.
+- `tip_amount` (opcional, >= 0) es propina y se guarda separada del total de productos. La suma de
+  pagos se compara contra `total + tip_amount` (no contra `total`); una diferencia marca
+  `payments_mismatch` con el total exigible en `server`. La propina no forma parte de `subtotal` ni
+  `total`, no se devuelve en notas de crédito y sí suma en los pagos en efectivo de la caja.
 - La sucursal y el almacén de la venta son los de la terminal autenticada (`PosDevice`); no se
   aceptan IDs de sucursal/almacén en el payload.
 - Cada línea referencia el producto por `product_uuid` del tenant. `tax_rate` y `tax_included` son
@@ -331,7 +353,9 @@ Respuesta `200`:
       "sale_status": "accepted",
       "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000",
       "cashier_name": "Cajera Ana",
-      "totals": { "subtotal": "300.00", "tax_total": "48.00", "total": "348.00" },
+      "discount_total": "30.00",
+      "tip_amount": "20.00",
+      "totals": { "subtotal": "270.00", "tax_total": "43.20", "total": "313.20" },
       "review_reasons": [],
       "errors": []
     }
@@ -586,9 +610,10 @@ Reglas:
   responde `duplicate` con la nota guardada sin volver a mover stock ni crear otra nota.
 - `sale_uuid` referencia una venta del tenant; `items` indica `product_uuid` + `quantity` a
   devolver. El servidor recalcula importes desde los snapshots de `sale_items` (misma fórmula de
-  impuesto incluido/excluido que ventas) y **nunca** confía en totales del cliente. No se puede
-  devolver más cantidad de la vendida menos devoluciones previas (acumulado entre notas); si se
-  excede responde `rejected`.
+  impuesto incluido/excluido que ventas) aplicando el descuento de línea de forma proporcional a la
+  cantidad devuelta y **sin** incluir la propina; **nunca** confía en totales del cliente. No se
+  puede devolver más cantidad de la vendida menos devoluciones previas (acumulado entre notas); si
+  se excede responde `rejected`. Cada línea de la nota guarda `discount_amount` como snapshot.
 - `refund_method` es `cash`, `card` o `transfer`. Con rol `cashier` debe existir entre los métodos
   de pago de la venta original; solo `owner`/`admin` pueden reembolsar con un método distinto
   (override). En backoffice el permiso equivalente es `returns.refund_override`.

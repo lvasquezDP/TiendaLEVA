@@ -23,6 +23,7 @@ class CreditNoteItem extends Model
         'sku',
         'quantity',
         'unit_price',
+        'discount_amount',
         'tax_rate',
         'tax_included',
         'line_subtotal',
@@ -38,6 +39,7 @@ class CreditNoteItem extends Model
         return [
             'quantity' => 'decimal:3',
             'unit_price' => 'decimal:2',
+            'discount_amount' => 'decimal:2',
             'tax_rate' => 'decimal:2',
             'tax_included' => 'boolean',
             'line_subtotal' => 'decimal:2',

@@ -52,4 +52,16 @@ return [
 
     'return_series' => env('POS_RETURN_SERIES', 'NC'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Descuentos y propina
+    |--------------------------------------------------------------------------
+    |
+    | Porcentaje máximo de descuento por línea que puede aplicar un cajero.
+    | Los roles owner/admin no tienen límite.
+    |
+    */
+
+    'cashier_discount_limit_percent' => env('POS_CASHIER_DISCOUNT_LIMIT_PERCENT', 10),
+
 ];

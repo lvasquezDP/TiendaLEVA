@@ -64,6 +64,11 @@ del POS en construcción.**
   con override de dueño/admin, auditoría de cajero/usuario y backoffice `/app/credit-notes` con
   formulario de devolución en el detalle de la venta. El POS `/pos` busca tickets sincronizados,
   registra devoluciones offline en cola y actualiza el efectivo esperado de la caja.
+- Descuentos y propina (Tanda 3G): descuentos por línea (`percent` o `amount`) con motivo y
+  recálculo autoritativo en servidor; cajero limitado por `POS_CASHIER_DISCOUNT_LIMIT_PERCENT`
+  (default 10%) y dueño/admin sin límite. Propina opcional separada del total de productos que se
+  suma a los pagos, ticket y efectivo de caja pero no a notas de crédito. Las devoluciones usan el
+  importe con descuento proporcional.
 - POS `/pos` (Tandas 3B/3C/4A/4B/3F): shell PWA independiente por subdominio con emparejamiento por
   código, catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, carrito con
   búsqueda y escaneo, pagos mixtos con cambio, ventas en espera, caja offline con
@@ -424,10 +429,12 @@ La base técnica para el POS offline quedó documentada en
   `GET /api/pos/sync/pull` (cursor persistido, tombstones aplicados).
 - **Venta en `/pos`**: búsqueda por nombre/SKU/código de barras con lector como teclado (Enter
   agrega el producto), atajos `F2` (buscar) y `F4` (cobrar). Carrito con cantidades, subtotal,
-  impuestos y total calculados con la misma convención que el servidor. El cobro admite pagos
-  mixtos (efectivo, tarjeta, transferencia), efectivo recibido/cambio y teclado numérico; las
-  ventas en espera se guardan localmente para retomarse o eliminarse. El ticket muestra el cajero
-  que atendió la venta.
+  impuestos y total calculados con la misma convención que el servidor. Cada línea permite descuento
+  porcentual o por monto con motivo, validado contra el límite del cajero (`meta.discounts`, enviado
+  en `pair`/`me`); dueño/admin no tienen límite. El cobro admite pagos mixtos (efectivo, tarjeta,
+  transferencia), propina opcional, efectivo recibido/cambio y teclado numérico; las ventas en
+  espera se guardan localmente para retomarse o eliminarse. El ticket muestra descuentos, propina,
+  total a pagar y cajero.
 - **Turno de cajero en `/pos`**: la terminal lista los cajeros sincronizados con PIN POS; el cajero
   se elige y desbloquea con su PIN de 4 dígitos (verificado localmente con el hash del pull). El
   encabezado muestra al cajero activo y permite **Bloquear turno** o **Cambiar cajero**; ventas y
@@ -458,10 +465,9 @@ La base técnica para el POS offline quedó documentada en
   `/build/`; el endurecimiento offline (reintentos en background, storage persistente y pruebas de
   red intermitente) queda para la Tanda 4C.
 - **Pendiente para Fases 3/4/5**: movimientos manuales de efectivo (retiros/depósitos/ajustes),
-  descuentos con permiso, propina, reportes por cajero, endurecimiento offline y pruebas de red
-  intermitente. El backend de sincronización, el contrato v1, las ventas/cajas/devoluciones en
-  `/app`, el equipo/PIN en `/app/team` y el POS `/pos` están documentados en
-  `docs/sync-contract.md`.
+  reportes por cajero, endurecimiento offline y pruebas de red intermitente. El backend de
+  sincronización, el contrato v1, las ventas/cajas/devoluciones en `/app`, el equipo/PIN en
+  `/app/team` y el POS `/pos` están documentados en `docs/sync-contract.md`.
 
 ## Catálogo
 
@@ -576,7 +582,7 @@ app/
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
-  Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager, PosCashierResolver
+  Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager, PosCashierResolver, PosDiscountPolicy
   Services/Sales/           CreditNoteManager
   Services/Purchasing/      PurchaseManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser

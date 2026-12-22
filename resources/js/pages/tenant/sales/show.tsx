@@ -20,6 +20,10 @@ interface SaleItemRow {
     returned_quantity: number;
     returnable_quantity: number;
     unit_price: string;
+    discount_type: string | null;
+    discount_value: string;
+    discount_amount: string;
+    discount_reason: string | null;
     tax_rate: string;
     tax_included: boolean;
     line_subtotal: string;
@@ -57,8 +61,10 @@ interface SaleShowProps {
         status_label: string;
         review_reasons: string[];
         subtotal: string;
+        discount_total: string;
         tax_total: string;
         total: string;
+        tip_amount: string;
         sold_at: string | null;
         synced_at: string | null;
         reviewed_at: string | null;
@@ -250,6 +256,7 @@ export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
                                                 <th className="px-3 py-2 text-right font-medium">Cantidad</th>
                                                 <th className="px-3 py-2 text-right font-medium">Devuelto</th>
                                                 <th className="px-3 py-2 text-right font-medium">Precio</th>
+                                                <th className="px-3 py-2 text-right font-medium">Descuento</th>
                                                 <th className="px-3 py-2 text-right font-medium">Impuesto</th>
                                                 <th className="px-3 py-2 text-right font-medium">Subtotal</th>
                                                 <th className="px-3 py-2 text-right font-medium">Total</th>
@@ -271,6 +278,18 @@ export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
                                                             : '—'}
                                                     </td>
                                                     <td className="px-3 py-3 text-right">{money.format(Number(item.unit_price))}</td>
+                                                    <td className="px-3 py-3 text-right">
+                                                        {Number(item.discount_amount) > 0 ? (
+                                                            <div>
+                                                                <span>-{money.format(Number(item.discount_amount))}</span>
+                                                                {item.discount_reason && (
+                                                                    <p className="text-muted-foreground text-xs">{item.discount_reason}</p>
+                                                                )}
+                                                            </div>
+                                                        ) : (
+                                                            '—'
+                                                        )}
+                                                    </td>
                                                     <td className="px-3 py-3 text-right">
                                                         {Number(item.tax_rate)}%
                                                         <span className="text-muted-foreground ml-1 text-xs">
@@ -454,6 +473,12 @@ export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
                                     <span className="text-muted-foreground">Subtotal</span>
                                     <span>{money.format(Number(sale.subtotal))}</span>
                                 </div>
+                                {Number(sale.discount_total) > 0 && (
+                                    <div className="flex justify-between text-amber-600 dark:text-amber-400">
+                                        <span>Descuento</span>
+                                        <span>-{money.format(Number(sale.discount_total))}</span>
+                                    </div>
+                                )}
                                 <div className="flex justify-between">
                                     <span className="text-muted-foreground">Impuestos</span>
                                     <span>{money.format(Number(sale.tax_total))}</span>
@@ -462,6 +487,18 @@ export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
                                     <span>Total</span>
                                     <span>{money.format(Number(sale.total))}</span>
                                 </div>
+                                {Number(sale.tip_amount) > 0 && (
+                                    <>
+                                        <div className="flex justify-between">
+                                            <span className="text-muted-foreground">Propina</span>
+                                            <span>{money.format(Number(sale.tip_amount))}</span>
+                                        </div>
+                                        <div className="flex justify-between border-t pt-2 text-base font-semibold">
+                                            <span>Total cobrado</span>
+                                            <span>{money.format(Number(sale.total) + Number(sale.tip_amount))}</span>
+                                        </div>
+                                    </>
+                                )}
                             </CardContent>
                         </Card>
 

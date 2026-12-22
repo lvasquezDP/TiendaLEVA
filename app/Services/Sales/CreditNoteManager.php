@@ -325,7 +325,19 @@ class CreditNoteManager
                 $unitPrice = (float) $saleItem->unit_price;
                 $taxRate = (float) $saleItem->tax_rate;
                 $taxIncluded = (bool) $saleItem->tax_included;
-                $lineBase = round($quantity * $unitPrice, 2);
+                $grossBase = round($quantity * $unitPrice, 2);
+                $saleItemQuantity = (float) $saleItem->quantity;
+                $saleItemDiscount = (float) $saleItem->discount_amount;
+                $discountAmount = 0.0;
+
+                if ($saleItemDiscount > 0 && $saleItemQuantity > 0) {
+                    $discountAmount = abs($quantity - $saleItemQuantity) < 0.0005
+                        ? round($saleItemDiscount, 2)
+                        : round($saleItemDiscount * ($quantity / $saleItemQuantity), 2);
+                    $discountAmount = min($discountAmount, $grossBase);
+                }
+
+                $lineBase = round($grossBase - $discountAmount, 2);
 
                 if ($taxIncluded) {
                     $lineSubtotal = round($lineBase / (1 + ($taxRate / 100)), 2);
@@ -350,6 +362,7 @@ class CreditNoteManager
                     'sku' => $saleItem->sku,
                     'quantity' => number_format($quantity, 3, '.', ''),
                     'unit_price' => number_format($unitPrice, 2, '.', ''),
+                    'discount_amount' => number_format($discountAmount, 2, '.', ''),
                     'tax_rate' => number_format($taxRate, 2, '.', ''),
                     'tax_included' => $taxIncluded,
                     'line_subtotal' => number_format($lineSubtotal, 2, '.', ''),
@@ -498,6 +511,7 @@ class CreditNoteManager
                     'sku' => $item->sku,
                     'quantity' => (string) $item->quantity,
                     'unit_price' => (string) $item->unit_price,
+                    'discount_amount' => (string) $item->discount_amount,
                     'tax_rate' => (string) $item->tax_rate,
                     'tax_included' => (bool) $item->tax_included,
                     'line_subtotal' => (string) $item->line_subtotal,

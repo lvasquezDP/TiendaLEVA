@@ -8,6 +8,7 @@ export interface SelectedReturnLine {
     sku: string | null;
     quantity: number;
     unit_price: string;
+    discount_amount?: number;
     tax_rate: string;
     tax_included: boolean;
 }
@@ -42,7 +43,14 @@ export async function createLocalReturn(params: {
     let total = 0;
 
     const items = params.lines.map((line) => {
-        const calculated = calculateLine(line.quantity, Number(line.unit_price), Number(line.tax_rate), line.tax_included);
+        const calculated = calculateLine(
+            line.quantity,
+            Number(line.unit_price),
+            Number(line.tax_rate),
+            line.tax_included,
+            'amount',
+            line.discount_amount ?? 0,
+        );
         subtotal = round2(subtotal + calculated.subtotal);
         taxTotal = round2(taxTotal + calculated.tax);
         total = round2(total + calculated.total);
@@ -53,6 +61,7 @@ export async function createLocalReturn(params: {
             sku: line.sku,
             quantity: round3(line.quantity).toFixed(3),
             unit_price: Number(line.unit_price).toFixed(2),
+            discount_amount: calculated.discount.toFixed(2),
             tax_rate: Number(line.tax_rate).toFixed(2),
             tax_included: line.tax_included,
             line_subtotal: calculated.subtotal.toFixed(2),
@@ -176,6 +185,7 @@ export async function markReturnSynced(uuid: string, creditNote: PosCreditNoteRe
             sku: item.sku,
             quantity: item.quantity,
             unit_price: item.unit_price,
+            discount_amount: item.discount_amount ?? '0.00',
             tax_rate: item.tax_rate,
             tax_included: item.tax_included,
             line_subtotal: item.line_subtotal,

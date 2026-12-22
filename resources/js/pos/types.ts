@@ -88,6 +88,10 @@ export interface PosCashier {
     updated_at: string;
 }
 
+export interface PosDiscountsInfo {
+    cashier_limit_percent: string;
+}
+
 export interface PairResponse {
     api_version: string;
     token_type: string;
@@ -95,6 +99,7 @@ export interface PairResponse {
     device: PosDeviceInfo;
     numbering: PosNumberingInfo;
     cash_session: PosCashSessionPayload | null;
+    discounts: PosDiscountsInfo;
     server_time: string;
 }
 
@@ -103,6 +108,7 @@ export interface MeResponse {
     device: PosDeviceInfo;
     numbering: PosNumberingInfo;
     cash_session: PosCashSessionPayload | null;
+    discounts: PosDiscountsInfo;
     server_time: string;
 }
 
@@ -186,6 +192,9 @@ export interface PosSaleItemPayload {
     product_uuid: string;
     quantity: string;
     unit_price: string;
+    discount_type?: 'percent' | 'amount' | null;
+    discount_value?: string | null;
+    discount_reason?: string | null;
     tax_rate: string;
     tax_included: boolean;
 }
@@ -209,6 +218,7 @@ export interface PosSalePayload {
     sold_at: string;
     cash_session_uuid?: string | null;
     cashier_uuid?: string | null;
+    tip_amount?: string;
     notes?: string | null;
     items: PosSaleItemPayload[];
     payments: PosSalePaymentPayload[];
@@ -244,6 +254,10 @@ export interface PosReceiptItem {
     sku: string;
     quantity: number;
     unit_price: string;
+    discount_type?: 'percent' | 'amount' | null;
+    discount_value?: string;
+    discount_amount?: string;
+    discount_reason?: string | null;
     tax_rate: string;
     tax_included: boolean;
     line_subtotal: string;
@@ -268,8 +282,10 @@ export interface PosReceipt {
     cashier_name?: string | null;
     status: 'queued' | 'accepted' | 'needs_review';
     subtotal: string;
+    discount_total?: string;
     tax_total: string;
     total: string;
+    tip_amount?: string;
     items: PosReceiptItem[];
     payments: PosReceiptPayment[];
     review_reasons: PosReviewReason[];
@@ -305,6 +321,7 @@ export interface PosCreditNoteResultItem {
     sku: string | null;
     quantity: string;
     unit_price: string;
+    discount_amount?: string;
     tax_rate: string;
     tax_included: boolean;
     line_subtotal: string;
@@ -349,6 +366,7 @@ export interface PosCreditNoteLocalItem {
     sku: string | null;
     quantity: string;
     unit_price: string;
+    discount_amount?: string;
     tax_rate: string;
     tax_included: boolean;
     line_subtotal: string;

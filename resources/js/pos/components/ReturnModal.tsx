@@ -86,12 +86,22 @@ export default function ReturnModal({
                 return;
             }
 
+            const fullDiscount = Number(item.discount_amount ?? 0);
+            const originalQuantity = Number(item.quantity);
+            const proportionalDiscount =
+                fullDiscount > 0 && originalQuantity > 0
+                    ? Math.abs(quantity - originalQuantity) < 0.0005
+                        ? round2(fullDiscount)
+                        : round2(fullDiscount * (quantity / originalQuantity))
+                    : 0;
+
             lines.push({
                 product_uuid: productUuid,
                 product_name: item.product_name,
                 sku: item.sku,
                 quantity,
                 unit_price: item.unit_price,
+                discount_amount: proportionalDiscount,
                 tax_rate: item.tax_rate,
                 tax_included: item.tax_included,
             });
@@ -106,7 +116,14 @@ export default function ReturnModal({
         let total = 0;
 
         for (const line of selectedLines) {
-            const calculated = calculateLine(line.quantity, Number(line.unit_price), Number(line.tax_rate), line.tax_included);
+            const calculated = calculateLine(
+                line.quantity,
+                Number(line.unit_price),
+                Number(line.tax_rate),
+                line.tax_included,
+                'amount',
+                line.discount_amount ?? 0,
+            );
             subtotal = round2(subtotal + calculated.subtotal);
             taxTotal = round2(taxTotal + calculated.tax);
             total = round2(total + calculated.total);

@@ -1,11 +1,21 @@
-import { PauseCircle, Plus, RefreshCw, RotateCcw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
+import { PauseCircle, Percent, Plus, RefreshCw, RotateCcw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { clearClosedLocalCashSession, closeLocalCashSession, getCashSessionError, getLocalCashSession, openLocalCashSession } from '../cash';
 import { getActiveCashier, getPosCashiers, setActiveCashier as persistActiveCashier } from '../cashier';
 import { db, getMeta, setMeta } from '../db';
 import { buildCartLine, calculateCart, formatDateTime, formatQuantity, quantityToApi, round3, type CartLine } from '../pricing';
 import { buildReceipt, flushOutbox, isNetworkError, isUnauthorized, queueSale, reserveNextFolio } from '../sales';
-import type { PosCashier, PosCashSessionLocal, PosDeviceInfo, PosProduct, PosReceipt, PosSalePayload, PosSyncStatus, PosTax } from '../types';
+import type {
+    PosCashier,
+    PosCashSessionLocal,
+    PosDeviceInfo,
+    PosDiscountsInfo,
+    PosProduct,
+    PosReceipt,
+    PosSalePayload,
+    PosSyncStatus,
+    PosTax,
+} from '../types';
 import CashClosedSummaryModal from './CashClosedSummaryModal';
 import CashierUnlockModal from './CashierUnlockModal';
 import CloseCashSessionModal from './CloseCashSessionModal';
@@ -79,6 +89,8 @@ export default function PosSaleScreen({
     const [cashiersLoaded, setCashiersLoaded] = useState(false);
     const [cashierUnlocked, setCashierUnlocked] = useState(false);
     const [returnsOpen, setReturnsOpen] = useState(false);
+    const [discountsInfo, setDiscountsInfo] = useState<PosDiscountsInfo | null>(null);
+    const [discountEditing, setDiscountEditing] = useState<string | null>(null);
 
     const activeCurrency = device.tenant.currency ?? currency ?? 'MXN';
     const money = useMemo(
@@ -125,6 +137,22 @@ export default function PosSaleScreen({
             setHeldSales(stored);
         })();
     }, []);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        (async () => {
+            const stored = await getMeta<PosDiscountsInfo>('discounts');
+
+            if (!cancelled) {
+                setDiscountsInfo(stored ?? null);
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [refreshKey]);
 
     useEffect(() => {
         let cancelled = false;
@@ -200,6 +228,38 @@ export default function PosSaleScreen({
     }, [products, search]);
 
     const { lines: calculatedLines, totals } = useMemo(() => calculateCart(cart), [cart]);
+    const discountLimitForCashier =
+        activeCashier && ['owner', 'admin'].includes(activeCashier.role) ? 100 : Number(discountsInfo?.cashier_limit_percent ?? 0);
+    const findDiscountError = (): string | null => {
+        for (const line of calculatedLines) {
+            if (line.discount_amount <= 0) {
+                continue;
+            }
+
+            const configuredValue = Number(line.discount_value ?? 0);
+
+            if (line.discount_type === 'percent' && configuredValue > 100) {
+                return `El descuento de ${line.name} no puede superar 100%.`;
+            }
+
+            if (line.discount_type === 'amount' && configuredValue > line.gross_base + 0.0001) {
+                return `El descuento de ${line.name} no puede superar el importe de la línea.`;
+            }
+
+            const effectivePercent = line.gross_base > 0 ? (line.discount_amount / line.gross_base) * 100 : 0;
+
+            if (effectivePercent > discountLimitForCashier + 0.0001) {
+                return `El descuento de ${line.name} supera el límite de ${discountLimitForCashier}%.`;
+            }
+        }
+
+        return null;
+    };
+    const discountError = findDiscountError();
+
+    const updateLineDiscount = (productUuid: string, patch: Partial<Pick<CartLine, 'discount_type' | 'discount_value' | 'discount_reason'>>) => {
+        setCart((current) => current.map((line) => (line.product_uuid === productUuid ? { ...line, ...patch } : line)));
+    };
 
     const addProduct = (product: PosProduct) => {
         if (!product.is_active) {
@@ -367,7 +427,7 @@ export default function PosSaleScreen({
     };
 
     const openPayment = () => {
-        if (cart.length === 0 || cashSession?.status !== 'open' || !cashierUnlocked || !activeCashier) {
+        if (cart.length === 0 || cashSession?.status !== 'open' || !cashierUnlocked || !activeCashier || discountError !== null) {
             return;
         }
 
@@ -394,7 +454,14 @@ export default function PosSaleScreen({
             if (event.key === 'F4') {
                 event.preventDefault();
 
-                if (!anyModalOpen && cart.length > 0 && cashSession?.status === 'open' && cashierUnlocked && activeCashier) {
+                if (
+                    !anyModalOpen &&
+                    cart.length > 0 &&
+                    cashSession?.status === 'open' &&
+                    cashierUnlocked &&
+                    activeCashier &&
+                    discountError === null
+                ) {
                     setSubmitError(null);
                     setPaymentOpen(true);
                 }
@@ -415,7 +482,19 @@ export default function PosSaleScreen({
         window.addEventListener('keydown', handleKeyDown);
 
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [anyModalOpen, cart.length, cashSession, cashierUnlocked, activeCashier, receipt, paymentOpen, submitting, holdsOpen, closeCashOpen]);
+    }, [
+        anyModalOpen,
+        cart.length,
+        cashSession,
+        cashierUnlocked,
+        activeCashier,
+        discountError,
+        receipt,
+        paymentOpen,
+        submitting,
+        holdsOpen,
+        closeCashOpen,
+    ]);
 
     const handlePaymentSubmit = async (submission: PaymentSubmission) => {
         if (cart.length === 0) {
@@ -429,6 +508,13 @@ export default function PosSaleScreen({
 
         if (!cashierUnlocked || !activeCashier) {
             setSubmitError('Desbloquea el turno del cajero antes de cobrar.');
+            return;
+        }
+
+        const discountIssue = findDiscountError();
+
+        if (discountIssue !== null) {
+            setSubmitError(discountIssue);
             return;
         }
 
@@ -448,10 +534,14 @@ export default function PosSaleScreen({
                 sold_at: soldAt,
                 cash_session_uuid: cashSession.uuid,
                 cashier_uuid: activeCashier.uuid,
+                tip_amount: submission.tipAmount,
                 items: lines.map((line) => ({
                     product_uuid: line.product_uuid,
                     quantity: quantityToApi(line.quantity),
                     unit_price: Number(line.unit_price).toFixed(2),
+                    discount_type: line.discount_amount > 0 ? (line.discount_type ?? 'percent') : null,
+                    discount_value: line.discount_amount > 0 ? Number(line.discount_value ?? 0).toFixed(2) : '0.00',
+                    discount_reason: line.discount_amount > 0 && (line.discount_reason ?? '').trim() !== '' ? line.discount_reason : null,
                     tax_rate: Number(line.tax_rate).toFixed(2),
                     tax_included: line.tax_included,
                 })),
@@ -476,8 +566,12 @@ export default function PosSaleScreen({
                     product_name: line.name,
                     sku: line.sku,
                     quantity: line.quantity,
-                    unit_price: String(line.unit_price),
-                    tax_rate: String(line.tax_rate),
+                    unit_price: line.unit_price,
+                    discount_type: line.discount_amount > 0 ? (line.discount_type ?? 'percent') : null,
+                    discount_value: line.discount_amount > 0 ? Number(line.discount_value ?? 0).toFixed(2) : '0.00',
+                    discount_amount: line.discount_amount.toFixed(2),
+                    discount_reason: line.discount_amount > 0 && (line.discount_reason ?? '').trim() !== '' ? line.discount_reason : null,
+                    tax_rate: line.tax_rate,
                     tax_included: line.tax_included,
                     line_subtotal: line.line_subtotal.toFixed(2),
                     line_tax: line.line_tax.toFixed(2),
@@ -485,6 +579,8 @@ export default function PosSaleScreen({
                 })),
                 payments: submission.payments,
                 totals: payload.totals,
+                discountTotal: cartTotals.discount_total.toFixed(2),
+                tipAmount: submission.tipAmount,
                 cashReceived: submission.cashReceived,
                 change: submission.change,
                 device,
@@ -779,7 +875,12 @@ export default function PosSaleScreen({
                                                 <p className="truncate text-sm font-medium">{line.name}</p>
                                                 <p className="font-mono text-[11px] text-neutral-500">{line.sku}</p>
                                             </div>
-                                            <p className="shrink-0 text-sm font-semibold">{money.format(line.line_total)}</p>
+                                            <div className="shrink-0 text-right">
+                                                {line.discount_amount > 0 && (
+                                                    <p className="text-[11px] text-neutral-500 line-through">{money.format(line.gross_base)}</p>
+                                                )}
+                                                <p className="text-sm font-semibold">{money.format(line.line_total)}</p>
+                                            </div>
                                         </div>
                                         <div className="mt-2 flex items-center justify-between gap-2">
                                             <div className="flex items-center gap-1">
@@ -805,6 +906,20 @@ export default function PosSaleScreen({
                                                 <span className="text-xs text-neutral-500">{money.format(Number(line.unit_price))} c/u</span>
                                                 <button
                                                     type="button"
+                                                    onClick={() =>
+                                                        setDiscountEditing(discountEditing === line.product_uuid ? null : line.product_uuid)
+                                                    }
+                                                    className={`rounded-lg p-1.5 transition-colors ${
+                                                        line.discount_amount > 0
+                                                            ? 'bg-amber-500/15 text-amber-300'
+                                                            : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200'
+                                                    }`}
+                                                    aria-label="Descuento de línea"
+                                                >
+                                                    <Percent className="size-4" />
+                                                </button>
+                                                <button
+                                                    type="button"
                                                     onClick={() => removeLine(line.product_uuid)}
                                                     className="rounded-lg p-1.5 text-neutral-500 hover:bg-neutral-800 hover:text-red-300"
                                                     aria-label="Eliminar línea"
@@ -813,6 +928,82 @@ export default function PosSaleScreen({
                                                 </button>
                                             </div>
                                         </div>
+                                        {line.discount_amount > 0 && discountEditing !== line.product_uuid && (
+                                            <p className="mt-1 text-[11px] text-amber-300">
+                                                Descuento -{money.format(line.discount_amount)}
+                                                {line.discount_reason ? ` · ${line.discount_reason}` : ''}
+                                            </p>
+                                        )}
+                                        {discountEditing === line.product_uuid && (
+                                            <div className="mt-2 space-y-2 rounded-lg border border-neutral-800 bg-neutral-900/60 p-2 text-xs">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <select
+                                                        value={line.discount_type ?? 'percent'}
+                                                        onChange={(event) =>
+                                                            updateLineDiscount(line.product_uuid, {
+                                                                discount_type: event.target.value as 'percent' | 'amount',
+                                                            })
+                                                        }
+                                                        aria-label="Tipo de descuento"
+                                                        className="h-8 rounded-lg border border-neutral-700 bg-neutral-950 px-2 text-xs text-neutral-100 focus:border-emerald-500 focus:outline-none"
+                                                    >
+                                                        <option value="percent">%</option>
+                                                        <option value="amount">$</option>
+                                                    </select>
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        max={line.discount_type === 'percent' ? 100 : undefined}
+                                                        step="0.01"
+                                                        value={line.discount_value ?? '0'}
+                                                        onChange={(event) =>
+                                                            updateLineDiscount(line.product_uuid, { discount_value: event.target.value })
+                                                        }
+                                                        data-testid={`pos-line-discount-${line.product_uuid}`}
+                                                        className="h-8 w-20 rounded-lg border border-neutral-700 bg-neutral-950 px-2 text-right text-xs text-neutral-100 focus:border-emerald-500 focus:outline-none"
+                                                    />
+                                                    <input
+                                                        type="text"
+                                                        maxLength={120}
+                                                        value={line.discount_reason ?? ''}
+                                                        onChange={(event) =>
+                                                            updateLineDiscount(line.product_uuid, { discount_reason: event.target.value })
+                                                        }
+                                                        placeholder="Motivo (opcional)"
+                                                        className="h-8 min-w-0 flex-1 rounded-lg border border-neutral-700 bg-neutral-950 px-2 text-xs text-neutral-100 focus:border-emerald-500 focus:outline-none"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setDiscountEditing(null)}
+                                                        className="h-8 rounded-lg border border-neutral-700 px-2 text-xs text-neutral-300 hover:border-neutral-500"
+                                                    >
+                                                        Listo
+                                                    </button>
+                                                </div>
+                                                <div className="flex items-center justify-between text-[11px] text-neutral-500">
+                                                    <span>
+                                                        {activeCashier && ['owner', 'admin'].includes(activeCashier.role)
+                                                            ? 'Sin límite de descuento'
+                                                            : `Límite de descuento: ${discountLimitForCashier}%`}
+                                                    </span>
+                                                    {line.discount_amount > 0 && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                updateLineDiscount(line.product_uuid, {
+                                                                    discount_type: 'percent',
+                                                                    discount_value: '0',
+                                                                    discount_reason: '',
+                                                                })
+                                                            }
+                                                            className="text-red-300 hover:underline"
+                                                        >
+                                                            Quitar descuento
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
                                     </li>
                                 ))}
                             </ul>
@@ -824,6 +1015,12 @@ export default function PosSaleScreen({
                             <span>Subtotal</span>
                             <span>{money.format(totals.subtotal)}</span>
                         </div>
+                        {totals.discount_total > 0 && (
+                            <div className="flex justify-between text-amber-300">
+                                <span>Descuento</span>
+                                <span>-{money.format(totals.discount_total)}</span>
+                            </div>
+                        )}
                         <div className="flex justify-between text-neutral-400">
                             <span>Impuestos</span>
                             <span>{money.format(totals.tax_total)}</span>
@@ -832,11 +1029,21 @@ export default function PosSaleScreen({
                             <span>Total</span>
                             <span>{money.format(totals.total)}</span>
                         </div>
+                        {discountError && (
+                            <p
+                                data-testid="pos-discount-error"
+                                className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+                            >
+                                {discountError}
+                            </p>
+                        )}
                         <button
                             type="button"
                             data-testid="pos-pay-open"
                             onClick={openPayment}
-                            disabled={cart.length === 0 || cashSession?.status !== 'open' || !cashierUnlocked || !activeCashier}
+                            disabled={
+                                cart.length === 0 || cashSession?.status !== 'open' || !cashierUnlocked || !activeCashier || discountError !== null
+                            }
                             className="mt-2 h-12 w-full rounded-xl bg-emerald-500 text-base font-semibold text-neutral-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                             Cobrar (F4)

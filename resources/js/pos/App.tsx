@@ -61,6 +61,7 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
 
                 await setMeta('device', me.device);
                 await setMeta('numbering', me.numbering);
+                await setMeta('discounts', me.discounts);
                 await adoptServerCashSession(me.cash_session);
 
                 setToken(storedToken);

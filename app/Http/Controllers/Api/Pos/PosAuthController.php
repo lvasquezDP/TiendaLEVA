@@ -9,6 +9,7 @@ use App\Models\CashSession;
 use App\Models\PosDevice;
 use App\Services\Pos\CashSessionManager;
 use App\Services\Pos\PosDeviceManager;
+use App\Services\Pos\PosDiscountPolicy;
 use App\Services\Pos\PosNumberingService;
 use App\Tenancy\TenantContext;
 use Illuminate\Http\JsonResponse;
@@ -21,6 +22,7 @@ class PosAuthController extends Controller
         PosDeviceManager $manager,
         PosNumberingService $numbering,
         CashSessionManager $cashSessions,
+        PosDiscountPolicy $discountPolicy,
     ): JsonResponse {
         $tenant = app(TenantContext::class)->get();
         abort_if($tenant === null, 404);
@@ -35,12 +37,17 @@ class PosAuthController extends Controller
             'device' => $this->devicePayload($result['device']),
             'numbering' => $numbering->deviceInfo($result['device']),
             'cash_session' => $this->openCashSessionPayload($result['device'], $cashSessions),
+            'discounts' => $discountPolicy->info(),
             'server_time' => now()->toIso8601String(),
         ], 201);
     }
 
-    public function me(Request $request, PosNumberingService $numbering, CashSessionManager $cashSessions): JsonResponse
-    {
+    public function me(
+        Request $request,
+        PosNumberingService $numbering,
+        CashSessionManager $cashSessions,
+        PosDiscountPolicy $discountPolicy,
+    ): JsonResponse {
         $device = $request->attributes->get('pos_device');
 
         abort_unless($device instanceof PosDevice, 401);
@@ -52,6 +59,7 @@ class PosAuthController extends Controller
             'device' => $this->devicePayload($device),
             'numbering' => $numbering->deviceInfo($device),
             'cash_session' => $this->openCashSessionPayload($device, $cashSessions),
+            'discounts' => $discountPolicy->info(),
             'server_time' => now()->toIso8601String(),
         ]);
     }

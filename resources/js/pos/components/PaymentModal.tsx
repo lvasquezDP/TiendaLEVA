@@ -18,6 +18,7 @@ export interface PaymentSubmission {
     payments: PosSalePaymentPayload[];
     cashReceived: string | null;
     change: string | null;
+    tipAmount: string;
 }
 
 interface PaymentModalProps {
@@ -46,6 +47,9 @@ function sanitizeDecimal(value: string): string {
 }
 
 export default function PaymentModal({ total, currency, submitting, error, onSubmit, onClose }: PaymentModalProps) {
+    const [tipRaw, setTipRaw] = useState('');
+    const tip = round2(Math.max(0, Number(tipRaw.replace(',', '.')) || 0));
+    const payableTotal = round2(total + tip);
     const [rows, setRows] = useState<PaymentRow[]>([{ id: 'cash', method: 'cash', amount: total.toFixed(2), received: '', reference: '' }]);
     const [activeField, setActiveField] = useState<{ rowId: PaymentMethod; field: 'amount' | 'received' } | null>({
         rowId: 'cash',
@@ -53,16 +57,37 @@ export default function PaymentModal({ total, currency, submitting, error, onSub
     });
 
     const sum = round2(rows.reduce((acc, row) => acc + (Number(row.amount) || 0), 0));
-    const remaining = round2(total - sum);
+    const remaining = round2(payableTotal - sum);
     const cashRow = rows.find((row) => row.method === 'cash');
     const cashApplied = Number(cashRow?.amount || 0);
     const receivedRaw = cashRow?.received ?? '';
     const received = receivedRaw === '' ? cashApplied : Number(receivedRaw);
     const change = round2(received - cashApplied);
     const receivedInsufficient = cashRow !== undefined && receivedRaw !== '' && change < -0.001;
-    const exact = Math.round(sum * 100) === Math.round(total * 100);
+    const exact = Math.round(sum * 100) === Math.round(payableTotal * 100);
     const rowsValid = rows.every((row) => row.amount !== '' && Number(row.amount) >= 0) && rows.some((row) => Number(row.amount) > 0);
     const canSubmit = !submitting && exact && rowsValid && !receivedInsufficient;
+
+    const updateTip = (value: string) => {
+        const sanitized = sanitizeDecimal(value);
+        const nextTip = round2(Math.max(0, Number(sanitized) || 0));
+        const nextPayable = round2(total + nextTip);
+        const previousPayable = payableTotal;
+
+        setTipRaw(sanitized);
+        setRows((current) => {
+            const currentSum = round2(current.reduce((acc, row) => acc + (Number(row.amount) || 0), 0));
+
+            if (current.length === 0 || Math.abs(currentSum - previousPayable) >= 0.005) {
+                return current;
+            }
+
+            const delta = round2(nextPayable - previousPayable);
+            const firstAmount = Math.max(0, round2(Number(current[0].amount || 0) + delta));
+
+            return current.map((row, index) => (index === 0 ? { ...row, amount: firstAmount.toFixed(2) } : row));
+        });
+    };
 
     const updateRow = (id: PaymentMethod, patch: Partial<PaymentRow>) => {
         setRows((current) => current.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -144,7 +169,7 @@ export default function PaymentModal({ total, currency, submitting, error, onSub
         const cashReceived = cashRow ? (receivedRaw === '' ? Number(cashRow.amount).toFixed(2) : Number(receivedRaw).toFixed(2)) : null;
         const changeValue = cashRow ? change.toFixed(2) : null;
 
-        onSubmit({ payments, cashReceived, change: changeValue });
+        onSubmit({ payments, cashReceived, change: changeValue, tipAmount: tip.toFixed(2) });
     };
 
     return (
@@ -159,7 +184,12 @@ export default function PaymentModal({ total, currency, submitting, error, onSub
                 <div className="flex items-center justify-between border-b border-neutral-800 px-5 py-4">
                     <div>
                         <p className="text-xs tracking-wide text-neutral-400 uppercase">Cobrar</p>
-                        <h2 className="text-2xl font-semibold">{formatMoney(total, currency)}</h2>
+                        <h2 className="text-2xl font-semibold">{formatMoney(payableTotal, currency)}</h2>
+                        {tip > 0 && (
+                            <p className="text-xs text-neutral-400">
+                                Productos {formatMoney(total, currency)} + propina {formatMoney(tip, currency)}
+                            </p>
+                        )}
                     </div>
                     <button
                         type="button"
@@ -174,6 +204,19 @@ export default function PaymentModal({ total, currency, submitting, error, onSub
 
                 <div className="grid gap-5 p-5 md:grid-cols-[1fr_260px]">
                     <div className="space-y-3">
+                        <label className="grid gap-1 text-xs text-neutral-400">
+                            Propina (opcional)
+                            <input
+                                data-testid="pos-tip-input"
+                                value={tipRaw}
+                                onChange={(event) => updateTip(event.target.value)}
+                                inputMode="decimal"
+                                autoComplete="off"
+                                placeholder="0.00"
+                                className="h-11 w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 text-right text-lg font-semibold text-neutral-100 focus:border-emerald-500 focus:outline-none"
+                            />
+                        </label>
+
                         {rows.map((row) => (
                             <div key={row.id} className="rounded-xl border border-neutral-800 bg-neutral-950/60 p-3">
                                 <div className="flex items-center justify-between gap-2">
@@ -307,7 +350,7 @@ export default function PaymentModal({ total, currency, submitting, error, onSub
                         disabled={!canSubmit}
                         className="h-11 rounded-xl bg-emerald-500 px-5 text-sm font-semibold text-neutral-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                        {submitting ? 'Registrando venta…' : `Cobrar ${formatMoney(total, currency)}`}
+                        {submitting ? 'Registrando venta…' : `Cobrar ${formatMoney(payableTotal, currency)}`}
                     </button>
                 </div>
             </form>

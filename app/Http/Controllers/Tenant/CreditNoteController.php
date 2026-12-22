@@ -86,6 +86,7 @@ class CreditNoteController extends TenantController
                     'sku' => $item->sku,
                     'quantity' => (float) $item->quantity,
                     'unit_price' => $item->unit_price,
+                    'discount_amount' => $item->discount_amount,
                     'tax_rate' => $item->tax_rate,
                     'tax_included' => $item->tax_included,
                     'line_subtotal' => $item->line_subtotal,

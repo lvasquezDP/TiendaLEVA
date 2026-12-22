@@ -189,6 +189,7 @@ class TenantTeamManagementTest extends TestCase
                     'sales.view',
                     'returns.view',
                     'returns.manage',
+                    'discounts.apply',
                     'cash-sessions.view',
                 ]));
 
