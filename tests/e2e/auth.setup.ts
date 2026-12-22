@@ -18,6 +18,8 @@ const sessions: Array<{ key: string; email: string; password: string }> = [
     { key: 'inventory', email: state.inventoryUser.email, password: state.inventoryUser.password },
     { key: 'suppliers', email: state.suppliersUser.email, password: state.suppliersUser.password },
     { key: 'purchases', email: state.purchasesUser.email, password: state.purchasesUser.password },
+    { key: 'documents', email: state.documentsUser.email, password: state.documentsUser.password },
+    { key: 'posDevices', email: state.posDevicesUser.email, password: state.posDevicesUser.password },
 ];
 
 for (const session of sessions) {

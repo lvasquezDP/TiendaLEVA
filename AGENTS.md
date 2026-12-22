@@ -432,7 +432,9 @@ fail with `Vite manifest not found`.
   app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`; main workflow is `composer dev`, Docker
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
-  `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers` and `purchases`, and
+  `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers`, `purchases`,
+  `documents` and
+  `posDevices`, and
   stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
   tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
   product, POS device code, a one-use password reset token, a separate `e2e-settings` tenant +
@@ -443,12 +445,28 @@ fail with `Vite manifest not found`.
   tenant + owner (products cleared each run, baseline category/tax/warehouse) for CSV import
   specs, an `e2e-inventory` tenant + owner (two warehouses and three baseline products/stocks
   recreated each run) for inventory/movement specs, an `e2e-suppliers` tenant + owner (baseline
-  supplier with a fixture purchase plus product/warehouse) for supplier specs, and an
+  supplier with a fixture purchase plus product/warehouse) for supplier specs, an
   `e2e-purchases` tenant + owner (purchases/payments cleared, supplier fixtures, two products with
-  reset baseline stock and 16% tax, warehouse) for purchase specs. Workspace/locations/catalog/
-  products/import/inventory/suppliers/purchases/POS specs send `X-Tenant` as a local/testing
+  reset baseline stock and 16% tax, warehouse) for purchase specs, an `e2e-documents` tenant +
+  owner (documents/purchases/products cleared each run; supplier, category, 16% tax, warehouse and
+  two baseline products with SKUs `FAC-001`/`FAC-002`) for supplier invoice specs, and an
+  `e2e-pos-devices` tenant + owner (POS number ranges cleared before devices, two branches with
+  one warehouse each) for POS terminal management specs.
+  Workspace/locations/catalog/
+  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/POS specs send
+  `X-Tenant` as a
+  local/testing
   shortcut and block service workers; auth/central/account/central-settings specs do not send
-  `X-Tenant`. The POS spec
+  `X-Tenant`. The supplier invoice spec (`specs/supplier-documents.spec.ts`) uploads CFDI XML
+  (needs the queue worker running), verifies review totals/matching, edits/ignores/manual mapping,
+  creates a product from a line without stock, saves drafts vs confirms+receives stock, handles
+  duplicate documents, invalid XML failure and download/preview, unsupported file validation, and
+  cashier/warehouse permissions; PDF/OCR/QR flows are not covered because local Tesseract/poppler/
+  zbarimg binaries are unavailable. The pos-devices spec (`specs/pos-devices.spec.ts`) covers
+  terminal creation with branch-filtered warehouse selector, one-time pairing code display,
+  code regeneration/revocation with confirmation dialogs, duplicate/required validation, pairing
+  an invalidated vs regenerated code in `/pos`, status updates to paired, and cashier/warehouse/
+  admin permissions. The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks

@@ -821,21 +821,26 @@ npx playwright test tests/e2e/specs/products-import.spec.ts
 npx playwright test tests/e2e/specs/inventory.spec.ts
 npx playwright test tests/e2e/specs/suppliers.spec.ts
 npx playwright test tests/e2e/specs/purchases.spec.ts
+npx playwright test tests/e2e/specs/supplier-documents.spec.ts
+npx playwright test tests/e2e/specs/pos-devices.spec.ts
 ```
 
 Specs actuales: `auth`, `central`, `account`, `settings`, `workspace`, `locations`, `categories`,
-`taxes`, `products`, `products-import`, `inventory`, `suppliers`, `purchases` y `pos-sale` (se irán
-sumando por tanda).
+`taxes`, `products`, `products-import`, `inventory`, `suppliers`, `purchases`, `supplier-documents`,
+`pos-devices` y `pos-sale` (se irán sumando por tanda).
 
 `prepare.php` refresca el trial, el stock base, los PIN POS y los códigos de emparejamiento; vuelve a
 ejecutarlo antes de cada corrida completa (el token de recuperación de contraseña es de un solo uso).
 Playwright inicia sesión una vez por rol (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`)
 más `settings` (dueño de `e2e-settings`), `locations` (dueño de `e2e-locations`), `catalog`
 (dueño de `e2e-catalog`), `products` (dueño de `e2e-products`), `import` (dueño de `e2e-import`) e
-`inventory` (dueño de `e2e-inventory`), `suppliers` (dueño de `e2e-suppliers`) y `purchases`
-(dueño de `e2e-purchases`), y guarda las sesiones en `tests/e2e/.auth/`. El estado
+`inventory` (dueño de `e2e-inventory`), `suppliers` (dueño de `e2e-suppliers`), `purchases`
+(dueño de `e2e-purchases`), `documents` (dueño de `e2e-documents`) y `posDevices` (dueño de
+`e2e-pos-devices`), y guarda las sesiones en
+`tests/e2e/.auth/`. El estado
 (`tests/e2e/.state.json`), las sesiones y los
-resultados (`test-results/`) están ignorados por git. Las pruebas de workspace/POS envían el header
+resultados (`test-results/`) están ignorados por git. Las pruebas de workspace/POS/facturas de
+proveedor/terminales POS envían el header
 `X-Tenant` (aceptado en `local`/`testing`) para no depender de DNS de subdominios. Las pruebas que
 descubren un bug se dejan fallando y se documentan en `docs/e2e-known-issues.md`. Playwright aún no
 se ejecuta en CI.

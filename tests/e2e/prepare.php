@@ -22,6 +22,7 @@ use App\Services\Pos\PosDeviceManager;
 use App\Services\Purchasing\PurchaseManager;
 use App\Services\Tenancy\TenantProvisioner;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
@@ -601,6 +602,148 @@ if ($purchasesProduct2Stock === null) {
 }
 $purchasesProduct2->stocks()->where('warehouse_id', $purchasesWarehouse->id)->update(['min_quantity' => 2]);
 
+$documentsUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-documents@tiendaleva.test'],
+    [
+        'name' => 'Usuario Facturas E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$documentsTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-documents'],
+    [
+        'name' => 'Tienda Facturas E2E',
+        'domain' => 'e2e-documents.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($documentsTenant);
+app(SubscriptionManager::class)->startTrial($documentsTenant, $plan);
+
+$documentsTenant->memberships()->updateOrCreate(
+    ['user_id' => $documentsUser->id],
+    ['role' => 'owner'],
+);
+
+$documentsTenant->supplierDocuments()->get()->each(function ($document): void {
+    $document->lines()->delete();
+    $document->delete();
+});
+
+$documentsTenant->purchases()->get()->each(function ($purchase): void {
+    $purchase->payments()->delete();
+    $purchase->items()->delete();
+    $purchase->delete();
+});
+
+$documentsTenant->products()->get()->each->delete();
+
+$documentsWarehouse = $documentsTenant->warehouses()->where('is_default', true)->first()
+    ?? $documentsTenant->warehouses()->orderBy('id')->firstOrFail();
+
+$documentsSupplier = $documentsTenant->suppliers()->updateOrCreate(
+    ['document' => 'AAA010101AAA'],
+    [
+        'name' => 'Proveedor Facturas E2E SA',
+        'contact_name' => 'Contacto Facturas',
+        'email' => 'facturas@tiendaleva.test',
+        'phone' => '555-2001',
+        'address' => 'Calle Facturas 1',
+        'notes' => 'Proveedor de facturas E2E',
+        'is_active' => true,
+    ],
+);
+
+$documentsCategory = $documentsTenant->categories()->updateOrCreate(
+    ['name' => 'Bebidas Facturas E2E'],
+    ['is_active' => true],
+);
+
+$documentsTax = $documentsTenant->taxes()->updateOrCreate(
+    ['name' => 'IVA Facturas E2E'],
+    ['rate' => 16, 'is_included' => false, 'is_active' => true],
+);
+
+$documentsProduct1 = $documentsTenant->products()->create([
+    'name' => 'Café Facturas E2E',
+    'sku' => 'FAC-001',
+    'category_id' => $documentsCategory->id,
+    'tax_id' => $documentsTax->id,
+    'unit' => 'unit',
+    'price' => 150,
+    'cost' => 100,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+
+$documentsProduct2 = $documentsTenant->products()->create([
+    'name' => 'Té Facturas E2E',
+    'sku' => 'FAC-002',
+    'category_id' => $documentsCategory->id,
+    'tax_id' => $documentsTax->id,
+    'unit' => 'unit',
+    'price' => 80,
+    'cost' => 50,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+
+$posDevicesUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-pos-devices@tiendaleva.test'],
+    [
+        'name' => 'Usuario Terminales E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$posDevicesTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-pos-devices'],
+    [
+        'name' => 'Tienda Terminales E2E',
+        'domain' => 'e2e-pos-devices.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($posDevicesTenant);
+app(SubscriptionManager::class)->startTrial($posDevicesTenant, $plan);
+
+$posDevicesTenant->memberships()->updateOrCreate(
+    ['user_id' => $posDevicesUser->id],
+    ['role' => 'owner'],
+);
+
+DB::table('pos_number_ranges')->where('tenant_id', $posDevicesTenant->id)->delete();
+$posDevicesTenant->posDevices()->get()->each->delete();
+
+$posDevicesWarehouse1 = $posDevicesTenant->warehouses()
+    ->where('is_default', true)
+    ->first()
+    ?? $posDevicesTenant->warehouses()->orderBy('id')->firstOrFail();
+$posDevicesBranch1 = $posDevicesTenant->branches()->findOrFail($posDevicesWarehouse1->branch_id);
+
+$posDevicesBranch2 = $posDevicesTenant->branches()->updateOrCreate(
+    ['name' => 'Sucursal Terminales 2'],
+    ['is_active' => true],
+);
+
+$posDevicesWarehouse2 = $posDevicesTenant->warehouses()->updateOrCreate(
+    ['branch_id' => $posDevicesBranch2->id, 'name' => 'Almacén Terminales 2'],
+    ['code' => 'TERM-2', 'is_default' => false],
+);
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -858,4 +1001,43 @@ echo json_encode([
     'purchasesProduct2Name' => $purchasesProduct2->name,
     'purchasesProduct2Sku' => $purchasesProduct2->sku,
     'purchasesProduct2Cost' => $purchasesProduct2->cost,
+    'documentsUser' => [
+        'email' => $documentsUser->email,
+        'name' => $documentsUser->name,
+        'password' => $password,
+    ],
+    'documentsTenantId' => $documentsTenant->id,
+    'documentsTenantSlug' => $documentsTenant->slug,
+    'documentsTenantName' => $documentsTenant->name,
+    'documentsWarehouseId' => $documentsWarehouse->id,
+    'documentsWarehouseName' => $documentsWarehouse->name,
+    'documentsSupplierId' => $documentsSupplier->id,
+    'documentsSupplierName' => $documentsSupplier->name,
+    'documentsSupplierDocument' => $documentsSupplier->document,
+    'documentsCategoryId' => $documentsCategory->id,
+    'documentsCategoryName' => $documentsCategory->name,
+    'documentsTaxId' => $documentsTax->id,
+    'documentsTaxName' => $documentsTax->name,
+    'documentsProduct1Id' => $documentsProduct1->id,
+    'documentsProduct1Name' => $documentsProduct1->name,
+    'documentsProduct1Sku' => $documentsProduct1->sku,
+    'documentsProduct2Id' => $documentsProduct2->id,
+    'documentsProduct2Name' => $documentsProduct2->name,
+    'documentsProduct2Sku' => $documentsProduct2->sku,
+    'posDevicesUser' => [
+        'email' => $posDevicesUser->email,
+        'name' => $posDevicesUser->name,
+        'password' => $password,
+    ],
+    'posDevicesTenantId' => $posDevicesTenant->id,
+    'posDevicesTenantSlug' => $posDevicesTenant->slug,
+    'posDevicesTenantName' => $posDevicesTenant->name,
+    'posDevicesBranch1Id' => $posDevicesBranch1->id,
+    'posDevicesBranch1Name' => $posDevicesBranch1->name,
+    'posDevicesWarehouse1Id' => $posDevicesWarehouse1->id,
+    'posDevicesWarehouse1Name' => $posDevicesWarehouse1->name,
+    'posDevicesBranch2Id' => $posDevicesBranch2->id,
+    'posDevicesBranch2Name' => $posDevicesBranch2->name,
+    'posDevicesWarehouse2Id' => $posDevicesWarehouse2->id,
+    'posDevicesWarehouse2Name' => $posDevicesWarehouse2->name,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

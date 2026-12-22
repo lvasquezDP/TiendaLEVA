@@ -155,6 +155,45 @@ export interface E2eState {
     purchasesProduct2Name: string;
     purchasesProduct2Sku: string;
     purchasesProduct2Cost: string;
+    documentsUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    documentsTenantId: number;
+    documentsTenantSlug: string;
+    documentsTenantName: string;
+    documentsWarehouseId: number;
+    documentsWarehouseName: string;
+    documentsSupplierId: number;
+    documentsSupplierName: string;
+    documentsSupplierDocument: string;
+    documentsCategoryId: number;
+    documentsCategoryName: string;
+    documentsTaxId: number;
+    documentsTaxName: string;
+    documentsProduct1Id: number;
+    documentsProduct1Name: string;
+    documentsProduct1Sku: string;
+    documentsProduct2Id: number;
+    documentsProduct2Name: string;
+    documentsProduct2Sku: string;
+    posDevicesUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    posDevicesTenantId: number;
+    posDevicesTenantSlug: string;
+    posDevicesTenantName: string;
+    posDevicesBranch1Id: number;
+    posDevicesBranch1Name: string;
+    posDevicesWarehouse1Id: number;
+    posDevicesWarehouse1Name: string;
+    posDevicesBranch2Id: number;
+    posDevicesBranch2Name: string;
+    posDevicesWarehouse2Id: number;
+    posDevicesWarehouse2Name: string;
 }
 
 function readStateText(file: string): string {
