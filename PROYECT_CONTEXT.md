@@ -453,6 +453,11 @@ exportación CSV por cajero e impresión silenciosa pendiente).**
       dueño/admin, validados también en servidor.
 - [x] Pagos mixtos, cálculo de cambio y propina opcional: pagos mixtos (efectivo/tarjeta/
       transferencia), cambio y propina opcional separada del total de productos (Tanda 3G).
+      La tarjeta solo se registra como método de pago local; aún no hay cobro real al procesador.
+- [ ] Cobros con tarjeta reales en POS (siguiente tanda): integración con terminal física **Clip** y
+      **Tap to Pay en Android/iPhone**. Falta definir API/credenciales, modelo de cuentas por tienda
+      y comisiones, autorización/captura, propina en terminal, cancelaciones, devoluciones reales,
+      conciliación, política offline y pruebas con hardware/dispositivos reales.
 - [x] Sesiones de caja (Tandas 3D/4A): apertura, cierre y arqueo por terminal con backoffice
       `/app/cash-sessions`, sync y flujo offline en el POS.
 - [x] Movimientos manuales de efectivo: retiros, depósitos y ajustes desde `/pos` (modal
@@ -624,8 +629,9 @@ con IA y escalamiento humano hechos).**
       cajero/PIN, descuentos/propina, endurecimiento offline y movimientos manuales de efectivo
       hechos; faltan validar con terminales reales.
 - [~] POS online y offline: venta, caja, devoluciones, descuentos, propina, cajero/PIN y
-      reintentos/storage/cola offline operativos en `/pos`; faltan impresión silenciosa, hardware
-      real y bloqueo kiosco del sistema operativo.
+      reintentos/storage/cola offline operativos en `/pos`; faltan cobros con tarjeta reales
+      (terminal Clip + Tap to Pay Android/iPhone), impresión silenciosa, hardware real y bloqueo
+      kiosco del sistema operativo.
 - [~] Reportes: básicos 5A (ventas, utilidad, productos, cajeros, cajas), avanzados 5B
       (inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, pagos a
       proveedores) y exportación CSV/Excel y reportes programados por correo hechos.
@@ -834,6 +840,10 @@ con IA y escalamiento humano hechos).**
   `BILLING_GATEWAY` (no por tienda); default `manual`. Planes mensuales por ahora (anual después),
   precios capturados con **IVA incluido**; el cobro automático solo para dueño (platform admin puede
   dar soporte). Faltan credenciales reales/sandbox y precios definitivos.
+- **Cobros con tarjeta en POS:** se cuenta con terminal física **Clip** y se quiere habilitar
+  **Tap to Pay en Android/iPhone**. Falta definir integración/API, credenciales, cuentas por tienda
+  y comisiones, flujo de autorización/captura, propina, cancelaciones, devoluciones reales,
+  conciliación offline/online y pruebas con hardware/dispositivos reales.
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
   caja por terminal con backoffice/sync (3D), caja offline en el POS (4A), roles/equipo del
   backoffice (3E), cajero/PIN con atribución (4B), devoluciones/notas de crédito (3F),
