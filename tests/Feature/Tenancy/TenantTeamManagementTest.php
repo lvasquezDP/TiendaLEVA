@@ -183,12 +183,20 @@ class TenantTeamManagementTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('tenantRole', 'cashier')
-                ->where('tenantPermissions', ['workspace.view', 'catalog.view', 'sales.view', 'cash-sessions.view']));
+                ->where('tenantPermissions', [
+                    'workspace.view',
+                    'catalog.view',
+                    'sales.view',
+                    'returns.view',
+                    'returns.manage',
+                    'cash-sessions.view',
+                ]));
 
         $this->actingAs($cashier)->get('/app/products')->assertOk();
         $this->actingAs($cashier)->get('/app/categories')->assertOk();
         $this->actingAs($cashier)->get('/app/taxes')->assertOk();
         $this->actingAs($cashier)->get('/app/sales')->assertOk();
+        $this->actingAs($cashier)->get('/app/credit-notes')->assertOk();
         $this->actingAs($cashier)->get('/app/cash-sessions')->assertOk();
         $this->actingAs($cashier)->get('/app/products/create')->assertForbidden();
         $this->actingAs($cashier)->post('/app/products', [])->assertForbidden();
@@ -214,6 +222,7 @@ class TenantTeamManagementTest extends TestCase
         $this->actingAs($warehouse)->get('/app/purchases')->assertOk();
         $this->actingAs($warehouse)->get('/app/supplier-documents')->assertOk();
         $this->actingAs($warehouse)->get('/app/sales')->assertForbidden();
+        $this->actingAs($warehouse)->get('/app/credit-notes')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/cash-sessions')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/team')->assertForbidden();
         $this->actingAs($warehouse)->get('/app/pos-devices')->assertForbidden();
@@ -227,6 +236,7 @@ class TenantTeamManagementTest extends TestCase
         $this->actingAs($admin)->get('/app/locations')->assertOk();
         $this->actingAs($admin)->get('/app/products/create')->assertOk();
         $this->actingAs($admin)->get('/app/sales')->assertOk();
+        $this->actingAs($admin)->get('/app/credit-notes')->assertOk();
         $this->actingAs($admin)->get('/app/cash-sessions')->assertOk();
         $this->actingAs($admin)->get(route('tenant.settings.edit', $this->tenant))->assertOk();
 

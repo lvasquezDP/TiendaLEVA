@@ -3,9 +3,12 @@
 namespace App\Http\Controllers\Tenant;
 
 use App\Enums\SaleStatus;
+use App\Models\CreditNote;
+use App\Models\CreditNoteItem;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\SalePayment;
+use App\Tenancy\TenantAccess;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -29,7 +32,7 @@ class SaleController extends TenantController
 
         $sales = Sale::query()
             ->with(['posDevice:id,name', 'branch:id,name', 'warehouse:id,name'])
-            ->withCount('items')
+            ->withCount(['items', 'creditNotes'])
             ->when($status !== '', fn (Builder $query): Builder => $query->where('status', $status))
             ->when($deviceId > 0, fn (Builder $query): Builder => $query->where('pos_device_id', $deviceId))
             ->when($from !== null, fn (Builder $query): Builder => $query->whereDate('sold_at', '>=', $from))
@@ -55,6 +58,7 @@ class SaleController extends TenantController
                 'branch' => $sale->branch?->name,
                 'warehouse' => $sale->warehouse?->name,
                 'cashier' => $sale->cashier_name,
+                'credit_notes_count' => $sale->credit_notes_count,
             ]);
 
         return Inertia::render('tenant/sales/index', [
@@ -77,7 +81,7 @@ class SaleController extends TenantController
         ]);
     }
 
-    public function show(Sale $sale): Response
+    public function show(Request $request, Sale $sale, TenantAccess $access): Response
     {
         $sale->load([
             'items',
@@ -86,7 +90,15 @@ class SaleController extends TenantController
             'branch:id,name',
             'warehouse:id,name',
             'reviewer:id,name',
+            'creditNotes' => fn ($query) => $query->withCount('items')->orderByDesc('id'),
         ]);
+
+        $returnedByItem = CreditNoteItem::query()
+            ->where('tenant_id', $sale->tenant_id)
+            ->whereIn('sale_item_id', $sale->items->pluck('id')->all())
+            ->selectRaw('sale_item_id, SUM(quantity) as returned_quantity')
+            ->groupBy('sale_item_id')
+            ->pluck('returned_quantity', 'sale_item_id');
 
         return Inertia::render('tenant/sales/show', [
             'sale' => [
@@ -111,25 +123,44 @@ class SaleController extends TenantController
                 'cashier' => $sale->cashier_name,
                 'cashier_uuid' => $sale->cashier_uuid,
                 'reviewer' => $sale->reviewer?->only(['id', 'name']),
-                'items' => $sale->items->map(fn (SaleItem $item): array => [
-                    'id' => $item->id,
-                    'product_name' => $item->product_name,
-                    'sku' => $item->sku,
-                    'quantity' => (float) $item->quantity,
-                    'unit_price' => $item->unit_price,
-                    'tax_rate' => $item->tax_rate,
-                    'tax_included' => $item->tax_included,
-                    'line_subtotal' => $item->line_subtotal,
-                    'line_tax' => $item->line_tax,
-                    'line_total' => $item->line_total,
-                ]),
+                'items' => $sale->items->map(function (SaleItem $item) use ($returnedByItem): array {
+                    $returned = round((float) ($returnedByItem[$item->id] ?? 0), 3);
+
+                    return [
+                        'id' => $item->id,
+                        'product_name' => $item->product_name,
+                        'sku' => $item->sku,
+                        'quantity' => (float) $item->quantity,
+                        'returned_quantity' => $returned,
+                        'returnable_quantity' => max(0, round((float) $item->quantity - $returned, 3)),
+                        'unit_price' => $item->unit_price,
+                        'tax_rate' => $item->tax_rate,
+                        'tax_included' => $item->tax_included,
+                        'line_subtotal' => $item->line_subtotal,
+                        'line_tax' => $item->line_tax,
+                        'line_total' => $item->line_total,
+                    ];
+                }),
                 'payments' => $sale->payments->map(fn (SalePayment $payment): array => [
                     'id' => $payment->id,
                     'method' => $payment->method,
                     'amount' => $payment->amount,
                     'reference' => $payment->reference,
                 ]),
+                'credit_notes' => $sale->creditNotes->map(fn (CreditNote $note): array => [
+                    'id' => $note->id,
+                    'folio' => $note->folio(),
+                    'returned_at' => $note->returned_at?->toIso8601String(),
+                    'refund_method' => $note->refund_method,
+                    'refund_amount' => $note->refund_amount,
+                    'total' => $note->total,
+                    'source' => $note->source,
+                    'cashier' => $note->cashier_name,
+                    'items_count' => $note->items_count,
+                ])->values(),
             ],
+            'canOverrideRefund' => $request->user() !== null
+                && $access->can($request->user(), $this->tenant(), 'returns.refund_override'),
         ]);
     }
 

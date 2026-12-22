@@ -13,6 +13,7 @@ import {
     Package,
     Percent,
     ReceiptText,
+    RotateCcw,
     ShoppingCart,
     Store,
     Tablet,
@@ -79,6 +80,12 @@ export function TenantSidebar() {
                 url: '/app/sales',
                 icon: ReceiptText,
                 permission: 'sales.view',
+            },
+            {
+                title: 'Devoluciones',
+                url: '/app/credit-notes',
+                icon: RotateCcw,
+                permission: 'returns.view',
             },
             {
                 title: 'Cajas',

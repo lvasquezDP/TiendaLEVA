@@ -119,11 +119,13 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
                 const summary = await syncCatalog(activeToken);
                 let queuedSynced = 0;
                 let cashProcessed = 0;
+                let returnsProcessed = 0;
 
                 try {
                     const outcome = await flushOutbox(activeToken);
                     queuedSynced = outcome.synced.length;
                     cashProcessed = outcome.cashProcessed;
+                    returnsProcessed = outcome.returnsSynced.length + outcome.returnsRejected.length;
                 } catch (flushError) {
                     if (isUnauthorized(flushError)) {
                         throw flushError;
@@ -144,6 +146,10 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
 
                 if (cashProcessed > 0) {
                     parts.push(cashProcessed === 1 ? '1 evento de caja enviado' : `${cashProcessed} eventos de caja enviados`);
+                }
+
+                if (returnsProcessed > 0) {
+                    parts.push(returnsProcessed === 1 ? '1 devolución enviada' : `${returnsProcessed} devoluciones enviadas`);
                 }
 
                 setSyncStatus({ status: 'idle', lastSyncAt, message: parts.join(' · ') });

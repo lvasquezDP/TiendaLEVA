@@ -79,6 +79,19 @@ test('empareja una terminal y registra una venta en efectivo con ticket', async 
     await expect(receipt).toContainText(state.productName);
     await expect(receipt).toContainText(/116[.,]00/);
 
+    const receiptText = await receipt.innerText();
+    const folio = receiptText.match(/Folio\s+([A-Z0-9-]+)/i)?.[1];
+    expect(folio).toBeTruthy();
+
     await page.getByTestId('pos-receipt-close').click();
     await expect(receipt).toBeHidden();
+
+    await page.getByTestId('pos-returns-open').click();
+    await page.getByTestId('pos-return-folio-input').fill(folio!);
+    await page.getByTestId('pos-return-search').click();
+    await expect(page.getByTestId('pos-return-qty-0')).toBeVisible();
+    await page.getByTestId('pos-return-qty-0').fill('1');
+    await page.getByTestId('pos-return-submit').click();
+    await expect(page.getByTestId('pos-return-done')).toBeVisible();
+    await page.getByTestId('pos-return-done').click();
 });

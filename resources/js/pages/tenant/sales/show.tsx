@@ -1,24 +1,42 @@
+import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
 import { paymentMethodLabel, reviewReasonLabel, saleStatusVariant } from '@/lib/sales';
 import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, RotateCcw } from 'lucide-react';
+import { FormEventHandler, useMemo, useState } from 'react';
 
 interface SaleItemRow {
     id: number;
     product_name: string;
     sku: string | null;
     quantity: number;
+    returned_quantity: number;
+    returnable_quantity: number;
     unit_price: string;
     tax_rate: string;
     tax_included: boolean;
     line_subtotal: string;
     line_tax: string;
     line_total: string;
+}
+
+interface SaleCreditNoteRow {
+    id: number;
+    folio: string;
+    returned_at: string | null;
+    refund_method: string;
+    refund_amount: string;
+    total: string;
+    source: string;
+    cashier: string | null;
+    items_count: number;
 }
 
 interface SalePaymentRow {
@@ -53,7 +71,9 @@ interface SaleShowProps {
         reviewer: { id: number; name: string } | null;
         items: SaleItemRow[];
         payments: SalePaymentRow[];
+        credit_notes: SaleCreditNoteRow[];
     };
+    canOverrideRefund: boolean;
 }
 
 interface TenantSharedData {
@@ -61,6 +81,7 @@ interface TenantSharedData {
     tenant?: {
         currency: string;
     } | null;
+    errors?: Record<string, string>;
 }
 
 function formatDateTime(iso: string | null): string {
@@ -71,9 +92,64 @@ function formatDateTime(iso: string | null): string {
     return new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
 }
 
-export default function SaleShow({ sale }: SaleShowProps) {
-    const { tenant } = usePage<TenantSharedData>().props;
+export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
+    const { tenant, errors: pageErrors } = usePage<TenantSharedData>().props;
     const { can } = useTenantPermissions();
+    const canManageReturns = can('returns.manage');
+    const returnableItems = useMemo(() => sale.items.filter((item) => item.returnable_quantity > 0), [sale.items]);
+    const allowedMethods = useMemo(() => {
+        const supported = ['cash', 'card', 'transfer'];
+
+        if (canOverrideRefund) {
+            return supported;
+        }
+
+        const original = Array.from(new Set(sale.payments.map((payment) => payment.method.toLowerCase())));
+
+        return original.filter((method) => supported.includes(method));
+    }, [canOverrideRefund, sale.payments]);
+    const [refundMethod, setRefundMethod] = useState(allowedMethods[0] ?? 'cash');
+    const [returnNotes, setReturnNotes] = useState('');
+    const [quantities, setQuantities] = useState<Record<number, string>>({});
+    const [returnError, setReturnError] = useState<string | null>(null);
+    const [returnProcessing, setReturnProcessing] = useState(false);
+
+    const submitReturn: FormEventHandler = (event) => {
+        event.preventDefault();
+
+        const items = returnableItems
+            .map((item) => ({
+                sale_item_id: item.id,
+                quantity: quantities[item.id] ?? '0',
+            }))
+            .filter((item) => Number(item.quantity) > 0);
+
+        if (items.length === 0) {
+            setReturnError('Indica al menos una cantidad a devolver.');
+            return;
+        }
+
+        if (allowedMethods.length === 0) {
+            setReturnError('No hay un método de reembolso permitido para esta venta.');
+            return;
+        }
+
+        setReturnError(null);
+        setReturnProcessing(true);
+
+        router.post(
+            route('tenant.sales.returns.store', sale.id),
+            {
+                refund_method: refundMethod,
+                notes: returnNotes,
+                items,
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setReturnProcessing(false),
+            },
+        );
+    };
 
     const breadcrumbs: BreadcrumbItem[] = [
         {
@@ -172,6 +248,7 @@ export default function SaleShow({ sale }: SaleShowProps) {
                                             <tr className="text-muted-foreground border-b text-left">
                                                 <th className="px-3 py-2 font-medium">Producto</th>
                                                 <th className="px-3 py-2 text-right font-medium">Cantidad</th>
+                                                <th className="px-3 py-2 text-right font-medium">Devuelto</th>
                                                 <th className="px-3 py-2 text-right font-medium">Precio</th>
                                                 <th className="px-3 py-2 text-right font-medium">Impuesto</th>
                                                 <th className="px-3 py-2 text-right font-medium">Subtotal</th>
@@ -187,6 +264,11 @@ export default function SaleShow({ sale }: SaleShowProps) {
                                                     </td>
                                                     <td className="px-3 py-3 text-right">
                                                         {item.quantity.toLocaleString('es', { maximumFractionDigits: 3 })}
+                                                    </td>
+                                                    <td className="px-3 py-3 text-right">
+                                                        {item.returned_quantity > 0
+                                                            ? item.returned_quantity.toLocaleString('es', { maximumFractionDigits: 3 })
+                                                            : '—'}
                                                     </td>
                                                     <td className="px-3 py-3 text-right">{money.format(Number(item.unit_price))}</td>
                                                     <td className="px-3 py-3 text-right">
@@ -244,6 +326,122 @@ export default function SaleShow({ sale }: SaleShowProps) {
                                 </CardContent>
                             </Card>
                         )}
+
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>Devoluciones y notas de crédito</CardTitle>
+                                <CardDescription>
+                                    Devuelve total o parcialmente esta venta. El stock regresa al almacén original mediante un movimiento de
+                                    devolución y el reembolso queda auditado.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="space-y-4">
+                                {sale.credit_notes.length > 0 && (
+                                    <div className="space-y-2">
+                                        {sale.credit_notes.map((note) => (
+                                            <div
+                                                key={note.id}
+                                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"
+                                            >
+                                                <div className="flex items-center gap-2">
+                                                    <RotateCcw className="size-4 text-amber-500" />
+                                                    <div>
+                                                        <p className="font-medium">{note.folio}</p>
+                                                        <p className="text-muted-foreground text-xs">
+                                                            {formatDateTime(note.returned_at)} · {paymentMethodLabel(note.refund_method)} ·{' '}
+                                                            {note.cashier ?? 'Sin cajero'}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="font-medium">{money.format(Number(note.refund_amount))}</span>
+                                                    <Button asChild variant="outline" size="sm">
+                                                        <Link href={route('tenant.credit-notes.show', note.id)}>Ver nota</Link>
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {canManageReturns && returnableItems.length > 0 ? (
+                                    <form onSubmit={submitReturn} className="space-y-4 rounded-lg border p-4">
+                                        <div className="space-y-2">
+                                            <p className="text-sm font-medium">Cantidades a devolver</p>
+                                            {returnableItems.map((item) => (
+                                                <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                                                    <div>
+                                                        <p className="font-medium">{item.product_name}</p>
+                                                        <p className="text-muted-foreground text-xs">
+                                                            Disponible para devolver:{' '}
+                                                            {item.returnable_quantity.toLocaleString('es', { maximumFractionDigits: 3 })}
+                                                        </p>
+                                                    </div>
+                                                    <Input
+                                                        type="number"
+                                                        min="0"
+                                                        max={item.returnable_quantity}
+                                                        step="0.001"
+                                                        value={quantities[item.id] ?? ''}
+                                                        onChange={(event) =>
+                                                            setQuantities((current) => ({ ...current, [item.id]: event.target.value }))
+                                                        }
+                                                        placeholder="0"
+                                                        className="w-28"
+                                                        aria-label={`Cantidad a devolver de ${item.product_name}`}
+                                                    />
+                                                </div>
+                                            ))}
+                                            <InputError message={pageErrors?.items} />
+                                        </div>
+
+                                        <div className="grid gap-4 sm:grid-cols-2">
+                                            <div className="grid gap-2">
+                                                <Label htmlFor="return_refund_method">Método de reembolso</Label>
+                                                <select
+                                                    id="return_refund_method"
+                                                    value={refundMethod}
+                                                    onChange={(event) => setRefundMethod(event.target.value)}
+                                                    disabled={allowedMethods.length === 0}
+                                                    className="border-input bg-background ring-offset-background focus-visible:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                                                >
+                                                    {allowedMethods.map((method) => (
+                                                        <option key={method} value={method}>
+                                                            {paymentMethodLabel(method)}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                                <InputError message={pageErrors?.refund_method} />
+                                            </div>
+                                            <div className="grid gap-2">
+                                                <Label htmlFor="return_notes">Notas (opcional)</Label>
+                                                <Input
+                                                    id="return_notes"
+                                                    value={returnNotes}
+                                                    onChange={(event) => setReturnNotes(event.target.value)}
+                                                    maxLength={1000}
+                                                    placeholder="Motivo de la devolución"
+                                                />
+                                                <InputError message={pageErrors?.notes} />
+                                            </div>
+                                        </div>
+
+                                        {(returnError ?? pageErrors?.sale) && (
+                                            <p className="text-destructive text-sm">{returnError ?? pageErrors?.sale}</p>
+                                        )}
+
+                                        <Button type="submit" disabled={returnProcessing || allowedMethods.length === 0}>
+                                            <RotateCcw className="size-4" />
+                                            {returnProcessing ? 'Registrando…' : 'Registrar devolución'}
+                                        </Button>
+                                    </form>
+                                ) : canManageReturns ? (
+                                    <p className="text-muted-foreground text-sm">
+                                        Esta venta ya tiene todas sus unidades devueltas o no tiene artículos devolvibles.
+                                    </p>
+                                ) : null}
+                            </CardContent>
+                        </Card>
                     </div>
 
                     <div className="flex flex-col gap-4">

@@ -30,10 +30,11 @@ de ventas/líneas/pagos con descuento de stock vía `StockManager` y `POST /api/
 para rangos de folios por terminal. La importación CSV de catálogo (Tanda 2D), el backoffice de
 ventas (3A), el POS `/pos` con carrito, pagos, ticket y ventas en espera (3B/3C) y las sesiones de
 caja por terminal con backoffice `/app/cash-sessions`, sync y apertura/cierre/arqueo offline en el
-POS (Tandas 3D/4A), los roles/permisos/equipo del backoffice (Tanda 3E) y el cajero/PIN con
-atribución en el POS (Tanda 4B) también están hechos; faltan movimientos manuales de efectivo,
-devoluciones, offline completo, validación con documentos reales/credenciales externas; reportes
-(incluido por cajero), chat y producción siguen pendientes.
+POS (Tandas 3D/4A), los roles/permisos/equipo del backoffice (Tanda 3E), el cajero/PIN con
+atribución en el POS (Tanda 4B) y las devoluciones/notas de crédito con backoffice y POS
+(Tanda 3F) también están hechos; faltan movimientos manuales de efectivo, offline completo,
+descuentos/propina, validación con documentos reales/credenciales externas; reportes (incluido por
+cajero), chat y producción siguen pendientes.
 
 ---
 
@@ -101,7 +102,7 @@ Plataforma (SaaS)
 | `/stores/{tenant}/settings` | Configuración inicial/tienda | Dueño/admin del tenant o platform admin |
 | `/app` | Workspace operativo de una tienda | Miembros del tenant; platform admin para soporte |
 | `/admin` | Panel de plataforma: todas las tiendas, planes, suscripciones | Solo `is_platform_admin` |
-| `/pos` | POS PWA (Fases 3/4): emparejamiento, catálogo, ventas, caja y cajero/PIN offline | Terminal emparejada por tienda |
+| `/pos` | POS PWA (Fases 3/4): emparejamiento, catálogo, ventas, devoluciones, caja y cajero/PIN offline | Terminal emparejada por tienda |
 
 **Importante:** “Mis tiendas” son cuentas de negocio, no sucursales. Las sucursales viven dentro del
 tenant y se gestionan en `/app/locations`.
@@ -358,15 +359,24 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       permite bloquear/cambiar cajero. Ventas (`cashier_uuid`, snapshot nombre/FK) y cajas
       (`opened_by_*`, `closed_by_*`) validan cajero del tenant vía `PosCashierResolver`; backoffice
       de ventas/cajas muestra cajero(s).
+- [x] Tanda 3F: devoluciones y notas de crédito inmutables (`CreditNote`,
+      `CreditNoteItem`, `CreditNoteManager`): devolución total/parcial por venta con folio propio
+      (`POS_RETURN_SERIES`, default `NC`), recálculo en servidor desde snapshots, límite acumulado
+      por línea, reembolso por método original u override (`returns.refund_override` / rol
+      owner-admin en POS), reposición de stock solo vía `StockManager::recordReturn` (movimientos
+      `return` positivos con referencia a la nota), auditoría de cajero/usuario y backoffice
+      `/app/credit-notes` + formulario en `/app/sales/{sale}`. POS: búsqueda de ticket local,
+      devolución offline en `return_outbox`/`credit_notes`, `POST /api/pos/sync/returns`
+      idempotente y resta de reembolsos en efectivo del esperado de caja.
 - [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
-      caja offline y cajero/PIN, backoffice de ventas/cajas/equipo hechos; faltan movimientos
-      manuales de efectivo, devoluciones, descuentos, impresión silenciosa, reportes y endurecimiento
-      offline.
+      caja offline, cajero/PIN y devoluciones; backoffice de ventas/cajas/devoluciones/equipo
+      hechos; faltan movimientos manuales de efectivo, descuentos, impresión silenciosa, reportes
+      y endurecimiento offline.
 
 ## Fase 3 — POS online
 
-**Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera, caja offline y
-cajero/PIN con atribución; roles, permisos y equipo del backoffice hechos; faltan devoluciones,
+**Estado: en curso (POS `/pos` con carrito, pagos, ticket, ventas en espera, caja offline,
+cajero/PIN con atribución y devoluciones; roles, permisos y equipo del backoffice hechos; faltan
 descuentos con permiso, propina y reportes por cajero).**
 
 - [x] Backoffice de ventas `/app/sales`: listado con filtros (estado, terminal, fechas), detalle
@@ -385,7 +395,9 @@ descuentos con permiso, propina y reportes por cajero).**
       consumo de folios en el POS).
 - [~] Ticket 58/80 mm: vista imprimible con ancho seleccionable y pie de ticket; impresión
       silenciosa (QZ Tray o app de escritorio) pendiente/opcional.
-- [ ] Devoluciones/notas de crédito.
+- [x] Devoluciones/notas de crédito (Tanda 3F): folio propio `NC` configurable, devolución
+      parcial/total desde backoffice y POS, stock vía `StockManager::recordReturn`, reembolso por
+      método original o override con permiso, backoffice `/app/credit-notes` y auditoría.
 - [x] Tanda 3E: roles `owner`/`admin`/`cashier`/`warehouse` (`MembershipRole`) con permisos por
       módulo aplicados en rutas `/app` vía `tenant.can` (`EnsureTenantPermission` + `TenantAccess`),
       props Inertia `tenantRole`/`tenantPermissions` y navegación/acciones adaptadas. Página
@@ -402,17 +414,22 @@ descuentos con permiso, propina y reportes por cajero).**
 
 ## Fase 4 — POS offline (PWA)
 
-**Estado: en curso (shell PWA, emparejamiento, catálogo local, venta, caja y cajero/PIN offline
-	hechos; falta endurecimiento offline).**
+**Estado: en curso (shell PWA, emparejamiento, catálogo local, venta, caja, cajero/PIN y
+	devoluciones offline hechos; falta endurecimiento offline).**
 
 - [x] Shell PWA independiente en `/pos` (Blade + Vite propio, manifest y service worker base con
       scope `/pos/` que cachea shell y assets; servidos por rutas desde `resources/pos/`).
 - [~] Dexie/IndexedDB: catálogo, precios, impuestos, sucursales, almacenes, stock, cajeros
-      (`cashiers`), outbox, recibos, meta de caja (`cash_session`) y cola de eventos de caja
-      (`cash_events`) locales; faltan clientes.
+      (`cashiers`), outbox, recibos, meta de caja (`cash_session`), cola de eventos de caja
+      (`cash_events`), notas de crédito locales (`credit_notes`) y cola de devoluciones
+      (`return_outbox`); faltan clientes.
 - [x] Cajero/PIN offline: selección de cajero sincronizado con PIN POS, desbloqueo local con hash,
       bloqueo/cambio de cajero, `cashier_uuid` en ventas/eventos de caja y ticket con cajero; el
       turno se bloquea al recargar y no se cobra sin cajero desbloqueado.
+- [x] Devoluciones offline: búsqueda de ticket por folio en recibos sincronizados, cantidades
+      parciales con validación local, método de reembolso permitido por rol, cola `return_outbox`
+      ordenada con ventas/caja, actualización de stock local y resta de reembolsos en efectivo del
+      esperado de la caja; las ventas aún en cola no se pueden devolver hasta sincronizarse.
 - [x] Caja offline en POS: modal de apertura con fondo inicial, indicador de sesión abierta,
       cierre con efectivo contado/notas/diferencia calculada localmente, resumen de cierre con
       estado de sincronización, y cola ordenada de eventos de caja + ventas. El POS bloquea el
@@ -483,7 +500,7 @@ descuentos con permiso, propina y reportes por cajero).**
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 185 tests / 2236 assertions en la suite PHP al cierre de esta actualización; Playwright
+- [~] Tests: 189 tests / 2408 assertions en la suite PHP al cierre de esta actualización; Playwright
       E2E del POS es manual (no CI).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
@@ -555,7 +572,14 @@ descuentos con permiso, propina y reportes por cajero).**
     solo controlan visibilidad en la UI. Los cambios de equipo pasan por `TeamManager`: un admin no
     administra dueños, nadie se cambia/elimina a sí mismo y siempre debe quedar al menos un dueño;
     las membresías se buscan siempre dentro del tenant activo y nunca se elimina el `User`.
-23. Los cajeros del POS son membresías (`Syncable`, recurso `cashiers`) con rol que puede operar POS
+23. Las devoluciones/notas de crédito las orquesta `CreditNoteManager`: son inmutables, con folio
+    consecutivo por tenant (`POS_RETURN_SERIES`), recalculan importes desde `sale_items`, validan
+    cantidades acumuladas por línea, aplican override de método solo con permiso/rol, reponen stock
+    únicamente con `StockManager::recordReturn` (movimiento positivo `return` con referencia a la
+    nota y almacén de la venta) y restan los reembolsos en efectivo del esperado de la sesión de
+    caja vinculada. `POST /api/pos/sync/returns` es idempotente por UUID y el POS encola las
+    devoluciones en `return_outbox` junto con ventas/caja por secuencia.
+24. Los cajeros del POS son membresías (`Syncable`, recurso `cashiers`) con rol que puede operar POS
     (`owner`/`admin`/`cashier`). El PIN POS de 4 dígitos se guarda con sal aleatoria y hash SHA-256
     (`salt:pin`), se sincroniza como hash/sal en el pull y se verifica offline en la terminal; nunca
     se guarda ni transmite en claro y es solo bloqueo operativo local. Las ventas y eventos de caja
@@ -579,9 +603,9 @@ descuentos con permiso, propina y reportes por cajero).**
 - **Cobros:** definir pasarelas definitivas, precios y moneda por plan.
 - **POS offline:** backend de sincronización 2A-2C, PWA `/pos` (3B/3C), backoffice de ventas (3A),
   caja por terminal con backoffice/sync (3D), caja offline en el POS (4A), roles/equipo del
-  backoffice (3E) y cajero/PIN con atribución (4B) listos; faltan movimientos manuales de
-  efectivo, devoluciones/cancelaciones, endurecimiento offline, reportes por cajero, definir
-  hardware (PC/tablet) e impresión silenciosa.
+  backoffice (3E), cajero/PIN con atribución (4B) y devoluciones/notas de crédito (3F) listos;
+  faltan movimientos manuales de efectivo, cancelaciones, endurecimiento offline, reportes por
+  cajero, definir hardware (PC/tablet) e impresión silenciosa.
 - **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); falta definir si TiendaLEVA emitirá facturación electrónica propia.
@@ -610,8 +634,8 @@ descuentos con permiso, propina y reportes por cajero).**
 
 ## 9. Próximo paso recomendado
 
-1. Devoluciones/notas de crédito y movimientos manuales de efectivo (retiros/depósitos/ajustes),
-   con inventario revertido solo vía `StockManager` y auditoría.
+1. Movimientos manuales de efectivo (retiros/depósitos/ajustes) y descuentos/propina (3G) con
+   permisos y recálculo consistente servidor/POS.
 2. Endurecimiento del POS offline (4C: reintentos en segundo plano, storage persistente, pruebas
    de red intermitente) y reportes básicos (5A: ventas, cajas, productos, utilidad y ventas por
    cajero).

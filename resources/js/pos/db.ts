@@ -5,8 +5,10 @@ import type {
     PosCashSessionEventPayload,
     PosCashSessionEventType,
     PosCategory,
+    PosCreditNoteLocal,
     PosProduct,
     PosReceipt,
+    PosReturnPayload,
     PosSalePayload,
     PosStock,
     PosTax,
@@ -35,6 +37,13 @@ export interface PosCashEvent {
     payload: PosCashSessionEventPayload;
 }
 
+export interface PosReturnOutboxEntry {
+    uuid: string;
+    created_at: string;
+    seq: number;
+    payload: PosReturnPayload;
+}
+
 export class PosDatabase extends Dexie {
     products!: Table<PosProduct, string>;
     categories!: Table<PosCategory, string>;
@@ -46,6 +55,8 @@ export class PosDatabase extends Dexie {
     outbox!: Table<PosOutboxEntry, string>;
     receipts!: Table<PosReceipt, string>;
     cash_events!: Table<PosCashEvent, string>;
+    credit_notes!: Table<PosCreditNoteLocal, string>;
+    return_outbox!: Table<PosReturnOutboxEntry, string>;
     meta!: Table<PosMetaRow, string>;
 
     constructor() {
@@ -75,6 +86,10 @@ export class PosDatabase extends Dexie {
         });
         this.version(4).stores({
             cashiers: 'uuid, name, role',
+        });
+        this.version(5).stores({
+            credit_notes: 'uuid, sale_uuid, status, returned_at',
+            return_outbox: 'uuid, created_at, seq',
         });
     }
 }

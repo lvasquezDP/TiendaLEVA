@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Tenant\CashSessionController;
 use App\Http\Controllers\Tenant\CategoryController;
+use App\Http\Controllers\Tenant\CreditNoteController;
 use App\Http\Controllers\Tenant\InventoryController;
 use App\Http\Controllers\Tenant\LocationController;
 use App\Http\Controllers\Tenant\PosDeviceController;
@@ -125,6 +126,14 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
         Route::post('sales/{sale}/review', [SaleController::class, 'review'])
             ->middleware('tenant.can:sales.review')
             ->name('sales.review');
+        Route::post('sales/{sale}/returns', [CreditNoteController::class, 'store'])
+            ->middleware('tenant.can:returns.manage')
+            ->name('sales.returns.store');
+
+        Route::middleware('tenant.can:returns.view')->group(function () {
+            Route::get('credit-notes', [CreditNoteController::class, 'index'])->name('credit-notes.index');
+            Route::get('credit-notes/{creditNote}', [CreditNoteController::class, 'show'])->name('credit-notes.show');
+        });
 
         Route::middleware('tenant.can:cash-sessions.view')->group(function () {
             Route::get('cash-sessions', [CashSessionController::class, 'index'])->name('cash-sessions.index');

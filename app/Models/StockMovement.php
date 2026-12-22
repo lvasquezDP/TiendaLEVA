@@ -85,7 +85,7 @@ class StockMovement extends Model
             self::TYPE_TRANSFER_IN => 'Transferencia entrada',
             self::TYPE_TRANSFER_OUT => 'Transferencia salida',
             self::TYPE_SALE => 'Venta',
-            self::TYPE_RETURN => 'DevoluciÃ³n',
+            self::TYPE_RETURN => 'Devolución',
         ];
     }
 

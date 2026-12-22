@@ -41,4 +41,15 @@ return [
     'numbering_range_size' => max(1, (int) env('POS_NUMBERING_RANGE_SIZE', 100)),
     'numbering_max_range_size' => max(1, (int) env('POS_NUMBERING_MAX_RANGE_SIZE', 1000)),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Notas de crédito / devoluciones
+    |--------------------------------------------------------------------------
+    |
+    | Serie del folio consecutivo por tenant para notas de crédito.
+    |
+    */
+
+    'return_series' => env('POS_RETURN_SERIES', 'NC'),
+
 ];

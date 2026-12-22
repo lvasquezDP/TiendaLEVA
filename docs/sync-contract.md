@@ -1,13 +1,13 @@
 # Contrato de sincronización POS — v1
 
-> Estado: **Tandas 2A-2C, 2D, 3A-3D, 4A y 4B implementadas** (UUIDs, tombstones, emparejamiento/
+> Estado: **Tandas 2A-2C, 2D, 3A-3D, 3F, 4A y 4B implementadas** (UUIDs, tombstones, emparejamiento/
 > autenticación de terminales, `GET /api/pos/sync/pull` incremental —incluidos cajeros/PIN—,
 > `POST /api/pos/sync/push` idempotente de ventas con stock vía `StockManager`, rangos de
 > numeración por terminal con `POST /api/pos/sync/numbering/claim`, sesiones de caja con
-> `POST /api/pos/sync/cash-sessions` y atribución de cajero en ventas/cajas).
-> La PWA POS en `/pos` (caja offline y desbloqueo por cajero/PIN) y el backoffice de
-> ventas/cajas/equipo ya existen; el endurecimiento offline y los movimientos manuales de efectivo
-> quedan para tandas posteriores.
+> `POST /api/pos/sync/cash-sessions`, atribución de cajero en ventas/cajas y devoluciones/notas de
+> crédito con `POST /api/pos/sync/returns`). La PWA POS en `/pos` (caja offline, cajero/PIN y
+> devoluciones) y el backoffice de ventas/cajas/equipo/devoluciones ya existen; el endurecimiento
+> offline y los movimientos manuales de efectivo quedan para tandas posteriores.
 
 ## 1. Principios
 
@@ -482,10 +482,11 @@ Reglas:
   puede existir una sesión `open` por terminal; un segundo intento abierto responde `rejected`
   con `errors`. Repetir el mismo `opened` responde `duplicate` con la sesión existente.
 - `type: "closed"`: solo aplica a una sesión de la terminal autenticada. Calcula
-  `expected_amount = opening_amount + suma de pagos en efectivo de ventas vinculadas a la sesión`,
-  guarda `counted_amount` (>= 0), `difference = counted_amount - expected_amount`, `closed_at`,
+  `expected_amount = opening_amount + suma de pagos en efectivo de ventas vinculadas a la sesión -
+  reembolsos en efectivo de notas de crédito vinculadas a la misma sesión`, guarda
+  `counted_amount` (>= 0), `difference = counted_amount - expected_amount`, `closed_at`,
   `notes` opcional y marca `closed`. Repetir el mismo `closed` responde `duplicate`; una sesión
-  cerrada ya no acepta ventas nuevas.
+  cerrada ya no acepta ventas ni devoluciones nuevas vinculadas.
 - `cashier_uuid` es opcional en ambos eventos (el POS lo envía): se valida como membresía del
   tenant con rol habilitado para POS y se guarda snapshot de apertura (`opened_by_uuid/name`, FK
   `opened_by_membership_id`) y cierre (`closed_by_uuid/name`, FK `closed_by_membership_id`). Un
@@ -505,6 +506,108 @@ Reglas:
 - El backoffice expone `/app/cash-sessions` (`CashSessionController`) con filtros por estado,
   terminal y fechas, y detalle con esperado/contado/diferencia y ventas vinculadas. Las sesiones se
   aíslan por tenant; un miembro de otra tienda obtiene `404`.
+
+### 5.5 `POST /api/pos/sync/returns` — devoluciones y notas de crédito (implementado en Tanda 3F)
+
+Requiere `Authorization: Bearer <token>` de una terminal emparejada (`tenant.required` +
+`pos.device`). Acepta hasta 200 devoluciones por lote y responde `200` con un resultado por
+devolución; los errores estructurales del request responden `422`.
+
+Request:
+
+```json
+{
+  "returns": [
+    {
+      "uuid": "990e8400-e29b-41d4-a716-446655440000",
+      "sale_uuid": "550e8400-e29b-41d4-a716-446655440000",
+      "cash_session_uuid": "660e8400-e29b-41d4-a716-446655440000",
+      "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000",
+      "refund_method": "cash",
+      "returned_at": "2026-12-21T12:00:00-06:00",
+      "notes": "Producto dañado",
+      "items": [
+        { "product_uuid": "…", "quantity": "1" }
+      ]
+    }
+  ]
+}
+```
+
+Respuesta `200`:
+
+```json
+{
+  "api_version": "1",
+  "server_time": "2026-12-21T18:01:00+00:00",
+  "results": [
+    {
+      "uuid": "990e8400-e29b-41d4-a716-446655440000",
+      "status": "accepted",
+      "credit_note": {
+        "uuid": "990e8400-e29b-41d4-a716-446655440000",
+        "series": "NC",
+        "number": 1,
+        "folio": "NC-1",
+        "source": "pos",
+        "refund_method": "cash",
+        "refund_amount": "116.00",
+        "subtotal": "100.00",
+        "tax_total": "16.00",
+        "total": "116.00",
+        "returned_at": "2026-12-21T18:00:00+00:00",
+        "notes": "Producto dañado",
+        "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000",
+        "cashier_name": "Cajera Ana",
+        "items": [
+          {
+            "product_uuid": "…",
+            "product_name": "…",
+            "sku": "…",
+            "quantity": "1.000",
+            "unit_price": "100.00",
+            "tax_rate": "16.00",
+            "tax_included": false,
+            "line_subtotal": "100.00",
+            "line_tax": "16.00",
+            "line_total": "116.00"
+          }
+        ]
+      },
+      "errors": []
+    }
+  ]
+}
+```
+
+Reglas:
+
+- `uuid` lo genera el POS y es la clave de idempotencia por tenant; repetir la devolución
+  responde `duplicate` con la nota guardada sin volver a mover stock ni crear otra nota.
+- `sale_uuid` referencia una venta del tenant; `items` indica `product_uuid` + `quantity` a
+  devolver. El servidor recalcula importes desde los snapshots de `sale_items` (misma fórmula de
+  impuesto incluido/excluido que ventas) y **nunca** confía en totales del cliente. No se puede
+  devolver más cantidad de la vendida menos devoluciones previas (acumulado entre notas); si se
+  excede responde `rejected`.
+- `refund_method` es `cash`, `card` o `transfer`. Con rol `cashier` debe existir entre los métodos
+  de pago de la venta original; solo `owner`/`admin` pueden reembolsar con un método distinto
+  (override). En backoffice el permiso equivalente es `returns.refund_override`.
+- `cashier_uuid` es obligatorio y se valida con `PosCashierResolver` (membresía del tenant con rol
+  habilitado para POS); se guarda FK nullable + snapshot de UUID/nombre. `cash_session_uuid` es
+  opcional: si viene debe ser una sesión abierta de la misma terminal; si el reembolso es en
+  efectivo, su monto se resta del `expected_amount` de esa sesión.
+- La nota usa folio consecutivo por tenant con serie `POS_RETURN_SERIES` (default `NC`), guarda
+  snapshots de líneas en `credit_note_items`, `source: "pos"`, notas y auditoría (`created_by` es
+  el usuario del cajero). El stock devuelto se repone en el almacén de la venta original
+  únicamente mediante `StockManager::recordReturn`, que crea movimientos positivos `type: "return"`
+  con referencia polimórfica a `CreditNote`.
+- `status`: `accepted`, `duplicate` o `rejected`; en `rejected`, `credit_note` es `null` y `errors`
+  explica los motivos (venta/producto inexistente o ajeno, cantidad excedida, cajero inválido,
+  método de reembolso no permitido o sesión de caja inválida).
+- El POS encola las devoluciones en `return_outbox` (Dexie) y las mezcla por secuencia con ventas y
+  eventos de caja; las notas locales se guardan en `credit_notes` (estado `pending`/`accepted`/
+  `rejected`) para calcular cantidades ya devueltas y el efectivo esperado de la caja. El backoffice
+  expone `/app/credit-notes` y el formulario de devolución en `/app/sales/{sale}`.
 
 ## 6. Seguridad y operación
 

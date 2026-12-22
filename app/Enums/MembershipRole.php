@@ -22,6 +22,9 @@ enum MembershipRole: string
         'purchasing.manage',
         'sales.view',
         'sales.review',
+        'returns.view',
+        'returns.manage',
+        'returns.refund_override',
         'cash-sessions.view',
         'pos-devices.manage',
         'reports.view',
@@ -58,6 +61,8 @@ enum MembershipRole: string
                 'workspace.view',
                 'catalog.view',
                 'sales.view',
+                'returns.view',
+                'returns.manage',
                 'cash-sessions.view',
             ],
             self::Warehouse => [

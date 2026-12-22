@@ -239,6 +239,7 @@ export interface PushSalesResponse {
 }
 
 export interface PosReceiptItem {
+    product_uuid?: string;
     product_name: string;
     sku: string;
     quantity: number;
@@ -280,6 +281,102 @@ export interface PosReceipt {
     branch_name: string | null;
     warehouse_name: string | null;
     receipt_footer: string | null;
+}
+
+export interface PosReturnItemPayload {
+    product_uuid: string;
+    quantity: string;
+}
+
+export interface PosReturnPayload {
+    uuid: string;
+    sale_uuid: string;
+    cash_session_uuid?: string | null;
+    cashier_uuid: string;
+    refund_method: string;
+    returned_at: string;
+    notes?: string | null;
+    items: PosReturnItemPayload[];
+}
+
+export interface PosCreditNoteResultItem {
+    product_uuid: string;
+    product_name: string;
+    sku: string | null;
+    quantity: string;
+    unit_price: string;
+    tax_rate: string;
+    tax_included: boolean;
+    line_subtotal: string;
+    line_tax: string;
+    line_total: string;
+}
+
+export interface PosCreditNoteResult {
+    uuid: string;
+    series: string;
+    number: number;
+    folio: string;
+    source: string;
+    refund_method: string;
+    refund_amount: string;
+    subtotal: string;
+    tax_total: string;
+    total: string;
+    returned_at: string | null;
+    notes: string | null;
+    cashier_uuid: string | null;
+    cashier_name: string | null;
+    items: PosCreditNoteResultItem[];
+}
+
+export interface PosReturnResult {
+    uuid: string;
+    status: 'accepted' | 'duplicate' | 'rejected';
+    credit_note: PosCreditNoteResult | null;
+    errors: string[];
+}
+
+export interface PushReturnsResponse {
+    api_version: string;
+    server_time: string;
+    results: PosReturnResult[];
+}
+
+export interface PosCreditNoteLocalItem {
+    product_uuid: string;
+    product_name: string;
+    sku: string | null;
+    quantity: string;
+    unit_price: string;
+    tax_rate: string;
+    tax_included: boolean;
+    line_subtotal: string;
+    line_tax: string;
+    line_total: string;
+}
+
+export interface PosCreditNoteLocal {
+    uuid: string;
+    sale_uuid: string;
+    sale_folio: string;
+    warehouse_uuid: string | null;
+    cash_session_uuid: string | null;
+    cashier_uuid: string | null;
+    cashier_name: string | null;
+    refund_method: string;
+    returned_at: string;
+    notes: string | null;
+    status: 'pending' | 'accepted' | 'rejected';
+    series: string | null;
+    number: number | null;
+    folio: string | null;
+    subtotal: string;
+    tax_total: string;
+    total: string;
+    refund_amount: string;
+    items: PosCreditNoteLocalItem[];
+    error?: string | null;
 }
 
 export interface PosSyncStatus {

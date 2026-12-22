@@ -2,6 +2,7 @@
 
 namespace App\Services\Inventory;
 
+use App\Models\CreditNote;
 use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\Sale;
@@ -344,5 +345,66 @@ class StockManager
         });
 
         return $conflicts;
+    }
+
+    /**
+     * Devuelve al almacén de la venta las cantidades de una nota de crédito.
+     * Los movimientos son positivos, de tipo `return` y referencian a la nota.
+     */
+    public function recordReturn(CreditNote $creditNote, ?User $user = null): void
+    {
+        $creditNote->loadMissing('items.product');
+
+        DB::transaction(function () use ($creditNote, $user): void {
+            foreach ($creditNote->items as $item) {
+                $product = $item->product;
+
+                if ($product === null || (int) $product->tenant_id !== (int) $creditNote->tenant_id) {
+                    continue;
+                }
+
+                if (! $product->track_stock) {
+                    continue;
+                }
+
+                $quantity = round((float) $item->quantity, 3);
+
+                if ($quantity <= 0) {
+                    continue;
+                }
+
+                $stock = Stock::query()
+                    ->where('tenant_id', $creditNote->tenant_id)
+                    ->where('warehouse_id', $creditNote->warehouse_id)
+                    ->where('product_id', $product->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($stock === null) {
+                    $stock = Stock::query()->create([
+                        'tenant_id' => $creditNote->tenant_id,
+                        'warehouse_id' => $creditNote->warehouse_id,
+                        'product_id' => $product->id,
+                        'quantity' => 0,
+                        'min_quantity' => 0,
+                    ]);
+                }
+
+                $stock->increment('quantity', $quantity);
+
+                StockMovement::query()->create([
+                    'tenant_id' => $creditNote->tenant_id,
+                    'warehouse_id' => $creditNote->warehouse_id,
+                    'product_id' => $product->id,
+                    'user_id' => $user?->id,
+                    'type' => StockMovement::TYPE_RETURN,
+                    'quantity' => $quantity,
+                    'unit_cost' => $product->cost,
+                    'notes' => 'Devolución '.$creditNote->folio(),
+                    'reference_type' => CreditNote::class,
+                    'reference_id' => $creditNote->id,
+                ]);
+            }
+        });
     }
 }

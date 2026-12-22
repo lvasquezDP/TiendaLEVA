@@ -1,10 +1,12 @@
-import { PosApiError, claimNumberRange, pushCashSessions, pushSales } from './api';
+import { PosApiError, claimNumberRange, pushCashSessions, pushReturns, pushSales } from './api';
 import { markCashSessionRejected, syncLocalCashSessionFromServer } from './cash';
-import type { PosCashEvent, PosOutboxEntry } from './db';
+import type { PosCashEvent, PosOutboxEntry, PosReturnOutboxEntry } from './db';
 import { db, getMeta, nextQueueSeq, setMeta } from './db';
 import { round3 } from './pricing';
+import { markReturnRejected, markReturnSynced } from './returns';
 import type {
     NumberingState,
+    PosCreditNoteLocal,
     PosDeviceInfo,
     PosNumberingInfo,
     PosReceipt,
@@ -23,11 +25,18 @@ export interface CashRejectedEvent {
     errors: string[];
 }
 
+export interface ReturnRejectedEvent {
+    uuid: string;
+    errors: string[];
+}
+
 export interface FlushOutcome {
     synced: PosReceipt[];
     rejected: Array<{ uuid: string; errors: string[]; receipt: PosReceipt }>;
     cashProcessed: number;
     cashRejected: CashRejectedEvent[];
+    returnsSynced: PosCreditNoteLocal[];
+    returnsRejected: ReturnRejectedEvent[];
 }
 
 export async function countQueuedSales(): Promise<number> {
@@ -148,7 +157,8 @@ async function applyLocalStock(entry: PosOutboxEntry): Promise<void> {
 
 type QueueItem =
     | { kind: 'sale'; seq: number; created_at: string; entry: PosOutboxEntry }
-    | { kind: 'cash'; seq: number; created_at: string; event: PosCashEvent };
+    | { kind: 'cash'; seq: number; created_at: string; event: PosCashEvent }
+    | { kind: 'return'; seq: number; created_at: string; entry: PosReturnOutboxEntry };
 
 function queueSeq(value: number | undefined, createdAt: string): number {
     if (typeof value === 'number' && Number.isFinite(value)) {
@@ -220,6 +230,30 @@ async function flushCashEvent(token: string, event: PosCashEvent, outcome: Flush
     outcome.cashProcessed += 1;
 }
 
+async function flushReturn(token: string, entry: PosReturnOutboxEntry, outcome: FlushOutcome): Promise<void> {
+    const response = await pushReturns(token, [entry.payload]);
+    const result = response.results[0];
+
+    if (!result) {
+        throw new Error('No se recibió respuesta para la devolución.');
+    }
+
+    if (result.status === 'rejected') {
+        await db.return_outbox.delete(entry.uuid);
+        await markReturnRejected(entry.uuid, result.errors);
+        outcome.returnsRejected.push({ uuid: entry.uuid, errors: result.errors });
+        return;
+    }
+
+    const updated = result.credit_note !== null ? await markReturnSynced(entry.uuid, result.credit_note) : null;
+
+    await db.return_outbox.delete(entry.uuid);
+
+    if (updated !== null) {
+        outcome.returnsSynced.push(updated);
+    }
+}
+
 /**
  * Envía la cola local en orden: eventos de caja (apertura/cierre) y ventas se
  * mezclan por secuencia para que el servidor vea apertura -> ventas -> cierre.
@@ -231,6 +265,7 @@ async function flushCashEvent(token: string, event: PosCashEvent, outcome: Flush
 export async function flushOutbox(token: string): Promise<FlushOutcome> {
     const saleEntries = await db.outbox.toArray();
     const cashEvents = await db.cash_events.toArray();
+    const returnEntries = await db.return_outbox.toArray();
     const items: QueueItem[] = [
         ...saleEntries.map((entry) => ({
             kind: 'sale' as const,
@@ -244,6 +279,12 @@ export async function flushOutbox(token: string): Promise<FlushOutcome> {
             created_at: event.created_at,
             event,
         })),
+        ...returnEntries.map((entry) => ({
+            kind: 'return' as const,
+            seq: queueSeq(entry.seq, entry.created_at),
+            created_at: entry.created_at,
+            entry,
+        })),
     ].sort((left, right) => left.seq - right.seq || left.created_at.localeCompare(right.created_at));
 
     const outcome: FlushOutcome = {
@@ -251,6 +292,8 @@ export async function flushOutbox(token: string): Promise<FlushOutcome> {
         rejected: [],
         cashProcessed: 0,
         cashRejected: [],
+        returnsSynced: [],
+        returnsRejected: [],
     };
 
     for (let index = 0; index < items.length; ) {
@@ -258,6 +301,12 @@ export async function flushOutbox(token: string): Promise<FlushOutcome> {
 
         if (item.kind === 'cash') {
             await flushCashEvent(token, item.event, outcome);
+            index += 1;
+            continue;
+        }
+
+        if (item.kind === 'return') {
+            await flushReturn(token, item.entry, outcome);
             index += 1;
             continue;
         }

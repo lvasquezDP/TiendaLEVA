@@ -16,8 +16,8 @@ default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and invent
 (`POST /api/pos/sync/numbering/claim`). Catalog CSV import (2D), sales backoffice (3A), the POS PWA
 at `/pos` (3B/3C), cash sessions by terminal with backoffice `/app/cash-sessions`, sync and
 offline POS open/close/arqueo (3D/4A), backoffice roles/permissions/team management (3E), and POS
-cashier PIN/unlock with sale/cash-session attribution (4B) are done. Remaining: cash
-withdrawals/deposits/adjustments, returns/credit notes, discounts/tips, offline hardening,
+cashier PIN/unlock with sale/cash-session attribution (4B), and returns/credit notes (3F) are
+done. Remaining: cash withdrawals/deposits/adjustments, discounts/tips, offline hardening,
 real-document supplier invoice validation/credentials, reports (including per-cashier reports),
 automatic billing with webhooks. `README.md` is the architecture/roadmap reference; keep it in
 sync when changing design.
@@ -211,6 +211,19 @@ fail with `Vite manifest not found`.
   still trusts only the device Bearer token, and push endpoints validate `cashier_uuid` via
   `PosCashierResolver` (same tenant, role can operate POS) storing membership FK + UUID/name
   snapshots on `sales` and `cash_sessions` (`opened_by_*`/`closed_by_*`).
+- Returns/credit notes are immutable documents orchestrated by
+  `App\Services\Sales\CreditNoteManager` (`credit_notes` + `credit_note_items`, `POS_RETURN_SERIES`
+  default `NC`, sequential per tenant using `pos_number_sequences`). Backoffice routes:
+  `POST /app/sales/{sale}/returns` (`returns.manage`), `/app/credit-notes` index/show
+  (`returns.view`). POS endpoint: `POST /api/pos/sync/returns` (idempotent by client `uuid`).
+  Server recalculates refunds from `sale_items` snapshots, rejects over-returning across all notes,
+  validates `cashier_uuid` with `PosCashierResolver`, and requires `refund_method` to exist in the
+  original sale payments unless the actor/POS cashier has override (`returns.refund_override` for
+  backoffice; `owner`/`admin` role for POS). Stock is restored **only** via
+  `StockManager::recordReturn` (`type: return`, positive quantity, reference `CreditNote`, original
+  sale warehouse); never increment stock ad hoc. Cash refunds linked to a `cash_session_id`
+  subtract from `CashSessionManager::expectedAmount`. Do not edit/delete credit notes; use audit
+  snapshots (`cashier_*`, `created_by_*`, notes).
 - `Tenant` carries `currency` and `timezone`; use those for tenant-facing money/dates, not global config.
 
 ## Frontend / Inertia
@@ -235,6 +248,10 @@ fail with `Vite manifest not found`.
 - Cash session backoffice pages are `pages/tenant/cash-sessions/index.tsx` and `show.tsx`; they
   are read-only summaries (opening, cash sales, expected, counted, difference, notes, linked
   sales). Do not add stock or sale mutations there.
+- Returns/credit notes pages are `pages/tenant/credit-notes/index.tsx` and `show.tsx`; the sale
+  detail page (`pages/tenant/sales/show.tsx`) hosts the return form (quantities per returnable
+  sale item, refund method, notes) and lists existing credit notes. Actions are gated by
+  `returns.manage`; override methods by `canOverrideRefund`/`returns.refund_override`.
 - Team page is `pages/tenant/team/index.tsx` (`/app/team`): list members, add by email/role/password,
   change role and remove with confirmation. It relies on shared `tenantPermissions`/`tenantRole`;
   owner rows are locked for admins and self rows are locked for everyone. Sidebar, dashboard quick
@@ -243,14 +260,18 @@ fail with `Vite manifest not found`.
 - The POS PWA shell lives in `resources/js/pos/` (own Vite entry `resources/js/pos/main.tsx`, Blade
   `resources/views/pos.blade.php`, `App\Http\Controllers\Pos\PosShellController` at `/pos` behind
   `tenant.required`, no Inertia/Ziggy). Local data is Dexie in `resources/js/pos/db.ts` keyed by
-  UUID (catalog, stocks, `cashiers`, `outbox`, `receipts`, `meta`, `cash_events`), incremental pull
-  in `resources/js/pos/sync.ts` (cursor advances only when `has_more=false`; applies `cashiers`
-  bulkPut and `cashiers` tombstones), tax/cart math in `pricing.ts` (must match `SaleSyncService`),
-  sale flow in `sales.ts` (`reserveNextFolio`, `queueSale`, `flushOutbox`, local stock update),
-  cash session logic in `cash.ts`, and cashier/PIN logic in `cashier.ts` (Web Crypto SHA-256
-  `${pin_salt}:${pin}`, `getPosCashiers`, active cashier in `meta` key `active_cashier`).
+  UUID (catalog, stocks, `cashiers`, `outbox`, `receipts`, `meta`, `cash_events`, `credit_notes`,
+  `return_outbox`), incremental pull in `resources/js/pos/sync.ts` (cursor advances only when
+  `has_more=false`; applies `cashiers` bulkPut and `cashiers` tombstones), tax/cart math in
+  `pricing.ts` (must match `SaleSyncService` and `CreditNoteManager`), sale flow in `sales.ts`
+  (`reserveNextFolio`, `queueSale`, `flushOutbox` merging sales/cash/returns by `seq`, local stock
+  update), cash session logic in `cash.ts` (local expected subtracts pending/accepted cash
+  refunds), cashier/PIN logic in `cashier.ts` (Web Crypto SHA-256 `${pin_salt}:${pin}`,
+  `getPosCashiers`, active cashier in `meta` key `active_cashier`), and returns logic in
+  `returns.ts` (`getReturnedQuantities`, `createLocalReturn`, local stock restore on sync).
   Components: `PosSaleScreen`, `PaymentModal`, `ReceiptModal`, `NumericKeypad`, `PairingScreen`,
-  `OpenCashSessionModal`, `CloseCashSessionModal`, `CashClosedSummaryModal`, `CashierUnlockModal`.
+  `OpenCashSessionModal`, `CloseCashSessionModal`, `CashClosedSummaryModal`, `CashierUnlockModal`,
+  `ReturnModal`.
   Held sales live in `meta` key `held_sales`; the active/closed cash session lives in `meta` key
   `cash_session` with `cash_events` queued in Dexie. The POS requires a selected cashier unlocked
   with PIN (re-locks on reload; header lets lock/change cashier) before opening cash or charging,
@@ -259,8 +280,12 @@ fail with `Vite manifest not found`.
   expected cash = opening amount + cash payments of receipts/outbox entries for that session. On
   load/pair it adopts the server's open `cash_session` when local state has none. Closed session
   summary blocks selling until a new session is opened; do not add a path that sells without an
-  unlocked cashier and an open session. `flushOutbox` merges sales and cash events by `seq` so the
-  server receives opened -> sales -> closed; cash events are idempotent by session UUID.
+  unlocked cashier and an open session. POS returns (`ReturnModal`) only accept synced local
+  receipts, compute refunds with `calculateLine`, queue in `return_outbox`, and restore local stock
+  after server acceptance; local returned quantities come from non-rejected `credit_notes` and
+  refunds in cash reduce local expected cash. `flushOutbox` merges sales, cash events and returns
+  by `seq` so the server receives opened -> sales/returns -> closed; cash events and returns are
+  idempotent by UUID.
   Static PWA files live in `resources/pos/` (`manifest.webmanifest`, `sw.js`, `icon.svg`) and are
   served by `PosShellController` routes (`/pos/manifest.webmanifest`, `/pos/sw.js` with
   `Service-Worker-Allowed: /pos/`, `/pos/icon.svg`); never create a `public/pos` directory because
@@ -270,8 +295,9 @@ fail with `Vite manifest not found`.
   `tests/e2e/prepare.php` first to write `tests/e2e/.state.json` (gitignored) and expect a running
   app (`E2E_BASE_URL`, default `http://127.0.0.1:8000`). `prepare.php` sets an owner PIN (1234) and
   emits `cashierName`/`cashierPin`; the spec selects the cashier, unlocks with PIN, opens a cash
-  session (fondo 500), then sells. It sends `X-Tenant` as a local/testing shortcut and blocks
-  service workers. Playwright is not part of CI yet.
+  session (fondo 500), sells, and registers a partial return from the receipt folio. It sends
+  `X-Tenant` as a local/testing shortcut and blocks service workers. Playwright is not part of CI
+  yet.
 - Supplier invoice pages live in `pages/tenant/supplier-documents/` (`index`, `create`, `show`);
   the create page has optional QR scan (uses `ocrEnabled`/`qrEnabled` props) and the review page
   shows an inline PDF/image preview, a create-product dialog per line, and uses `useForm`
@@ -365,6 +391,12 @@ fail with `Vite manifest not found`.
   cashier rejection, cash session opener/closer snapshots and backoffice display. The POS offline
   PIN modal/verification (`resources/js/pos/cashier.ts`, `CashierUnlockModal`) has no unit harness;
   keep `tsc` + build green and update the manual E2E when changing it.
+- Returns/credit notes are covered in `CreditNoteTest`: partial returns and over-return rejection,
+  server-side tax/total recompute, `StockManager::recordReturn` movements, backoffice list/show,
+  refund method override permissions, POS idempotent return push, cashier attribution, cash session
+  expected subtraction for cash refunds, closed-session rejection and tenant isolation. The POS
+  offline `ReturnModal`/`returns.ts` flow has no unit harness; keep `tsc` + build green and update
+  the manual E2E when changing it.
 - Frontend quality gate is `tsc` + `npm run build` only; ESLint/Prettier are not enforced by CI.
 
 ## Architecture guardrails
@@ -402,4 +434,10 @@ fail with `Vite manifest not found`.
   operate POS), snapshot the name on the sale/session so history survives membership deletion, and
   keep `Membership::syncResource()` as `cashiers`. Never expose or log plaintext PINs; the pulled
   `pin_hash` is only for local POS shift lock/unlock.
+- Returns must go through `CreditNoteManager`; never create credit notes or restock returned items
+  ad hoc. Stock restoration only uses `StockManager::recordReturn` and movements stay append-only.
+  Always compute refunds from original sale snapshots, enforce cumulative returned quantity per
+  sale item, and enforce the original-method/override rule. Credit notes are immutable audit
+  documents; never delete them or mutate their totals. Cash refunds linked to a cash session must
+  continue subtracting from `CashSessionManager::expectedAmount` and the POS local expected cash.
 - Keep tenant isolation tests and Filament access tests passing when adding modules.

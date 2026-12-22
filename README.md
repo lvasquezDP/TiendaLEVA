@@ -58,12 +58,18 @@ del POS en construcción.**
   (guardado como hash SHA-256 con sal, nunca en claro) y sincronizado al POS dentro del pull
   (`cashiers`). En `/pos` se elige cajero y se desbloquea el turno con PIN offline; ventas y cajas
   registran `cashier_uuid`/nombre (apertura y cierre por separado) y el backoffice los muestra.
-- POS `/pos` (Tandas 3B/3C/4A/4B): shell PWA independiente por subdominio con emparejamiento por
+- Devoluciones y notas de crédito (Tanda 3F): devolución total o parcial por venta con folio propio
+  (`POS_RETURN_SERIES`, default `NC`), cálculo en servidor desde snapshots, reposición de stock vía
+  `StockManager::recordReturn` (movimientos `return` positivos), reembolso por método original o
+  con override de dueño/admin, auditoría de cajero/usuario y backoffice `/app/credit-notes` con
+  formulario de devolución en el detalle de la venta. El POS `/pos` busca tickets sincronizados,
+  registra devoluciones offline en cola y actualiza el efectivo esperado de la caja.
+- POS `/pos` (Tandas 3B/3C/4A/4B/3F): shell PWA independiente por subdominio con emparejamiento por
   código, catálogo/stock local en IndexedDB (Dexie) alimentado por pull incremental, carrito con
   búsqueda y escaneo, pagos mixtos con cambio, ventas en espera, caja offline con
-  apertura/cierre/arqueo, desbloqueo por cajero/PIN, folios por rango de terminal, cola local de
-  ventas y eventos de caja idempotente, ticket imprimible 58/80 mm y manifest/service worker base
-  servidos por rutas del POS.
+  apertura/cierre/arqueo, desbloqueo por cajero/PIN, devoluciones offline con cola propia, folios
+  por rango de terminal, cola local de ventas y eventos de caja idempotente, ticket imprimible
+  58/80 mm y manifest/service worker base servidos por rutas del POS.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.
@@ -317,7 +323,10 @@ subdominio de cada tienda, bajo el prefijo `/app`:
 - `/app/products`, `/app/categories`, `/app/taxes`: catálogo real.
 - `/app/inventory`, `/app/inventory/movements`: inventario real.
 - `/app/suppliers`, `/app/purchases`: proveedores y compras reales.
-- `/app/sales`: ventas sincronizadas desde las terminales POS, con revisión de `needs_review`.
+- `/app/sales`: ventas sincronizadas desde las terminales POS, con revisión de `needs_review` y
+  registro de devoluciones desde el detalle.
+- `/app/credit-notes`: listado y detalle de devoluciones/notas de crédito con artículos repuestos,
+  reembolso y auditoría.
 - `/app/cash-sessions`: sesiones de caja con filtros, detalle, arqueo y ventas vinculadas.
 - `/app/team`: miembros, roles, permisos y PIN POS de la tienda (solo dueños/administradores).
 - `/app/supplier-documents`: importación y revisión de facturas de proveedor.
@@ -394,6 +403,14 @@ La base técnica para el POS offline quedó documentada en
   sesión cerrada. Las ventas pueden enviar `cash_session_uuid` para vincularse a la sesión abierta
   de la terminal. `GET /api/pos/me` y `POST /api/pos/pair` incluyen `cash_session` con la sesión
   abierta actual. El detalle completo está en `docs/sync-contract.md`.
+- **Devoluciones desde POS (`POST /api/pos/sync/returns`)**: recibe hasta 200 devoluciones con
+  `uuid` idempotente, `sale_uuid`, `cashier_uuid`, `refund_method` (`cash`/`card`/`transfer`),
+  `cash_session_uuid` opcional y líneas `product_uuid`/`quantity`. El servidor recalcula importes
+  desde `sale_items`, valida cantidades vendidas menos devoluciones previas, exige método original
+  salvo override de dueño/admin, asigna folio `NC`/`POS_RETURN_SERIES`, repone stock con
+  `StockManager::recordReturn` (movimiento `return` positivo referenciando la nota) y resta los
+  reembolsos en efectivo del esperado de la sesión de caja vinculada. El backoffice usa
+  `CreditNoteManager` y `StoreCreditNoteRequest` desde `/app/sales/{sale}`.
 - **Cajeros y atribución (Tanda 4B)**: el pull incluye el recurso `cashiers` (UUID de membresía,
   nombre, rol, `can_operate_pos`, `pin_salt` y `pin_hash`); el PIN de 4 dígitos se guarda como
   SHA-256 con sal y se verifica offline en el POS. Las ventas aceptan `cashier_uuid` (validado
@@ -420,6 +437,11 @@ La base técnica para el POS offline quedó documentada en
   `POST /api/pos/sync/push`, por lo que es idempotente ante reintentos. Si no hay red, la venta
   queda en cola y se vacía al reconectar o al pulsar **Sincronizar**; los rechazos del servidor
   muestran sus motivos y no borran el carrito.
+- **Devoluciones en `/pos`**: el botón **Devoluciones** abre la búsqueda por folio de tickets
+  sincronizados en la terminal; permite cantidades parciales por artículo, método de reembolso
+  permitido según el rol del cajero, notas y cálculo local del total. La devolución se guarda en
+  `credit_notes`/`return_outbox` (Dexie), se envía con `POST /api/pos/sync/returns` y, al
+  aceptarse, actualiza el stock local y el esperado de la caja si el reembolso fue en efectivo.
 - **Caja en `/pos`**: antes de cobrar debe haber una sesión de caja abierta (`meta.cash_session`);
   al abrir se captura el fondo inicial y se encola `opened`, cada venta lleva `cash_session_uuid`,
   y al cerrar se captura efectivo contado/notas con diferencia calculada localmente (fondo +
@@ -436,9 +458,9 @@ La base técnica para el POS offline quedó documentada en
   `/build/`; el endurecimiento offline (reintentos en background, storage persistente y pruebas de
   red intermitente) queda para la Tanda 4C.
 - **Pendiente para Fases 3/4/5**: movimientos manuales de efectivo (retiros/depósitos/ajustes),
-  devoluciones, descuentos con permiso, propina, reportes por cajero, endurecimiento offline y
-  pruebas de red intermitente. El backend de sincronización, el contrato v1, el listado/revisión de
-  ventas y cajas en `/app`, el equipo/PIN en `/app/team` y el POS `/pos` están documentados en
+  descuentos con permiso, propina, reportes por cajero, endurecimiento offline y pruebas de red
+  intermitente. El backend de sincronización, el contrato v1, las ventas/cajas/devoluciones en
+  `/app`, el equipo/PIN en `/app/team` y el POS `/pos` están documentados en
   `docs/sync-contract.md`.
 
 ## Catálogo
@@ -543,18 +565,19 @@ app/
   Console/Commands/         SendTrialEndingReminders
   Enums/                    SubscriptionStatus, SaleStatus, CashSessionStatus, MembershipRole, SupplierDocumentStatus, SupplierDocumentSource
   Filament/                 Panel de plataforma
-  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, Sale, CashSession, Team controllers
+  Http/Controllers/Tenant/  Workspace, Product, Category, Tax, Inventory, Location, PosDevice, Supplier, SupplierDocument, Purchase, Sale, CashSession, CreditNote, Team controllers
   Http/Controllers/Api/Pos/ PosAuthController (emparejamiento/me), SyncController (pull/push/cash-sessions), NumberingController (rangos)
   Http/Middleware/          ResolveTenant, EnsureTenant, EnsureTenantMembership, EnsureTenantPermission, AuthenticatePosDevice, Inertia
   Http/Requests/            RegisterRequest, UpdateTenantSettingsRequest, Tenant/*Request, Api/Pos/*
   Jobs/                     ProcessSupplierDocument
   Mail/                     Correos transaccionales
   Models/Concerns/          BelongsToTenant, Syncable
-  Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, SyncTombstone
+  Models/                   Tenant, Membership, Branch, Warehouse, Product, Category, Tax, Stock, StockMovement, Supplier, SupplierDocument, SupplierDocumentLine, SupplierProductMapping, Purchase, PurchaseItem, PosDevice, PosNumberRange, PosNumberSequence, Sale, SaleItem, SalePayment, CashSession, CreditNote, CreditNoteItem, SyncTombstone
   Policies/                 TenantPolicy
   Services/Billing/         SubscriptionManager, BillingNotifier
   Services/Inventory/       StockManager
   Services/Pos/             PosDeviceManager, PosSyncService, PosNumberingService, SaleSyncService, CashSessionManager, PosCashierResolver
+  Services/Sales/           CreditNoteManager
   Services/Purchasing/      PurchaseManager, SupplierDocumentManager, ProductMatcher
   Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
   Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult
@@ -571,12 +594,12 @@ database/migrations/        tenants, branches, warehouses, categories, taxes, pr
 resources/js/
   components/               UI compartida + tenant-sidebar + tenant/product-form + tenant/purchase-form + flash-messages
   layouts/                  Layouts central y tenant
-  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents, pos-devices, ventas, cajas y equipo)
-  pos/                      PWA POS (main.tsx, db.ts, sync.ts, cash.ts, cashier.ts, sales.ts, pricing.ts, componentes)
+  pages/                    Páginas Inertia (central, tenant, catálogo, inventario, ubicaciones, proveedores, compras, supplier-documents, pos-devices, ventas, cajas, devoluciones y equipo)
+  pos/                      PWA POS (main.tsx, db.ts, sync.ts, cash.ts, cashier.ts, returns.ts, sales.ts, pricing.ts, componentes)
 resources/views/mail/       Plantillas de correo
 routes/
   web.php                   Rutas centrales
-  api.php                   API POS (/api/pos/pair, /api/pos/me, /api/pos/sync/pull, /api/pos/sync/push, /api/pos/sync/numbering/claim)
+  api.php                   API POS (/api/pos/pair, /api/pos/me, /api/pos/sync/pull, /api/pos/sync/push, /api/pos/sync/cash-sessions, /api/pos/sync/returns, /api/pos/sync/numbering/claim)
   tenant.php                Workspace /app del tenant
   channels.php              Canales de broadcasting
   auth.php / settings.php   Autenticación y ajustes

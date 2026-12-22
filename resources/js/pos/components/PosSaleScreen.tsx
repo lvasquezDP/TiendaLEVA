@@ -1,4 +1,4 @@
-import { PauseCircle, Plus, RefreshCw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
+import { PauseCircle, Plus, RefreshCw, RotateCcw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { clearClosedLocalCashSession, closeLocalCashSession, getCashSessionError, getLocalCashSession, openLocalCashSession } from '../cash';
 import { getActiveCashier, getPosCashiers, setActiveCashier as persistActiveCashier } from '../cashier';
@@ -12,6 +12,7 @@ import CloseCashSessionModal from './CloseCashSessionModal';
 import OpenCashSessionModal from './OpenCashSessionModal';
 import PaymentModal, { type PaymentSubmission } from './PaymentModal';
 import ReceiptModal from './ReceiptModal';
+import ReturnModal from './ReturnModal';
 
 interface HeldSale {
     id: string;
@@ -77,6 +78,7 @@ export default function PosSaleScreen({
     const [activeCashier, setActiveCashier] = useState<PosCashier | null>(null);
     const [cashiersLoaded, setCashiersLoaded] = useState(false);
     const [cashierUnlocked, setCashierUnlocked] = useState(false);
+    const [returnsOpen, setReturnsOpen] = useState(false);
 
     const activeCurrency = device.tenant.currency ?? currency ?? 'MXN';
     const money = useMemo(
@@ -375,7 +377,7 @@ export default function PosSaleScreen({
 
     const cashierGateOpen = !cashiersLoaded || !cashierUnlocked || activeCashier === null;
     const cashGateOpen = !cashLoaded || cashSession === null || cashSession.status !== 'open';
-    const anyModalOpen = paymentOpen || receipt !== null || holdsOpen || closeCashOpen || cashGateOpen || cashierGateOpen;
+    const anyModalOpen = paymentOpen || receipt !== null || holdsOpen || closeCashOpen || returnsOpen || cashGateOpen || cashierGateOpen;
 
     useEffect(() => {
         const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -470,6 +472,7 @@ export default function PosSaleScreen({
                 cashierUuid: activeCashier.uuid,
                 cashierName: activeCashier.name,
                 items: lines.map((line) => ({
+                    product_uuid: line.product_uuid,
                     product_name: line.name,
                     sku: line.sku,
                     quantity: line.quantity,
@@ -607,6 +610,16 @@ export default function PosSaleScreen({
                                     Caja abierta · {money.format(Number(cashSession.opening_amount))}
                                     {cashSession.sync_status === 'pending' ? ' · pendiente' : ''}
                                 </span>
+                                <button
+                                    type="button"
+                                    data-testid="pos-returns-open"
+                                    onClick={() => setReturnsOpen(true)}
+                                    disabled={!cashierUnlocked || !activeCashier}
+                                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-700 px-3 font-medium text-neutral-200 transition-colors hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                    <RotateCcw className="size-3.5" />
+                                    Devoluciones
+                                </button>
                                 <button
                                     type="button"
                                     data-testid="pos-cash-close-open"
@@ -934,6 +947,19 @@ export default function PosSaleScreen({
                         </div>
                     </div>
                 </div>
+            )}
+
+            {returnsOpen && activeCashier && cashierUnlocked && cashSession?.status === 'open' && (
+                <ReturnModal
+                    token={token}
+                    currency={activeCurrency}
+                    cashSessionUuid={cashSession.uuid}
+                    cashSessionOpen
+                    cashier={activeCashier}
+                    onClose={() => setReturnsOpen(false)}
+                    onOutboxChanged={onOutboxChanged}
+                    onUnauthorized={onUnauthorized}
+                />
             )}
 
             {cashierGateOpen && (

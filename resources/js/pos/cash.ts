@@ -69,6 +69,9 @@ export async function openLocalCashSession(
 export async function calculateCashSalesTotal(sessionUuid: string): Promise<number> {
     const receipts = await db.receipts.filter((receipt) => receipt.cash_session_uuid === sessionUuid).toArray();
     const queued = await db.outbox.filter((entry) => entry.payload.cash_session_uuid === sessionUuid).toArray();
+    const refunds = await db.credit_notes
+        .filter((note) => note.cash_session_uuid === sessionUuid && note.refund_method === 'cash' && note.status !== 'rejected')
+        .toArray();
 
     let total = 0;
 
@@ -86,6 +89,10 @@ export async function calculateCashSalesTotal(sessionUuid: string): Promise<numb
                 total += Number(payment.amount);
             }
         }
+    }
+
+    for (const refund of refunds) {
+        total -= Number(refund.refund_amount);
     }
 
     return roundMoney(total);

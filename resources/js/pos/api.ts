@@ -3,8 +3,10 @@ import type {
     MeResponse,
     PairResponse,
     PosCashSessionEventPayload,
+    PosReturnPayload,
     PosSalePayload,
     PushCashSessionsResponse,
+    PushReturnsResponse,
     PushSalesResponse,
     SyncPullResponse,
 } from './types';
@@ -105,6 +107,17 @@ export function pushCashSessions(token: string, events: PosCashSessionEventPaylo
         {
             method: 'POST',
             body: JSON.stringify({ events }),
+        },
+        token,
+    );
+}
+
+export function pushReturns(token: string, returns: PosReturnPayload[]): Promise<PushReturnsResponse> {
+    return request<PushReturnsResponse>(
+        '/api/pos/sync/returns',
+        {
+            method: 'POST',
+            body: JSON.stringify({ returns }),
         },
         token,
     );

@@ -48,7 +48,13 @@ class CashSessionManager
             ->where('sale_payments.method', 'cash')
             ->sum('sale_payments.amount');
 
-        return round((float) $session->opening_amount + $cashSales, 2);
+        $cashRefunds = (float) DB::table('credit_notes')
+            ->where('tenant_id', $session->tenant_id)
+            ->where('cash_session_id', $session->id)
+            ->where('refund_method', 'cash')
+            ->sum('refund_amount');
+
+        return round((float) $session->opening_amount + $cashSales - $cashRefunds, 2);
     }
 
     /**

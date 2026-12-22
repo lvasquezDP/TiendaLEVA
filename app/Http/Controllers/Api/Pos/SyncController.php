@@ -5,11 +5,13 @@ namespace App\Http\Controllers\Api\Pos;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Pos\PullPosSyncRequest;
 use App\Http\Requests\Api\Pos\PushCashSessionsRequest;
+use App\Http\Requests\Api\Pos\PushReturnsRequest;
 use App\Http\Requests\Api\Pos\PushSalesRequest;
 use App\Models\PosDevice;
 use App\Services\Pos\CashSessionManager;
 use App\Services\Pos\PosSyncService;
 use App\Services\Pos\SaleSyncService;
+use App\Services\Sales\CreditNoteManager;
 use Illuminate\Http\JsonResponse;
 
 class SyncController extends Controller
@@ -44,5 +46,16 @@ class SyncController extends Controller
         $validated = $request->validated();
 
         return response()->json($cashSessions->push($device, $validated['events']));
+    }
+
+    public function pushReturns(PushReturnsRequest $request, CreditNoteManager $creditNotes): JsonResponse
+    {
+        $device = $request->attributes->get('pos_device');
+
+        abort_unless($device instanceof PosDevice, 401);
+
+        $validated = $request->validated();
+
+        return response()->json($creditNotes->pushFromPos($device, $validated['returns']));
     }
 }
