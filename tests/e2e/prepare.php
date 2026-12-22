@@ -123,6 +123,87 @@ $resetUser = User::query()->updateOrCreate(
 
 $resetToken = Password::broker()->createToken($resetUser);
 
+$settingsUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-settings@tiendaleva.test'],
+    [
+        'name' => 'Usuario Ajustes E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$settingsTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-settings'],
+    [
+        'name' => 'Tienda Ajustes E2E',
+        'domain' => 'e2e-settings.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($settingsTenant);
+app(SubscriptionManager::class)->startTrial($settingsTenant, $plan);
+
+$settingsTenant->memberships()->updateOrCreate(
+    ['user_id' => $settingsUser->id],
+    ['role' => 'owner'],
+);
+
+$settingsTenant->settings()->updateOrCreate(
+    ['key' => 'receipt.footer'],
+    ['value' => ['text' => 'Gracias por su compra E2E']],
+);
+
+$locationsUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-locations@tiendaleva.test'],
+    [
+        'name' => 'Usuario Ubicaciones E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$locationsTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-locations'],
+    [
+        'name' => 'Tienda Ubicaciones E2E',
+        'domain' => 'e2e-locations.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($locationsTenant);
+app(SubscriptionManager::class)->startTrial($locationsTenant, $plan);
+
+$locationsTenant->memberships()->updateOrCreate(
+    ['user_id' => $locationsUser->id],
+    ['role' => 'owner'],
+);
+
+$locationsBranch = $locationsTenant->branches()->updateOrCreate(
+    ['name' => 'Sucursal principal'],
+    ['address' => null, 'phone' => null, 'is_active' => true],
+);
+
+$locationsTenant->warehouses()->get()->each(function ($warehouse): void {
+    if ($warehouse->is_default) {
+        $warehouse->update(['is_default' => false]);
+    }
+});
+
+$locationsTenant->warehouses()->updateOrCreate(
+    ['branch_id' => $locationsBranch->id, 'name' => 'Almacén principal'],
+    ['code' => null, 'is_default' => true],
+);
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -168,6 +249,21 @@ $product = $tenant->products()->updateOrCreate(
     ],
 );
 
+$lowStockProduct = $tenant->products()->updateOrCreate(
+    ['sku' => 'E2E-LOW'],
+    [
+        'name' => 'Producto Stock Bajo E2E',
+        'barcode' => null,
+        'category_id' => $category->id,
+        'tax_id' => $tax->id,
+        'unit' => 'unit',
+        'price' => 50,
+        'cost' => 30,
+        'track_stock' => true,
+        'is_active' => true,
+    ],
+);
+
 $stockManager = app(StockManager::class);
 $stock = $product->stocks()->where('warehouse_id', $warehouse->id)->first();
 
@@ -178,6 +274,18 @@ if ($stock === null) {
 }
 
 $product->stocks()
+    ->where('warehouse_id', $warehouse->id)
+    ->update(['min_quantity' => 5]);
+
+$lowStock = $lowStockProduct->stocks()->where('warehouse_id', $warehouse->id)->first();
+
+if ($lowStock === null) {
+    $stockManager->recordInitial($lowStockProduct, $warehouse, 2, 30, $owner, 5);
+} else {
+    $stockManager->adjust($lowStockProduct, $warehouse, 2, $owner, 'Stock bajo base E2E');
+}
+
+$lowStockProduct->stocks()
     ->where('warehouse_id', $warehouse->id)
     ->update(['min_quantity' => 5]);
 
@@ -223,6 +331,9 @@ echo json_encode([
     'productId' => $product->id,
     'productSku' => $product->sku,
     'productName' => $product->name,
+    'lowStockProductId' => $lowStockProduct->id,
+    'lowStockProductSku' => $lowStockProduct->sku,
+    'lowStockProductName' => $lowStockProduct->name,
     'deviceId' => $device->id,
     'deviceName' => $deviceName,
     'pairingCode' => $pairingCode,
@@ -241,4 +352,22 @@ echo json_encode([
         'currentPassword' => $password,
         'newPassword' => 'password-reset-e2e',
     ],
+    'settingsUser' => [
+        'email' => $settingsUser->email,
+        'name' => $settingsUser->name,
+        'password' => $password,
+    ],
+    'settingsTenantId' => $settingsTenant->id,
+    'settingsTenantSlug' => $settingsTenant->slug,
+    'settingsTenantName' => $settingsTenant->name,
+    'locationsUser' => [
+        'email' => $locationsUser->email,
+        'name' => $locationsUser->name,
+        'password' => $password,
+    ],
+    'locationsTenantId' => $locationsTenant->id,
+    'locationsTenantSlug' => $locationsTenant->slug,
+    'locationsTenantName' => $locationsTenant->name,
+    'locationsBranchName' => $locationsBranch->name,
+    'locationsWarehouseName' => 'Almacén principal',
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

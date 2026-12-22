@@ -31,6 +31,9 @@ export interface E2eState {
     productId: number;
     productSku: string;
     productName: string;
+    lowStockProductId: number;
+    lowStockProductSku: string;
+    lowStockProductName: string;
     deviceId: number;
     deviceName: string;
     pairingCode: string;
@@ -43,6 +46,24 @@ export interface E2eState {
         currentPassword: string;
         newPassword: string;
     };
+    settingsUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    settingsTenantId: number;
+    settingsTenantSlug: string;
+    settingsTenantName: string;
+    locationsUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    locationsTenantId: number;
+    locationsTenantSlug: string;
+    locationsTenantName: string;
+    locationsBranchName: string;
+    locationsWarehouseName: string;
 }
 
 function readStateText(file: string): string {

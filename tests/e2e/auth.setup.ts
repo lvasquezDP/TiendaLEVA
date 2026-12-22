@@ -4,13 +4,19 @@ import { loadState, type E2eRole } from './support/state';
 
 const state = loadState();
 
-const roles: E2eRole[] = ['owner', 'admin', 'cashier', 'warehouse', 'platformAdmin'];
+const sessions: Array<{ key: string; email: string; password: string }> = [
+    ...(['owner', 'admin', 'cashier', 'warehouse', 'platformAdmin'] satisfies E2eRole[]).map((role) => ({
+        key: role,
+        email: state.users[role].email,
+        password: state.password,
+    })),
+    { key: 'settings', email: state.settingsUser.email, password: state.settingsUser.password },
+    { key: 'locations', email: state.locationsUser.email, password: state.locationsUser.password },
+];
 
-for (const role of roles) {
-    setup(`autenticar ${role}`, async ({ page, context }) => {
-        const user = state.users[role];
-
-        await loginAs(page, user.email, state.password);
-        await saveStorageState(context, role);
+for (const session of sessions) {
+    setup(`autenticar ${session.key}`, async ({ page, context }) => {
+        await loginAs(page, session.email, session.password);
+        await saveStorageState(context, session.key);
     });
 }
