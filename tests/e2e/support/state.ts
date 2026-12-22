@@ -281,6 +281,37 @@ export interface E2eState {
     returnsValidationSaleFolio: string;
     returnsOwnerName: string;
     returnsCashierName: string;
+    cashSessionsUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    cashSessionsCashierUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    cashSessionsTenantId: number;
+    cashSessionsTenantSlug: string;
+    cashSessionsTenantName: string;
+    cashSessionsBranchName: string;
+    cashSessionsWarehouseName: string;
+    cashSessionsProductName: string;
+    cashSessionsProductSku: string;
+    cashSessionsClosedDeviceId: number;
+    cashSessionsClosedDeviceName: string;
+    cashSessionsOpenDeviceId: number;
+    cashSessionsOpenDeviceName: string;
+    cashSessionsClosedId: number;
+    cashSessionsOpenId: number;
+    cashSessionsClosedSaleId: number;
+    cashSessionsClosedSaleFolio: string;
+    cashSessionsOpenSaleId: number;
+    cashSessionsOpenSaleFolio: string;
+    cashSessionsOldDate: string;
+    cashSessionsRecentDate: string;
+    cashSessionsOwnerName: string;
+    cashSessionsCashierName: string;
 }
 
 function readStateText(file: string): string {

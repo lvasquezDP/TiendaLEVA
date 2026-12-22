@@ -433,8 +433,8 @@ fail with `Vite manifest not found`.
   variant documented in README). Helpers live in `tests/e2e/support/`; `tests/e2e/auth.setup.ts`
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
   `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers`, `purchases`,
-  `documents`, `posDevices`, `support`, `team`, `teamAdmin`, `sales`, `salesCashier`, `returns`
-  and `returnsCashier`, and
+  `documents`, `posDevices`, `support`, `team`, `teamAdmin`, `sales`, `salesCashier`, `returns`,
+  `returnsCashier`, `cashSessions` and `cashSessionsCashier`, and
   stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
   tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
   product, POS device code, a one-use password reset token, a separate `e2e-settings` tenant +
@@ -461,9 +461,13 @@ fail with `Vite manifest not found`.
   products are cleared and recreated each run) for sales specs, and an `e2e-returns` tenant +
   owner/cashier with a POS device, product/stock and three fixture sales pushed through
   `SaleSyncService` (card-only, cash-only and card-only for validation; credit notes, sales,
-  ranges, devices and products cleared and recreated each run) for returns specs.
+  ranges, devices and products cleared and recreated each run) for returns specs, and an
+  `e2e-cash-sessions` tenant + owner/cashier with a product and two devices (closed session with
+  one cash sale, four manual movements and a -5 difference; open session with one cash sale and
+  one deposit; sessions, movements, sales, ranges, devices and products cleared and recreated each
+  run) for cash-session specs.
   Workspace/locations/catalog/
-  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/returns/POS
+  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/returns/cash-sessions/POS
   specs
   send
   `X-Tenant` as a
@@ -498,7 +502,12 @@ fail with `Vite manifest not found`.
   note, the empty credit-notes list, original-method restriction for cashiers vs owner override
   methods, warehouse 403/sidebar hiding, and a full owner partial-return flow that intentionally
   fails and is tracked in `docs/e2e-known-issues.md` (#4: credit-notes index/show eager-load
-  `cashier:id,name` on a membership relation without `name`, returning 500). The POS spec
+  `cashier:id,name` on a membership relation without `name`, returning 500). The cash-sessions spec
+  (`specs/cash-sessions.spec.ts`) covers the session history with open/closed rows, expected/
+  counted/difference amounts and opened/closed-by names, filters by status/device/date, closed
+  session detail (audit cards, notes, four movement types and their signed effects, linked sale),
+  open session detail (live expected amount, no closing data), cashier read access and warehouse
+  403/sidebar hiding. The POS spec
   (`specs/pos-sale.spec.ts`) selects the cashier, unlocks with PIN, opens
   a cash session (fondo 500), sells, registers a partial return from the receipt folio, then goes
   offline to queue another sale and verifies automatic sync when reconnecting (Playwright blocks

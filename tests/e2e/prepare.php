@@ -1212,6 +1212,240 @@ if ($returnsPreviousTenant !== null) {
     $returnsTenantContext->forget();
 }
 
+$cashSessionsUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-cash-sessions@tiendaleva.test'],
+    [
+        'name' => 'Dueño Cajas E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$cashSessionsCashierUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-cash-sessions-cashier@tiendaleva.test'],
+    [
+        'name' => 'Cajera Cajas E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$cashSessionsTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-cash-sessions'],
+    [
+        'name' => 'Tienda Cajas E2E',
+        'domain' => 'e2e-cash-sessions.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($cashSessionsTenant);
+app(SubscriptionManager::class)->startTrial($cashSessionsTenant, $plan);
+
+$cashSessionsOwnerMembership = $cashSessionsTenant->memberships()->updateOrCreate(
+    ['user_id' => $cashSessionsUser->id],
+    ['role' => 'owner'],
+);
+$cashSessionsCashierMembership = $cashSessionsTenant->memberships()->updateOrCreate(
+    ['user_id' => $cashSessionsCashierUser->id],
+    ['role' => 'cashier'],
+);
+
+$cashSessionsContext = app(TenantContext::class);
+$cashSessionsPreviousTenant = $cashSessionsContext->get();
+$cashSessionsContext->set($cashSessionsTenant);
+
+DB::table('cash_movements')->where('tenant_id', $cashSessionsTenant->id)->delete();
+DB::table('credit_note_items')->where('tenant_id', $cashSessionsTenant->id)->delete();
+DB::table('credit_notes')->where('tenant_id', $cashSessionsTenant->id)->delete();
+DB::table('sales')->where('tenant_id', $cashSessionsTenant->id)->delete();
+$cashSessionsTenant->cashSessions()->delete();
+DB::table('pos_number_ranges')->where('tenant_id', $cashSessionsTenant->id)->delete();
+DB::table('pos_number_sequences')->where('tenant_id', $cashSessionsTenant->id)->delete();
+$cashSessionsTenant->posDevices()->get()->each->delete();
+$cashSessionsTenant->products()->get()->each->delete();
+
+$cashSessionsWarehouse = $cashSessionsTenant->warehouses()->where('is_default', true)->first()
+    ?? $cashSessionsTenant->warehouses()->orderBy('id')->firstOrFail();
+$cashSessionsBranch = $cashSessionsTenant->branches()->findOrFail($cashSessionsWarehouse->branch_id);
+
+$cashSessionsProduct = $cashSessionsTenant->products()->create([
+    'name' => 'Producto Caja E2E',
+    'sku' => 'CAJA-001',
+    'unit' => 'unit',
+    'price' => 100,
+    'cost' => 50,
+    'track_stock' => true,
+    'is_active' => true,
+]);
+
+app(StockManager::class)->recordInitial($cashSessionsProduct, $cashSessionsWarehouse, 20, 50, $cashSessionsUser, 1);
+
+$cashSessionsDeviceManager = app(PosDeviceManager::class);
+$cashSessionsClosedDevice = $cashSessionsDeviceManager->create(
+    $cashSessionsTenant,
+    $cashSessionsBranch,
+    $cashSessionsWarehouse,
+    'Caja Matutina E2E',
+)['device'];
+$cashSessionsOpenDevice = $cashSessionsDeviceManager->create(
+    $cashSessionsTenant,
+    $cashSessionsBranch,
+    $cashSessionsWarehouse,
+    'Caja Abierta E2E',
+)['device'];
+
+$cashSessionsNumbering = app(PosNumberingService::class);
+$cashSessionsClosedRange = $cashSessionsNumbering->claimRange($cashSessionsClosedDevice, 'POS', 5);
+$cashSessionsOpenRange = $cashSessionsNumbering->claimRange($cashSessionsOpenDevice, 'POS', 5);
+$cashSessionsManager = app(CashSessionManager::class);
+$cashSessionsSync = app(SaleSyncService::class);
+
+$cashSessionsOldStart = now()->subDays(6)->setTime(9, 0);
+$cashSessionsOldEnd = now()->subDays(6)->setTime(18, 0);
+$cashSessionsClosedUuid = (string) Str::uuid();
+
+$cashSessionsManager->push($cashSessionsClosedDevice, [[
+    'uuid' => $cashSessionsClosedUuid,
+    'type' => 'opened',
+    'opened_at' => $cashSessionsOldStart->toIso8601String(),
+    'opening_amount' => '500.00',
+    'cashier_uuid' => $cashSessionsCashierMembership->uuid,
+]]);
+
+$cashSessionsManager->pushMovements($cashSessionsClosedDevice, [
+    [
+        'uuid' => (string) Str::uuid(),
+        'cash_session_uuid' => $cashSessionsClosedUuid,
+        'type' => 'deposit',
+        'amount' => '100.00',
+        'reason' => 'Cambio adicional',
+        'cashier_uuid' => $cashSessionsCashierMembership->uuid,
+        'occurred_at' => $cashSessionsOldStart->copy()->addHour()->toIso8601String(),
+    ],
+    [
+        'uuid' => (string) Str::uuid(),
+        'cash_session_uuid' => $cashSessionsClosedUuid,
+        'type' => 'withdrawal',
+        'amount' => '40.00',
+        'reason' => 'Retiro a bóveda',
+        'cashier_uuid' => $cashSessionsCashierMembership->uuid,
+        'occurred_at' => $cashSessionsOldStart->copy()->addHours(2)->toIso8601String(),
+    ],
+    [
+        'uuid' => (string) Str::uuid(),
+        'cash_session_uuid' => $cashSessionsClosedUuid,
+        'type' => 'adjustment',
+        'amount' => '-10.00',
+        'reason' => 'Faltante de conteo',
+        'cashier_uuid' => $cashSessionsCashierMembership->uuid,
+        'occurred_at' => $cashSessionsOldStart->copy()->addHours(3)->toIso8601String(),
+    ],
+    [
+        'uuid' => (string) Str::uuid(),
+        'cash_session_uuid' => $cashSessionsClosedUuid,
+        'type' => 'adjustment',
+        'amount' => '5.00',
+        'reason' => 'Sobrante de conteo',
+        'cashier_uuid' => $cashSessionsCashierMembership->uuid,
+        'occurred_at' => $cashSessionsOldStart->copy()->addHours(4)->toIso8601String(),
+    ],
+]);
+
+$cashSessionsClosedSaleResult = $cashSessionsSync->push($cashSessionsClosedDevice, [[
+    'uuid' => (string) Str::uuid(),
+    'series' => 'POS',
+    'number' => $cashSessionsClosedRange['start'],
+    'sold_at' => $cashSessionsOldStart->copy()->addHours(5)->toIso8601String(),
+    'cash_session_uuid' => $cashSessionsClosedUuid,
+    'cashier_uuid' => $cashSessionsCashierMembership->uuid,
+    'items' => [[
+        'product_uuid' => $cashSessionsProduct->uuid,
+        'quantity' => '1',
+        'unit_price' => '100.00',
+        'tax_rate' => '0',
+        'tax_included' => false,
+    ]],
+    'payments' => [
+        ['method' => 'cash', 'amount' => '100.00'],
+    ],
+    'totals' => ['subtotal' => '100.00', 'tax_total' => '0.00', 'total' => '100.00'],
+]]);
+
+if (($cashSessionsClosedSaleResult['results'][0]['status'] ?? null) !== 'accepted') {
+    throw new RuntimeException('No se pudo preparar la venta de la caja cerrada: '.json_encode($cashSessionsClosedSaleResult['results'][0] ?? $cashSessionsClosedSaleResult, JSON_UNESCAPED_UNICODE));
+}
+
+$cashSessionsManager->push($cashSessionsClosedDevice, [[
+    'uuid' => $cashSessionsClosedUuid,
+    'type' => 'closed',
+    'closed_at' => $cashSessionsOldEnd->toIso8601String(),
+    'counted_amount' => '650.00',
+    'notes' => 'Faltó cambio de $5',
+    'cashier_uuid' => $cashSessionsOwnerMembership->uuid,
+]]);
+
+$cashSessionsOpenStart = now()->subDay()->setTime(8, 30);
+$cashSessionsOpenUuid = (string) Str::uuid();
+
+$cashSessionsManager->push($cashSessionsOpenDevice, [[
+    'uuid' => $cashSessionsOpenUuid,
+    'type' => 'opened',
+    'opened_at' => $cashSessionsOpenStart->toIso8601String(),
+    'opening_amount' => '300.00',
+    'cashier_uuid' => $cashSessionsCashierMembership->uuid,
+]]);
+
+$cashSessionsManager->pushMovements($cashSessionsOpenDevice, [[
+    'uuid' => (string) Str::uuid(),
+    'cash_session_uuid' => $cashSessionsOpenUuid,
+    'type' => 'deposit',
+    'amount' => '50.00',
+    'reason' => 'Cambio extra',
+    'cashier_uuid' => $cashSessionsCashierMembership->uuid,
+    'occurred_at' => $cashSessionsOpenStart->copy()->addHour()->toIso8601String(),
+]]);
+
+$cashSessionsOpenSaleResult = $cashSessionsSync->push($cashSessionsOpenDevice, [[
+    'uuid' => (string) Str::uuid(),
+    'series' => 'POS',
+    'number' => $cashSessionsOpenRange['start'],
+    'sold_at' => $cashSessionsOpenStart->copy()->addHours(2)->toIso8601String(),
+    'cash_session_uuid' => $cashSessionsOpenUuid,
+    'cashier_uuid' => $cashSessionsCashierMembership->uuid,
+    'items' => [[
+        'product_uuid' => $cashSessionsProduct->uuid,
+        'quantity' => '1',
+        'unit_price' => '100.00',
+        'tax_rate' => '0',
+        'tax_included' => false,
+    ]],
+    'payments' => [
+        ['method' => 'cash', 'amount' => '100.00'],
+    ],
+    'totals' => ['subtotal' => '100.00', 'tax_total' => '0.00', 'total' => '100.00'],
+]]);
+
+if (($cashSessionsOpenSaleResult['results'][0]['status'] ?? null) !== 'accepted') {
+    throw new RuntimeException('No se pudo preparar la venta de la caja abierta: '.json_encode($cashSessionsOpenSaleResult['results'][0] ?? $cashSessionsOpenSaleResult, JSON_UNESCAPED_UNICODE));
+}
+
+$cashSessionsClosed = $cashSessionsTenant->cashSessions()->where('uuid', $cashSessionsClosedUuid)->firstOrFail();
+$cashSessionsOpen = $cashSessionsTenant->cashSessions()->where('uuid', $cashSessionsOpenUuid)->firstOrFail();
+$cashSessionsClosedSale = $cashSessionsTenant->sales()->where('series', 'POS')->where('number', $cashSessionsClosedRange['start'])->firstOrFail();
+$cashSessionsOpenSale = $cashSessionsTenant->sales()->where('series', 'POS')->where('number', $cashSessionsOpenRange['start'])->firstOrFail();
+
+if ($cashSessionsPreviousTenant !== null) {
+    $cashSessionsContext->set($cashSessionsPreviousTenant);
+} else {
+    $cashSessionsContext->forget();
+}
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -1595,4 +1829,35 @@ echo json_encode([
     'returnsValidationSaleFolio' => $returnsSales[2]->folio(),
     'returnsOwnerName' => $returnsUser->name,
     'returnsCashierName' => $returnsCashierUser->name,
+    'cashSessionsUser' => [
+        'email' => $cashSessionsUser->email,
+        'name' => $cashSessionsUser->name,
+        'password' => $password,
+    ],
+    'cashSessionsCashierUser' => [
+        'email' => $cashSessionsCashierUser->email,
+        'name' => $cashSessionsCashierUser->name,
+        'password' => $password,
+    ],
+    'cashSessionsTenantId' => $cashSessionsTenant->id,
+    'cashSessionsTenantSlug' => $cashSessionsTenant->slug,
+    'cashSessionsTenantName' => $cashSessionsTenant->name,
+    'cashSessionsBranchName' => $cashSessionsBranch->name,
+    'cashSessionsWarehouseName' => $cashSessionsWarehouse->name,
+    'cashSessionsProductName' => $cashSessionsProduct->name,
+    'cashSessionsProductSku' => $cashSessionsProduct->sku,
+    'cashSessionsClosedDeviceId' => $cashSessionsClosedDevice->id,
+    'cashSessionsClosedDeviceName' => $cashSessionsClosedDevice->name,
+    'cashSessionsOpenDeviceId' => $cashSessionsOpenDevice->id,
+    'cashSessionsOpenDeviceName' => $cashSessionsOpenDevice->name,
+    'cashSessionsClosedId' => $cashSessionsClosed->id,
+    'cashSessionsOpenId' => $cashSessionsOpen->id,
+    'cashSessionsClosedSaleId' => $cashSessionsClosedSale->id,
+    'cashSessionsClosedSaleFolio' => $cashSessionsClosedSale->folio(),
+    'cashSessionsOpenSaleId' => $cashSessionsOpenSale->id,
+    'cashSessionsOpenSaleFolio' => $cashSessionsOpenSale->folio(),
+    'cashSessionsOldDate' => $cashSessionsOldStart->toDateString(),
+    'cashSessionsRecentDate' => $cashSessionsOpenStart->toDateString(),
+    'cashSessionsOwnerName' => $cashSessionsUser->name,
+    'cashSessionsCashierName' => $cashSessionsCashierUser->name,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;
