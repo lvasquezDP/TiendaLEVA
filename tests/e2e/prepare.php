@@ -485,6 +485,122 @@ if ($suppliersWithPurchases->purchases()->doesntExist()) {
     );
 }
 
+$purchasesUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-purchases@tiendaleva.test'],
+    [
+        'name' => 'Usuario Compras E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$purchasesTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-purchases'],
+    [
+        'name' => 'Tienda Compras E2E',
+        'domain' => 'e2e-purchases.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($purchasesTenant);
+app(SubscriptionManager::class)->startTrial($purchasesTenant, $plan);
+
+$purchasesTenant->memberships()->updateOrCreate(
+    ['user_id' => $purchasesUser->id],
+    ['role' => 'owner'],
+);
+
+$purchasesTenant->purchases()->get()->each(function ($purchase): void {
+    $purchase->payments()->delete();
+    $purchase->items()->delete();
+    $purchase->delete();
+});
+
+$purchasesWarehouse = $purchasesTenant->warehouses()->where('is_default', true)->first()
+    ?? $purchasesTenant->warehouses()->orderBy('id')->firstOrFail();
+
+$purchasesSupplierA = $purchasesTenant->suppliers()->updateOrCreate(
+    ['document' => 'RFC-PUR-A'],
+    [
+        'name' => 'Proveedor Compras A E2E',
+        'contact_name' => 'Contacto A',
+        'email' => 'proveedor-a@tiendaleva.test',
+        'phone' => '555-1001',
+        'address' => 'Calle A 1',
+        'notes' => 'Proveedor A de compras',
+        'is_active' => true,
+    ],
+);
+
+$purchasesSupplierB = $purchasesTenant->suppliers()->updateOrCreate(
+    ['document' => 'RFC-PUR-B'],
+    [
+        'name' => 'Proveedor Compras B E2E',
+        'contact_name' => 'Contacto B',
+        'email' => 'proveedor-b@tiendaleva.test',
+        'phone' => '555-1002',
+        'address' => 'Calle B 2',
+        'notes' => 'Proveedor B de compras',
+        'is_active' => true,
+    ],
+);
+
+$purchasesTax = $purchasesTenant->taxes()->updateOrCreate(
+    ['name' => 'IVA Compras E2E'],
+    ['rate' => 16, 'is_included' => false, 'is_active' => true],
+);
+
+$purchasesStockManager = app(StockManager::class);
+
+$purchasesProduct1 = $purchasesTenant->products()->updateOrCreate(
+    ['sku' => 'COMP-P1'],
+    [
+        'name' => 'Producto Compra 1 E2E',
+        'tax_id' => $purchasesTax->id,
+        'unit' => 'unit',
+        'price' => 150,
+        'cost' => 100,
+        'track_stock' => true,
+        'is_active' => true,
+    ],
+);
+
+$purchasesProduct1Stock = $purchasesProduct1->stocks()->where('warehouse_id', $purchasesWarehouse->id)->first();
+
+if ($purchasesProduct1Stock === null) {
+    $purchasesStockManager->recordInitial($purchasesProduct1, $purchasesWarehouse, 10, 100, $purchasesUser, 2);
+} else {
+    $purchasesStockManager->adjust($purchasesProduct1, $purchasesWarehouse, 10, $purchasesUser, 'Reseteo stock compras E2E');
+}
+$purchasesProduct1->stocks()->where('warehouse_id', $purchasesWarehouse->id)->update(['min_quantity' => 2]);
+
+$purchasesProduct2 = $purchasesTenant->products()->updateOrCreate(
+    ['sku' => 'COMP-P2'],
+    [
+        'name' => 'Producto Compra 2 E2E',
+        'tax_id' => $purchasesTax->id,
+        'unit' => 'unit',
+        'price' => 80,
+        'cost' => 50,
+        'track_stock' => true,
+        'is_active' => true,
+    ],
+);
+
+$purchasesProduct2Stock = $purchasesProduct2->stocks()->where('warehouse_id', $purchasesWarehouse->id)->first();
+
+if ($purchasesProduct2Stock === null) {
+    $purchasesStockManager->recordInitial($purchasesProduct2, $purchasesWarehouse, 5, 50, $purchasesUser, 2);
+} else {
+    $purchasesStockManager->adjust($purchasesProduct2, $purchasesWarehouse, 5, $purchasesUser, 'Reseteo stock compras E2E');
+}
+$purchasesProduct2->stocks()->where('warehouse_id', $purchasesWarehouse->id)->update(['min_quantity' => 2]);
+
 app(TenantProvisioner::class)->provision($tenant);
 $tenant->refresh();
 app(SubscriptionManager::class)->startTrial($tenant, $plan);
@@ -719,4 +835,27 @@ echo json_encode([
     'suppliersWithPurchasesId' => $suppliersWithPurchases->id,
     'suppliersWithPurchasesName' => $suppliersWithPurchases->name,
     'suppliersWithPurchasesDocument' => $suppliersWithPurchases->document,
+    'purchasesUser' => [
+        'email' => $purchasesUser->email,
+        'name' => $purchasesUser->name,
+        'password' => $password,
+    ],
+    'purchasesTenantId' => $purchasesTenant->id,
+    'purchasesTenantSlug' => $purchasesTenant->slug,
+    'purchasesTenantName' => $purchasesTenant->name,
+    'purchasesWarehouseId' => $purchasesWarehouse->id,
+    'purchasesWarehouseName' => $purchasesWarehouse->name,
+    'purchasesSupplierAId' => $purchasesSupplierA->id,
+    'purchasesSupplierAName' => $purchasesSupplierA->name,
+    'purchasesSupplierBId' => $purchasesSupplierB->id,
+    'purchasesSupplierBName' => $purchasesSupplierB->name,
+    'purchasesTaxName' => $purchasesTax->name,
+    'purchasesProduct1Id' => $purchasesProduct1->id,
+    'purchasesProduct1Name' => $purchasesProduct1->name,
+    'purchasesProduct1Sku' => $purchasesProduct1->sku,
+    'purchasesProduct1Cost' => $purchasesProduct1->cost,
+    'purchasesProduct2Id' => $purchasesProduct2->id,
+    'purchasesProduct2Name' => $purchasesProduct2->name,
+    'purchasesProduct2Sku' => $purchasesProduct2->sku,
+    'purchasesProduct2Cost' => $purchasesProduct2->cost,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

@@ -132,6 +132,29 @@ export interface E2eState {
     suppliersWithPurchasesId: number;
     suppliersWithPurchasesName: string;
     suppliersWithPurchasesDocument: string;
+    purchasesUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    purchasesTenantId: number;
+    purchasesTenantSlug: string;
+    purchasesTenantName: string;
+    purchasesWarehouseId: number;
+    purchasesWarehouseName: string;
+    purchasesSupplierAId: number;
+    purchasesSupplierAName: string;
+    purchasesSupplierBId: number;
+    purchasesSupplierBName: string;
+    purchasesTaxName: string;
+    purchasesProduct1Id: number;
+    purchasesProduct1Name: string;
+    purchasesProduct1Sku: string;
+    purchasesProduct1Cost: string;
+    purchasesProduct2Id: number;
+    purchasesProduct2Name: string;
+    purchasesProduct2Sku: string;
+    purchasesProduct2Cost: string;
 }
 
 function readStateText(file: string): string {
