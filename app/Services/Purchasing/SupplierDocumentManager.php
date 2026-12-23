@@ -104,7 +104,7 @@ class SupplierDocumentManager
                 }
             }
 
-            $supplier = $this->matcher->matchSupplier($tenant, $invoice->supplierDocument);
+            $supplier = $this->matcher->matchSupplier($tenant, $invoice->supplierDocument, $invoice->supplierName);
 
             DB::transaction(function () use ($document, $tenant, $invoice, $supplier): void {
                 $document->lines()->delete();

@@ -40,6 +40,8 @@ interface ExtractedData {
     uuid: string | null;
     version: string | null;
     extractor: string | null;
+    document_type: string | null;
+    ticket_layout: string | null;
 }
 
 interface SupplierDocumentData {
@@ -164,7 +166,7 @@ const breadcrumbs: BreadcrumbItem[] = [
         href: '/app/purchases',
     },
     {
-        title: 'Revisar factura',
+        title: 'Revisar documento',
         href: '/app/supplier-documents',
     },
 ];
@@ -214,7 +216,7 @@ function extractorLabel(extractor: string | null): string {
         case 'ai_vision':
             return 'Lectura con IA multimodal';
         default:
-            return 'Factura';
+            return 'CFDI o ticket';
     }
 }
 
@@ -326,17 +328,18 @@ export default function ShowSupplierDocument({
     const extractedTotal = document.extracted?.total !== null && document.extracted?.total !== undefined ? Number(document.extracted.total) : null;
     const extractedSubtotal =
         document.extracted?.subtotal !== null && document.extracted?.subtotal !== undefined ? Number(document.extracted.subtotal) : null;
+    const totalTolerance = document.extracted?.document_type === 'ticket' ? 0.05 : 0.01;
     const totalsMismatch =
         document.extracted !== null &&
-        ((extractedTotal !== null && Math.abs(totals.total - extractedTotal) > 0.01) ||
-            (extractedSubtotal !== null && Math.abs(totals.subtotal - extractedSubtotal) > 0.01));
+        ((extractedTotal !== null && Math.abs(totals.total - extractedTotal) > totalTolerance) ||
+            (extractedSubtotal !== null && Math.abs(totals.subtotal - extractedSubtotal) > totalTolerance));
 
     const submit = (receive: boolean) => {
         if (document.status !== 'review') {
             return;
         }
 
-        if (receive && !window.confirm('¿Confirmar la factura y recibir la compra? Se sumará el stock al almacén seleccionado.')) {
+        if (receive && !window.confirm('¿Confirmar el documento y recibir la compra? Se sumará el stock al almacén seleccionado.')) {
             return;
         }
 
@@ -348,18 +351,18 @@ export default function ShowSupplierDocument({
 
     return (
         <TenantLayout breadcrumbs={breadcrumbs}>
-            <Head title="Revisar factura" />
+            <Head title="Revisar documento" />
             <div className="flex flex-1 flex-col gap-4 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                         <Button asChild variant="ghost" size="sm" className="mb-2 -ml-2">
                             <Link href={route('tenant.supplier-documents.index')}>
                                 <ArrowLeft className="size-4" />
-                                Facturas importadas
+                                Documentos importados
                             </Link>
                         </Button>
                         <div className="flex flex-wrap items-center gap-3">
-                            <h1 className="text-2xl font-semibold tracking-tight">Factura #{document.id}</h1>
+                            <h1 className="text-2xl font-semibold tracking-tight">Documento #{document.id}</h1>
                             <Badge variant={statusVariant(document.status)}>{document.status_label}</Badge>
                         </div>
                         <p className="text-muted-foreground text-sm">
@@ -378,7 +381,7 @@ export default function ShowSupplierDocument({
                     <Card>
                         <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
                             <Loader2 className="text-muted-foreground size-8 animate-spin" />
-                            <p className="font-medium">Procesando la factura...</p>
+                            <p className="font-medium">Procesando el documento...</p>
                             <p className="text-muted-foreground text-sm">
                                 Estamos leyendo el documento y relacionando las líneas con tus productos. Esta página se actualizará
                                 automáticamente.
@@ -392,7 +395,7 @@ export default function ShowSupplierDocument({
                         <CardContent className="flex flex-col gap-3 py-8">
                             <div className="flex items-center gap-2 text-destructive">
                                 <AlertTriangle className="size-5" />
-                                <p className="font-medium">No se pudo leer la factura.</p>
+                                <p className="font-medium">No se pudo leer el documento.</p>
                             </div>
                             <p className="text-muted-foreground text-sm">
                                 {document.error_message ?? 'Ocurrió un error al procesar el archivo.'}
@@ -401,7 +404,7 @@ export default function ShowSupplierDocument({
                                 <Button asChild>
                                     <Link href={route('tenant.supplier-documents.create')}>
                                         <Upload className="size-4" />
-                                        Subir otra factura
+                                        Subir otro documento
                                     </Link>
                                 </Button>
                             </div>
@@ -414,7 +417,7 @@ export default function ShowSupplierDocument({
                         <CardContent className="flex flex-col items-start gap-3 py-8">
                             <div className="flex items-center gap-2">
                                 <CheckCircle2 className="size-5" />
-                                <p className="font-medium">Esta factura ya fue confirmada.</p>
+                                <p className="font-medium">Este documento ya fue confirmado.</p>
                             </div>
                             {document.purchase_id && (
                                 <Button asChild>
@@ -474,11 +477,12 @@ export default function ShowSupplierDocument({
                         {document.extracted && (
                             <Card>
                                 <CardHeader>
-                                    <CardTitle>Datos extraídos de la factura</CardTitle>
+                                    <CardTitle>Datos extraídos del documento</CardTitle>
                                     <CardDescription>
                                         {document.extracted.version
                                             ? `CFDI ${document.extracted.version}`
                                             : extractorLabel(document.extracted.extractor)}
+                                        {document.extracted.document_type === 'ticket' ? ' · Ticket de proveedor' : ''}
                                         {document.extracted.uuid ? ` · UUID ${document.extracted.uuid}` : ''}
                                         {document.extracted.extractor !== null && document.extracted.extractor !== 'cfdi'
                                             ? ' · Verifica cantidades, costos e impuestos con el archivo original.'
@@ -500,7 +504,7 @@ export default function ShowSupplierDocument({
                                         <p className="font-medium">{document.extracted.purchased_at ?? '—'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-muted-foreground text-xs">Total de la factura</p>
+                                        <p className="text-muted-foreground text-xs">Total del documento</p>
                                         <p className="font-medium">
                                             {document.extracted.total !== null ? money.format(Number(document.extracted.total)) : '—'}
                                         </p>
@@ -510,8 +514,10 @@ export default function ShowSupplierDocument({
                                     </div>
                                     {document.supplier_id === null && (
                                         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 md:col-span-2 lg:col-span-4 dark:text-amber-300">
-                                            No encontramos un proveedor con el RFC {document.extracted.supplier_document ?? 'del emisor'}. Selecciona
-                                            el proveedor correcto o créalo en{' '}
+                                            {document.extracted.supplier_document
+                                                ? `No encontramos un proveedor con el RFC ${document.extracted.supplier_document}.`
+                                                : 'No relacionamos automáticamente un proveedor para este documento.'}{' '}
+                                            Selecciona el proveedor correcto o créalo en{' '}
                                             <Link href={route('tenant.suppliers.index')} className="underline">
                                                 Proveedores
                                             </Link>{' '}
@@ -608,7 +614,7 @@ export default function ShowSupplierDocument({
 
                         <Card>
                             <CardHeader>
-                                <CardTitle>Líneas de la factura</CardTitle>
+                                <CardTitle>Líneas del documento</CardTitle>
                                 <CardDescription>
                                     Relaciona cada línea con un producto. Puedes corregir cantidad y costo, o marcar líneas como ignoradas
                                     para que no entren a la compra.
@@ -621,7 +627,7 @@ export default function ShowSupplierDocument({
                                         <thead>
                                             <tr className="text-muted-foreground border-b text-left">
                                                 <th className="px-2 py-2 font-medium">#</th>
-                                                <th className="px-2 py-2 font-medium">Datos de la factura</th>
+                                                <th className="px-2 py-2 font-medium">Datos del documento</th>
                                                 <th className="px-2 py-2 font-medium">Producto</th>
                                                 <th className="px-2 py-2 text-right font-medium">Cantidad</th>
                                                 <th className="px-2 py-2 text-right font-medium">Costo unitario</th>
@@ -733,7 +739,7 @@ export default function ShowSupplierDocument({
 
                                 {document.lines.length === 0 && (
                                     <div className="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
-                                        Esta factura no tiene líneas.
+                                        Este documento no tiene líneas.
                                     </div>
                                 )}
                             </CardContent>
@@ -743,7 +749,7 @@ export default function ShowSupplierDocument({
                             <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
                                 <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                                 <p>
-                                    Los totales calculados ({money.format(totals.total)}) no coinciden con los de la factura
+                                    Los totales calculados ({money.format(totals.total)}) no coinciden con los del documento
                                     {document.extracted?.total !== null && document.extracted?.total !== undefined
                                         ? ` (${money.format(Number(document.extracted.total))})`
                                         : ''}

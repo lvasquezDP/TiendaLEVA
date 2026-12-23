@@ -7,10 +7,11 @@ or MercadoPago via `BILLING_GATEWAY`), plan limits/features, transactional email
 settings. **Phase 2 has started**: branches/warehouses, automatic default
 provisioning, a tenant workspace under `/app`, a catalog (categories, taxes, products with
 SKU/barcode and initial stock), inventory (adjustments, transfers, low-stock alerts, movement
-history), and suppliers/purchases (draft, receive into stock, cancel). Supplier invoice reading
-Tandas 1A, 1B and 1C are done for Mexican CFDI XML, PDF/photos via local Tesseract OCR, QR header
-prefill/preview/review, product creation from review, and optional cloud/AI drivers (disabled by
-default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and inventory, sync contract in
+history), and suppliers/purchases (draft, receive into stock, cancel). Supplier invoice/ticket reading Tandas 1A,
+1B and 1C are done for Mexican CFDI XML, PDF/photos via local Tesseract OCR (including
+non-fiscal supplier tickets such as preventas/órdenes de venta with multi-layout parsing),
+QR header prefill/preview/review, product creation from review, and optional cloud/AI drivers
+(disabled by default). Sync Tandas 2A/2B/2C are done: UUIDs/tombstones for catalog and inventory, sync contract in
 `docs/sync-contract.md`, POS terminal pairing/Bearer auth (`/app/pos-devices`, `/api/pos/pair`,
 `/api/pos/me`), incremental pull (`GET /api/pos/sync/pull`), idempotent sales push
 (`POST /api/pos/sync/push`) with stock via `StockManager`, and per-device number ranges
@@ -25,8 +26,8 @@ adjustments), advanced reports (inventory valuation/estimated rotation, purchase
 real payments/AP, CSV and Excel exports), scheduled reports by email, supplier payments, and
 real-time support chat (AI first line with human escalation), supplier payments, and automatic
 billing/paquetes (Stripe + MercadoPago, webhooks, 5-day grace, limits/features) are done.
-Remaining: real-document supplier invoice validation/credentials, production billing credentials,
-and CFDI/PAC fiscal invoicing (deferred).
+Remaining: production billing credentials, cloud/AI OCR provider credentials/real validation
+(optional), and CFDI/PAC fiscal invoicing (deferred).
 `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
@@ -44,15 +45,19 @@ and CFDI/PAC fiscal invoicing (deferred).
   `php artisan reports:send-scheduled`; check schedule with `php artisan schedule:list`
 - Docker (PHP/Composer in Docker; Node/Vite on the host for HMR): `docker compose up -d` plus
   `npm run dev`. `docker-compose.override.yml` bind-mounts source (`app`, `config`, `database`,
-  `resources`, `routes`, `tests`, bootstrap files, `.env.testing`, `.vite`), so PHP/Blade changes need
-  no rebuild. `vendor`, `public/build` and Filament assets come from the image; rebuild only for
+  `lang`, `resources`, `routes`, `tests`, bootstrap files, `.env.testing`, `.vite`) into `app`,
+  `queue`, `reverb` and `scheduler`, so PHP/Blade/job changes need no rebuild. `docker-compose.yml`
+  mounts `./storage` into all app services so uploads/temp files are shared between web and queue.
+  `vendor`, `public/build` and Filament assets come from the image; rebuild only for
   Dockerfile/composer changes (`docker compose up -d --build --force-recreate`). Vite writes
   `.vite/hot`, read via `Vite::useHotFile()` in local; HMR runs on port 5173. `.env` changes need
   `docker compose up -d --force-recreate` plus a Vite restart. Tests:
   `docker compose exec app php artisan test`. All environment variables live in `.env`;
   `docker-compose.yml` only uses `env_file` (no
   `environment:` keys). The compose joins `global_dev_network` (`DB_HOST=mariadb`,
-  `MAIL_HOST=mailhog`, `REVERB_HOST=reverb`, `VITE_REVERB_HOST=localhost`).
+  `MAIL_HOST=mailpit`, `REVERB_HOST=reverb`, `VITE_REVERB_HOST=localhost`). The Dockerfile copies
+  `lang/` and installs Tesseract/poppler/zbarimg for local OCR; do not test OCR on a Windows host
+  without those binaries, use Docker.
 
 Pail/logs are **not** in `composer dev` because `pcntl` is unavailable on Windows. Use
 `Get-Content storage/logs/laravel.log -Wait` there.
@@ -131,14 +136,31 @@ fail with `Vite manifest not found`.
   `Extraction\Ocr\ProcessRunner` with array arguments (never a shell string), stores raw text in
   `supplier_documents.raw_text`, and tests swap in `Tests\Support\FakeOcrProcessRunner`. The
   Dockerfile installs poppler + Tesseract (`spa+eng`) + `zbar-tools`, and the compose queue timeout is
-  180. QR photos are decoded by `QrCodeDecoder` (`zbarimg`) and parsed by `QrInvoicePayloadParser`;
+  180. Before Tesseract, `TesseractOcrExtractor` calls `Extraction\Ocr\ImagePreprocessor` on images
+  and rendered PDF pages (crop bright paper region, remove blue pen ink + dark outline, grayscale,
+  upscale; controlled by `PURCHASING_OCR_PREPROCESS`, default true; invalid test images are left
+  untouched). For `NO. CLAVE CANT PRECIO IMPORTE` tickets it retries with `--psm 4` and prepends
+  that text when it detects more priced code rows than the default `--psm 6` pass.
+  `SupplierTicketTextParser` (called before the generic `OcrInvoiceTextParser` flow) parses
+  non-fiscal supplier tickets: code-row layouts (LALA-like: wrapped description + row no./code/qty/
+  price/amount, infers missing quantity from amount/price under tolerance and ignores pen noise),
+  `$precio, CANT: n, TOTAL: $x` layouts (DIZORY-like), `Cant. Precio Desc. SubTot` order tickets
+  (Pedigree-like), and `Cant Descripcion Tot` distributor tickets (LEGIL-like, unit cost =
+  line total / qty). It handles dd/mm/yyyy and Spanish long dates, optional folio/document numbers,
+  normalized MXN default, promo suffix cleanup, `IVA`/`IEPS`/discount extraction, tax-included
+  detection from line sum vs subtotal/total, effective tax rate fallback, and rounding/OCR
+  corrections (e.g. printed total misread as 017.50). Ticket metadata (`meta.document_type=ticket`,
+  `meta.ticket_layout`, `meta.lines_detected`) drives a 0.05 tolerance in the review totals warning.
+  `ProductMatcher::matchSupplier` matches by RFC first and then by normalized supplier name
+  (tickets have no RFC); unmatched suppliers remain manual. QR photos are decoded by `QrCodeDecoder` (`zbarimg`) and parsed by `QrInvoicePayloadParser`;
   their `qr_payload` is stored on the next upload and fills supplier RFC/document number/currency/
   total when the extractor misses them. Confirming creates the purchase through `PurchaseManager`
   and optionally calls the same receive path; never mutate stock in the importer. A confirmed
   document cannot be confirmed twice.
-- Supplier documents are exposed at `/app/supplier-documents` with pages under
-  `resources/js/pages/tenant/supplier-documents`; uploads accept XML CFDI, PDF or JPG/PNG/WebP
-  (10 MB max) plus optional QR photo. The review page can create a tenant product from a line via
+- Supplier documents/tickets are exposed at `/app/supplier-documents` with pages under
+  `resources/js/pages/tenant/supplier-documents`; UI labels speak of tickets/facturas (foto/PDF/
+  XML CFDI, max 10 MB) and the optional QR card is collapsed in `<details>`. The review page can
+  create a tenant product from a line via
   `SupplierDocumentManager::createProductForLine` (validates tenant refs/SKU/barcode, sets the line
   match manual, creates no stock/movements; no `StockManager` call). The original file is
   downloadable by tenant members only; inline preview (`/app/supplier-documents/{id}/preview`) is
@@ -633,12 +655,14 @@ fail with `Vite manifest not found`.
 - Supplier payments (partial/full payments and balance on the purchase detail, positive amount,
   method/date validation, no overpayment, only received purchases, purchasing permission and
   cross-tenant isolation) are covered in `PurchasePaymentTest`.
-- Supplier invoice XML extraction, OCR for image/PDF with text/scanned PDF fallback, QR prefill/
+- Supplier invoice/ticket XML extraction, OCR for image/PDF with text/scanned PDF fallback, QR prefill/
   fallback, Tesseract config toggle, product creation from review, matching/mappings, review
   confirmation (draft and receive), duplicate document handling, failures, preview and tenant
   isolation are covered in `TenantSupplierDocumentTest`; cloud/AI drivers are covered with
-  `Http::fake` in `TenantSupplierDocumentCloudOcrTest`. OCR/QR tests use `FakeOcrProcessRunner` so CI
-  does not need Tesseract/poppler/zbarimg binaries or API keys.
+  `Http::fake` in `TenantSupplierDocumentCloudOcrTest`. Ticket-specific parsing/preprocessor/PSM
+  retry/supplier-by-name/confirm-receive are covered in `SupplierTicketOcrTest` using transcribed
+  text fixtures; real photos stay in ignored `storage/app/private/samples`. OCR/QR tests use
+  `FakeOcrProcessRunner` so CI does not need Tesseract/poppler/zbarimg binaries or API keys.
 - Sync UUID/tombstone/cursor behavior is covered in `SyncMetadataTest`; POS pairing UI/API, bearer
   auth, expiry, revoke/regenerate and tenant isolation are covered in `PosDevicePairingTest`;
   incremental pull, tombstones, resource filtering, pagination/has_more, cursor validation and
@@ -717,9 +741,11 @@ fail with `Vite manifest not found`.
   path that increments stock for a received purchase. Supplier payments go through
   `PurchasePaymentManager` with row locking and remaining-balance validation; never write
   `purchase_payments` ad hoc from controllers or mutate paid totals without payments.
-- Supplier invoice OCR/QR must stay behind `InvoiceExtractor`/`ProcessRunner`; never interpolate user
+- Supplier ticket/invoice OCR/QR must stay behind `InvoiceExtractor`/`ProcessRunner`; never interpolate user
   input into shell commands and do not make tests depend on real Tesseract/poppler/zbarimg binaries
-  or external credentials. Cloud/AI drivers stay disabled by default unless env toggles and keys are
+  or external credentials. Ticket photos are private tenant files; preprocessing (crop, blue-ink
+  removal, grayscale/upscale) runs in `ImagePreprocessor` and must fall back safely on invalid
+  images. Cloud/AI drivers stay disabled by default unless env toggles and keys are
   set; QR never downloads arbitrary URLs. Creating a product from a review line must not create stock
   or movements.
 - Support chat mutations must go through `SupportManager`: tenant/platform messages, attachments,

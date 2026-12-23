@@ -82,7 +82,7 @@ const breadcrumbs: BreadcrumbItem[] = [
 ];
 
 const featureLabels: Record<string, string> = {
-    supplier_documents: 'Facturas de proveedor',
+    supplier_documents: 'Tickets de proveedor',
     advanced_reports: 'Reportes avanzados y exportaciones',
     scheduled_reports: 'Reportes programados',
     support_chat: 'Chat de soporte',

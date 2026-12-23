@@ -4,6 +4,7 @@ namespace App\Services\Purchasing\Extraction;
 
 use App\Enums\SupplierDocumentSource;
 use App\Models\SupplierDocument;
+use App\Services\Purchasing\Extraction\Ocr\ImagePreprocessor;
 use App\Services\Purchasing\Extraction\Ocr\ProcessResult;
 use App\Services\Purchasing\Extraction\Ocr\ProcessRunner;
 use Illuminate\Support\Facades\File;
@@ -19,6 +20,7 @@ class TesseractOcrExtractor implements InvoiceExtractor
     public function __construct(
         private readonly ProcessRunner $runner,
         private readonly OcrInvoiceTextParser $parser,
+        private readonly ImagePreprocessor $preprocessor,
     ) {}
 
     public function name(): string
@@ -53,6 +55,10 @@ class TesseractOcrExtractor implements InvoiceExtractor
 
             if (file_put_contents($sourcePath, $contents) === false) {
                 throw new RuntimeException('No se pudo preparar el archivo para el OCR.');
+            }
+
+            if (! $isPdf) {
+                $this->preprocess($sourcePath);
             }
 
             $text = $isPdf
@@ -121,10 +127,11 @@ class TesseractOcrExtractor implements InvoiceExtractor
         $texts = [];
 
         foreach ($pages as $page) {
+            $this->preprocess($page);
             $pageResult = $this->runTesseract($page, $config, $timeout);
 
             if ($pageResult->successful && trim($pageResult->output) !== '') {
-                $texts[] = trim($pageResult->output);
+                $texts[] = trim($this->retryForCodeRowTickets($page, $config, $timeout, $pageResult->output));
             }
         }
 
@@ -140,7 +147,8 @@ class TesseractOcrExtractor implements InvoiceExtractor
     private function extractImageText(string $imagePath): string
     {
         $config = (array) config('purchasing.ocr', []);
-        $result = $this->runTesseract($imagePath, $config, $this->timeout($config));
+        $timeout = $this->timeout($config);
+        $result = $this->runTesseract($imagePath, $config, $timeout);
 
         if (! $result->successful) {
             throw new RuntimeException(
@@ -148,17 +156,62 @@ class TesseractOcrExtractor implements InvoiceExtractor
             );
         }
 
-        return $result->output;
+        return $this->retryForCodeRowTickets($imagePath, $config, $timeout, $result->output);
+    }
+
+    /**
+     * Algunos tickets con columnas (NO. CLAVE CANT PRECIO IMPORTE) se leen mejor con
+     * segmentación por columnas (--psm 4). Si ese modo detecta más filas de productos,
+     * se usa para las líneas y se conserva el texto original para los totales.
+     */
+    private function retryForCodeRowTickets(string $imagePath, array $config, int $timeout, string $primaryText): string
+    {
+        if (! $this->looksLikeCodeRowTicket($primaryText)) {
+            return $primaryText;
+        }
+
+        $retry = $this->runTesseract($imagePath, $config, $timeout, 4);
+
+        if (! $retry->successful || trim($retry->output) === '') {
+            return $primaryText;
+        }
+
+        if ($this->countCodeRows($retry->output) <= $this->countCodeRows($primaryText)) {
+            return $primaryText;
+        }
+
+        return trim($retry->output)."\n\n".$primaryText;
+    }
+
+    private function looksLikeCodeRowTicket(string $text): bool
+    {
+        $ascii = strtoupper(Str::ascii($text));
+
+        return str_contains($ascii, 'CLAVE')
+            && str_contains($ascii, 'PRECIO')
+            && (str_contains($ascii, 'IMPORTE') || str_contains($ascii, 'CANT'));
+    }
+
+    private function countCodeRows(string $text): int
+    {
+        return (int) preg_match_all('/(?:^|\s)(0\d{4,9})\b[^\n]*\d+[.,]\d{2}/u', $text);
+    }
+
+    private function preprocess(string $imagePath): void
+    {
+        if ((bool) config('purchasing.ocr.preprocess', true)) {
+            $this->preprocessor->prepare($imagePath);
+        }
     }
 
     /**
      * @param  array<string, mixed>  $config
      */
-    private function runTesseract(string $inputPath, array $config, int $timeout): ProcessResult
+    private function runTesseract(string $inputPath, array $config, int $timeout, ?int $psmOverride = null): ProcessResult
     {
         $binaries = (array) ($config['binaries'] ?? []);
         $languages = trim((string) ($config['languages'] ?? 'spa+eng')) ?: 'spa+eng';
-        $psm = (int) ($config['psm'] ?? 6);
+        $psm = $psmOverride ?? (int) ($config['psm'] ?? 6);
         $arguments = [$inputPath, 'stdout', '-l', $languages];
 
         if ($psm > 0) {

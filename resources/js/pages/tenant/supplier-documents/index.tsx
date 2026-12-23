@@ -41,7 +41,7 @@ const breadcrumbs: BreadcrumbItem[] = [
         href: '/app/purchases',
     },
     {
-        title: 'Facturas importadas',
+        title: 'Tickets y facturas importadas',
         href: '/app/supplier-documents',
     },
 ];
@@ -80,11 +80,11 @@ export default function SupplierDocumentsIndex({ documents }: SupplierDocumentsI
 
     return (
         <TenantLayout breadcrumbs={breadcrumbs}>
-            <Head title="Facturas importadas" />
+            <Head title="Tickets y facturas importadas" />
             <div className="flex flex-1 flex-col gap-4 p-4">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                     <div>
-                        <h1 className="text-2xl font-semibold tracking-tight">Facturas importadas</h1>
+                        <h1 className="text-2xl font-semibold tracking-tight">Tickets y facturas importadas</h1>
                         <p className="text-muted-foreground text-sm">
                             Documentos de proveedor leídos y convertidos en compras.
                         </p>
@@ -92,7 +92,7 @@ export default function SupplierDocumentsIndex({ documents }: SupplierDocumentsI
                     <Button asChild>
                         <Link href={route('tenant.supplier-documents.create')}>
                             <Upload className="size-4" />
-                            Importar factura
+                            Importar ticket
                         </Link>
                     </Button>
                 </div>
@@ -155,7 +155,7 @@ export default function SupplierDocumentsIndex({ documents }: SupplierDocumentsI
 
                         {documents.data.length === 0 && (
                             <div className="text-muted-foreground rounded-lg border border-dashed p-8 text-center text-sm">
-                                Todavía no has importado facturas de proveedor.
+                                Todavía no has importado tickets o facturas de proveedor.
                             </div>
                         )}
                     </CardContent>

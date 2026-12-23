@@ -77,7 +77,7 @@ test.describe('workspace como dueño', () => {
             'Movimientos',
             'Proveedores',
             'Compras',
-            'Facturas',
+            'Tickets',
             'Terminales POS',
         ]) {
             await expect(sidebar(page).getByRole('link', { name: linkName, exact: true })).toBeVisible();
@@ -132,7 +132,7 @@ test.describe('workspace como cajero', () => {
             'Movimientos',
             'Proveedores',
             'Compras',
-            'Facturas',
+            'Tickets',
             'Terminales POS',
         ]) {
             await expect(nav.getByRole('link', { name: linkName, exact: true })).toHaveCount(0);
@@ -182,7 +182,7 @@ test.describe('workspace como almacén', () => {
             'Movimientos',
             'Proveedores',
             'Compras',
-            'Facturas',
+            'Tickets',
         ]) {
             await expect(nav.getByRole('link', { name: linkName, exact: true })).toBeVisible();
         }

@@ -9,8 +9,16 @@ class OcrInvoiceTextParser
 {
     private const RFC_PATTERN = '/\b([A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3})\b/iu';
 
+    public function __construct(private readonly SupplierTicketTextParser $ticketParser) {}
+
     public function parse(string $text, string $extractor = 'tesseract'): ExtractedInvoice
     {
+        $ticket = $this->ticketParser->parse($text, $extractor);
+
+        if ($ticket !== null) {
+            return $ticket;
+        }
+
         $normalized = str_replace(["\r\n", "\r", "\f"], "\n", $text);
         $lines = [];
 

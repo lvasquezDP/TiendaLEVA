@@ -81,7 +81,7 @@ class SupplierDocumentController extends TenantController
         ProcessSupplierDocument::dispatch($document->id);
 
         return to_route('tenant.supplier-documents.show', $document)
-            ->with('success', 'Factura subida. Revisa las líneas antes de confirmar.');
+            ->with('success', 'Documento subido. Revisa las líneas antes de confirmar.');
     }
 
     public function decodeQr(
@@ -172,6 +172,8 @@ class SupplierDocumentController extends TenantController
                     'uuid' => $extracted['meta']['uuid'] ?? null,
                     'version' => $extracted['meta']['version'] ?? null,
                     'extractor' => $extracted['meta']['extractor'] ?? ($supplierDocument->source === SupplierDocumentSource::Xml ? 'cfdi' : null),
+                    'document_type' => $extracted['meta']['document_type'] ?? null,
+                    'ticket_layout' => $extracted['meta']['ticket_layout'] ?? null,
                 ],
                 'lines' => $supplierDocument->lines->map(fn (SupplierDocumentLine $line): array => [
                     'id' => $line->id,
@@ -250,8 +252,8 @@ class SupplierDocumentController extends TenantController
             ->with(
                 'success',
                 $receive
-                    ? 'Factura confirmada. La compra fue recibida y el stock se actualizó.'
-                    : 'Factura importada como compra en borrador.',
+                    ? 'Documento confirmado. La compra fue recibida y el stock se actualizó.'
+                    : 'Documento importado como compra en borrador.',
             );
     }
 

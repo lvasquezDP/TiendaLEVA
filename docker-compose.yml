@@ -18,6 +18,8 @@ x-app-base: &app-base
     networks:
         - default
         - global_dev_network
+    volumes:
+        - ./storage:/var/www/html/storage
 
 services:
     app:

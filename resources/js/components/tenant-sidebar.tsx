@@ -188,7 +188,7 @@ export function TenantSidebar() {
                 permission: 'purchasing.view',
             },
             {
-                title: 'Facturas',
+                title: 'Tickets',
                 url: '/app/supplier-documents',
                 icon: FileText,
                 permission: 'purchasing.view',

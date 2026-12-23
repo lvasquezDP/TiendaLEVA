@@ -128,7 +128,7 @@ export default function PurchasesIndex({ purchases, suppliers, statuses, filters
                             <Button asChild variant="outline">
                                 <Link href={route('tenant.supplier-documents.create')}>
                                     <Upload className="size-4" />
-                                    Importar factura
+                                    Importar ticket
                                 </Link>
                             </Button>
                         )}

@@ -34,11 +34,13 @@ soporte en tiempo real con IA de primera línea y escalamiento humano hechos.**
 - Inventario: ajustes manuales, transferencias, stock bajo y movimientos.
 - Proveedores y compras: borradores editables, deduplicación por documento, recepción con entrada de
   stock y totales con impuestos.
-- Lectura de facturas de proveedor (México): subida de XML CFDI 4.0/3.3 o de PDF/fotos con OCR
-  local (Tesseract + poppler), lectura de QR desde foto para prellenar la cabecera, extracción de
-  proveedor y líneas, coincidencia con productos, creación de productos desde la revisión, vista
-  previa del original, revisión humana y confirmación como borrador o como compra recibida. Los
-  drivers de OCR en la nube/IA están disponibles pero deshabilitados por defecto.
+- Lectura de tickets y facturas de proveedor (México): subida de fotos/PDF de tickets de proveedor
+  (preventas, notas, órdenes de venta) o de XML CFDI 4.0/3.3 con OCR local (Tesseract + poppler);
+  normalización de imagen (recorte de papel, eliminación de tinta azul, escala de grises), parser
+  multiformato para tickets no fiscales, lectura opcional de QR desde foto para prellenar la
+  cabecera, coincidencia de proveedor por RFC o nombre y de productos, creación de productos desde
+  la revisión, vista previa del original, revisión humana y confirmación como borrador o como compra
+  recibida. Los drivers de OCR en la nube/IA están disponibles pero deshabilitados por defecto.
 - Base de sincronización Fase 2A: UUIDs y tombstones para entidades de catálogo/inventario,
   contrato documentado en `docs/sync-contract.md` y emparejamiento/autenticación de terminales POS
   con Bearer token desde `/app/pos-devices` (`POST /api/pos/pair`, `GET /api/pos/me`).
@@ -188,8 +190,11 @@ npm ci
 npm run dev
 ```
 
-`docker-compose.override.yml` monta el código del host dentro de `app` (PHP, rutas, migraciones,
-vistas, tests y `.vite/`). `vendor`, `public/build` y los assets de Filament vienen de la imagen.
+`docker-compose.override.yml` monta el código del host dentro de `app`, `queue`, `reverb` y
+`scheduler` (PHP, rutas, migraciones, vistas, `lang/`, tests y `.vite/`). `docker-compose.yml` monta
+`./storage` en todos los servicios de la app para compartir archivos subidos y temporales entre web
+y worker; la imagen incluye Tesseract, poppler y zbarimg. `vendor`, `public/build` y los assets de
+Filament vienen de la imagen.
 Vite escribe `.vite/hot` y Laravel lo lee con `Vite::useHotFile()`, así que el navegador usa el
 servidor Vite del host con HMR.
 
@@ -430,7 +435,7 @@ subdominio de cada tienda, bajo el prefijo `/app`:
   reembolso y auditoría.
 - `/app/cash-sessions`: sesiones de caja con filtros, detalle, arqueo y ventas vinculadas.
 - `/app/team`: miembros, roles, permisos y PIN POS de la tienda (solo dueños/administradores).
-- `/app/supplier-documents`: importación y revisión de facturas de proveedor.
+- `/app/supplier-documents`: importación y revisión de tickets y facturas de proveedor.
 - `/app/pos-devices`: alta, emparejamiento, regeneración de código y revocación de terminales POS.
 - Las rutas usan `auth`, `tenant.required` y `tenant.member`. Un usuario debe pertenecer a la
   tienda; los administradores de plataforma también pueden entrar para soporte.
@@ -727,43 +732,57 @@ La base técnica para el POS offline quedó documentada en
   el producto cambie o se elimine.
 - Los movimientos de compra guardan referencia polimórfica a la compra (`reference_type` /
   `reference_id`).
-- **Lectura de facturas (Tandas 1A, 1B y 1C)**: `/app/purchases` tiene el botón **Importar factura**
+- **Lectura de tickets y facturas (Tandas 1A, 1B y 1C)**: `/app/purchases` tiene el botón **Importar ticket**
   y `/app/supplier-documents` lista los documentos procesados.
-  - Se aceptan **XML CFDI 4.0/3.3**, **PDF**, fotos **JPG, PNG o WebP** y una foto opcional del
+  - Se aceptan **fotos JPG, PNG o WebP**, **PDF**, **XML CFDI 4.0/3.3** y una foto opcional del
     **QR** (máximo 10 MB). La subida se guarda en disco privado (`storage/app/private`) y un job en
     cola la procesa fijando y restaurando el `TenantContext`.
-  - `CfdiXmlExtractor` obtiene emisor/RFC, folio o UUID, fecha, moneda, conceptos, impuestos
-    trasladados por línea y totales desde el XML.
-  - `TesseractOcrExtractor` lee PDF/fotos con herramientas locales (Tesseract + poppler): usa
-    `pdftotext` si el PDF trae texto y, si es escaneado, convierte las páginas con `pdftoppm` y las
-    pasa por Tesseract (`spa+eng`, `--psm 6`, DPI y timeout configurables en `config/purchasing.php`);
-    las imágenes van directo a Tesseract. `OcrInvoiceTextParser` extrae de forma heurística RFC,
-    proveedor, folio, fecha, moneda, líneas (cantidad, descripción/código, costo), impuesto y
-    totales. El texto OCR crudo se conserva en `supplier_documents.raw_text` y la revisión muestra
-    el archivo original en vista previa (ruta autenticada por tenant). Si no se detectan líneas, la
-    factura queda en error con un mensaje para intentar una imagen más nítida.
-  - **QR desde cámara/foto**: en la pantalla de subida se puede adjuntar una foto del QR; el servidor
-    la decodifica con `zbarimg` (poppler/Tesseract no intervienen) y `QrInvoicePayloadParser` lee la
-    URL SAT (UUID, RFC emisor/receptor, total y moneda). La pantalla muestra los datos detectados y
-    los asocia a la próxima factura (`supplier_documents.qr_payload`); si el OCR o XML no detectan
-    RFC, folio, moneda o total, se completan con el QR. El QR mexicano estándar no incluye
-    conceptos, por lo que las líneas siguen requiriendo XML, PDF o foto.
-  - `ProductMatcher` relaciona el proveedor por RFC y cada línea por mapping proveedor → código de
-    barras → SKU → nombre aproximado. La pantalla de revisión permite corregir proveedor, almacén,
-    documento, fecha, cantidades, costos, impuesto y producto, ignorar líneas o **crear un producto
-    nuevo** por línea desde un diálogo; el producto nace sin stock inicial y se vincula como match
-    manual. También se muestra un aviso si los totales calculados no coinciden con la factura.
+  - El caso principal son **tickets no fiscales de proveedor** (preventas, notas de remisión,
+    órdenes de venta sin RFC/QR), por ejemplo los formatos de LALA, DIZORY, Pedigree o
+    distribuidores de tabaco. Se suben como foto o PDF y se revisan antes de crear la compra.
+  - `TesseractOcrExtractor` lee fotos/PDF con herramientas locales (Tesseract + poppler):
+    `pdftotext` si el PDF trae texto y, si es escaneado, `pdftoppm` + Tesseract por página
+    (`spa+eng`, `--psm 6`, DPI y timeout configurables en `config/purchasing.php`). Antes de
+    Tesseract, `ImagePreprocessor` recorta el papel sobre fondos oscuros, elimina tinta azul de
+    bolígrafo (y su contorno), convierte a escala de grises y escala la imagen
+    (`PURCHASING_OCR_PREPROCESS=true` por defecto). Si un ticket viene en formato
+    `NO. CLAVE CANT PRECIO IMPORTE` y el pase normal pierde precios, se reintenta con `--psm 4` y
+    se combinan texto de líneas y totales.
+  - `SupplierTicketTextParser` reconoce varios formatos de ticket y extrae proveedor (cuando se
+    identifica), fecha (`dd/mm/yyyy` o fecha larga en español), folio opcional (ignora `#` y `0`),
+    líneas con código/cantidad/precio/importe, subtotal, IVA/IEPS, descuento y total. Calcula costo
+    unitario cuando solo viene el total por línea, infiere cantidades si el OCR las pierde
+    (validando `cantidad × precio ≈ importe`), detecta si el precio incluye impuesto comparando la
+    suma de líneas contra subtotal/total, tolera redondeo (±$0.05) y corrige totales mal leídos
+    como `017.50` en lugar de `617.50`. Ejemplos soportados: descripción + fila
+    `fila clave cant precio importe`; `$precio, CANT: n, TOTAL: $x`; orden de venta con código y
+    fila `cant precio desc subtotal`; distribuidor con columnas `Cant Descripcion Tot`.
+  - `CfdiXmlExtractor` sigue disponible para XML y obtiene emisor/RFC, folio o UUID, fecha, moneda,
+    conceptos, impuestos trasladados por línea y totales.
+  - `OcrInvoiceTextParser` conserva el flujo genérico anterior para facturas/tickets con RFC y
+    `ProductMatcher` relaciona el proveedor por RFC o, si no hay RFC (tickets), por nombre
+    normalizado; cada línea se asocia por mapping proveedor → código de barras → SKU → nombre
+    aproximado. La revisión permite corregir proveedor, almacén, documento, fecha, cantidades,
+    costos, impuesto y producto, ignorar líneas o **crear un producto nuevo** por línea desde un
+    diálogo; el producto nace sin stock inicial y se vincula como match manual. Se muestra un aviso
+    si los totales calculados no coinciden con los del documento (tolerancia $0.05 en tickets,
+    $0.01 en XML).
   - Al confirmar se crea la compra con `PurchaseManager` (respetando la tasa de impuesto de cada
-    línea de la factura) y se guarda el mapping proveedor ↔ producto para futuras facturas. Se puede
-    elegir **Guardar borrador** o **Confirmar y recibir**; esta última usa la misma recepción a stock
-    de `PurchaseManager`/`StockManager`. El documento confirmado queda enlazado a la compra y no se
+    línea) y se guarda el mapping proveedor ↔ producto para futuras facturas. Se puede elegir
+    **Guardar borrador** o **Confirmar y recibir**; esta última usa la misma recepción a stock de
+    `PurchaseManager`/`StockManager`. El documento confirmado queda enlazado a la compra y no se
     puede confirmar dos veces.
+  - **QR desde cámara/foto (opcional, para CFDI)**: en la pantalla de subida, dentro de un bloque
+    colapsable, se puede adjuntar una foto del QR; el servidor la decodifica con `zbarimg` y
+    `QrInvoicePayloadParser` lee la URL SAT (UUID, RFC emisor/receptor, total y moneda). El QR
+    mexicano estándar no incluye conceptos, por lo que las líneas siguen requiriendo XML, PDF o
+    foto del ticket.
   - Los extractores implementan `InvoiceExtractor` y se habilitan en `config/purchasing.php`:
     `CfdiXmlExtractor` y `TesseractOcrExtractor` están activos por defecto; `CloudOcrExtractor`
     (Google Cloud Vision) y `AiVisionExtractor` (Chat Completions compatible con OpenAI, imagen o
     PDF) están implementados pero **deshabilitados por defecto** hasta definir credenciales. La
-    integración local se controla en `.env` con `PURCHASING_TESSERACT_ENABLED` y
-    `PURCHASING_QR_ENABLED`.
+    integración local se controla en `.env` con `PURCHASING_TESSERACT_ENABLED`,
+    `PURCHASING_OCR_PREPROCESS` y `PURCHASING_QR_ENABLED`.
 
 ## Estructura relevante
 
@@ -789,8 +808,8 @@ app/
   Services/Sales/           CreditNoteManager
   Services/Support/         SupportManager, SupportAiResponder
   Services/Purchasing/      PurchaseManager, PurchasePaymentManager, SupplierDocumentManager, ProductMatcher
-  Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser
-  Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult
+  Services/Purchasing/Extraction/ InvoiceExtractor, InvoiceExtractorManager, ExtractedInvoice, ExtractedInvoiceLine, CfdiXmlExtractor, TesseractOcrExtractor, CloudOcrExtractor, AiVisionExtractor, OcrInvoiceTextParser, SupplierTicketTextParser
+  Services/Purchasing/Extraction/Ocr/ ProcessRunner, SymfonyProcessRunner, ProcessResult, ImagePreprocessor
   Services/Purchasing/Extraction/Qr/ QrCodeDecoder, QrInvoicePayloadParser, QrInvoiceData
   Services/Tenancy/         TenantProvisioner, TeamManager
   Tenancy/                  TenantContext, TenantAccess, PosDeviceContext
@@ -924,7 +943,7 @@ se ejecuta en CI.
 |---|---|
 | 0 | Fundaciones, auth, multi-tenancy, panel, Reverb, CI |
 | 1 | Registro/onboarding y facturación automática (hecho: usuario + tienda + trial + dueño + paquetes con límites/funciones y precios IVA incluido + Stripe/MercadoPago/webhooks + gracia de 5 días + portal/cancelación + correos + configuración inicial); pendiente facturación fiscal CFDI/PAC y credenciales reales de producción |
-| 2 | En curso: workspace, sucursales/almacenes, catálogo (con importación CSV), inventario, compras (edición en borrador y deduplicación), lectura de facturas de proveedor (XML CFDI, OCR local Tesseract, QR y creación de producto en revisión, Tandas 1A-1C) y sincronización POS 2A-2C; faltan catálogo maestro/variantes, validación real de facturas con credenciales y cierre de pendientes de Fases 3/4 |
+| 2 | En curso: workspace, sucursales/almacenes, catálogo (con importación CSV), inventario, compras (edición en borrador y deduplicación), lectura de tickets y facturas de proveedor (fotos/PDF de tickets no fiscales con OCR Tesseract y parser multiformato, XML CFDI, QR opcional y creación de producto en revisión, Tandas 1A-1C) y sincronización POS 2A-2C; faltan catálogo maestro/variantes, credenciales de OCR nube/IA (opcional) y cierre de pendientes de Fases 3/4 |
 | 3 | POS online: carrito, pagos, tickets y ventas en espera hechos en `/pos`; faltan caja, devoluciones, descuentos con permiso, propina, roles/cajero y pruebas E2E en CI |
 | 4 | POS offline: PWA, IndexedDB, outbox/colas sin red, reintentos, storage persistente, actualización controlada, pantalla completa y prueba Playwright de red intermitente hechos; faltan hardware real, impresión silenciosa y bloqueo kiosco del sistema operativo |
 | 5 | Reportes básicos/avanzados (ventas, utilidad, productos, cajeros, cajas, inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, CSV/Excel), reportes programados por correo, chat/soporte en tiempo real con IA, configuración inicial y permisos hechos; faltan configuración avanzada, dashboard de plataforma e impersonation |
@@ -941,28 +960,35 @@ propio service worker (scope `/pos/`). Así puede arrancar sin red y operar con 
 - Numeración de tickets por rangos reservados a cada terminal.
 - El servidor recalcula los totales al sincronizar y marca diferencias para revisión.
 
-## Recepción de facturas de proveedor
+## Recepción de tickets y facturas de proveedor
 
-Objetivo: leer el ticket/factura del proveedor y cargar cantidades al inventario, siempre con
-revisión humana.
+Objetivo: leer el ticket/factura del proveedor (aunque no sea comprobante fiscal) y cargar
+cantidades al inventario, siempre con revisión humana.
 
 Flujo implementado (Tandas 1A, 1B y 1C, México):
 
-1. **Entrada**: subida de XML CFDI 4.0/3.3, PDF o foto (JPG, PNG, WebP) desde
+1. **Entrada**: subida de foto (JPG, PNG, WebP), PDF o XML CFDI 4.0/3.3 desde
    `/app/supplier-documents/create` (el archivo queda en disco privado y el procesamiento corre en
-   cola). Opcionalmente se puede adjuntar una foto del QR del ticket (cámara o galería): el servidor
-   la decodifica con `zbarimg`, `QrInvoicePayloadParser` extrae UUID, RFC emisor/receptor, total y
-   moneda de la URL SAT, muestra los datos detectados y asocia el `qr_payload` a la próxima factura
-   para completar cabecera si el extractor no la detecta.
+   cola). El caso principal son tickets no fiscales de proveedor (preventas, notas de remisión,
+   órdenes de venta); opcionalmente, dentro de un bloque colapsable, se puede adjuntar una foto del
+   QR de un CFDI: el servidor la decodifica con `zbarimg`, `QrInvoicePayloadParser` extrae UUID, RFC
+   emisor/receptor, total y moneda de la URL SAT y asocia el `qr_payload` a la próxima factura.
 2. **Extracción**: `CfdiXmlExtractor` devuelve proveedor (RFC y nombre), folio o UUID, fecha,
-   moneda, líneas (código, descripción, cantidad, costo, tasa de impuesto) y totales. Para PDF/fotos,
-   `TesseractOcrExtractor` usa `pdftotext` si el PDF trae texto; si es escaneado convierte las
-   páginas con `pdftoppm` y las pasa por Tesseract (`spa+eng`, `--psm 6`). `OcrInvoiceTextParser`
-   arma cabecera y líneas aproximadas a partir del texto OCR; el texto crudo se guarda para
-   diagnóstico y si no se detectan líneas la factura queda en error con un mensaje claro. También
+   moneda, líneas (código, descripción, cantidad, costo, tasa de impuesto) y totales. Para fotos/PDF,
+   `ImagePreprocessor` normaliza la imagen (recorta el papel sobre fondos oscuros, elimina tinta
+   azul/bolígrafo y su contorno, escala de grises y reescala) y `TesseractOcrExtractor` usa
+   `pdftotext` si el PDF trae texto o `pdftoppm` + Tesseract si es escaneado/foto (`spa+eng`). Los
+   tickets con columnas `NO. CLAVE CANT PRECIO IMPORTE` se reintentan con `--psm 4` si ese pase
+   detecta más filas con precio. `SupplierTicketTextParser` interpreta formatos de ticket no fiscal
+   (descripción + fila código/cantidad/precio/importe, `$precio, CANT: n, TOTAL: $x`, órdenes con
+   `Cant. Precio Desc. SubTot`, distribuidores `Cant Descripcion Tot`), fechas `dd/mm/yyyy` y largas
+   en español, IVA/IEPS incluidos o agregados, descuentos, redondeo y cantidades perdidas. El flujo
+   genérico `OcrInvoiceTextParser` queda para documentos con RFC/folio. El texto crudo se guarda en
+   `raw_text`; si no se detectan líneas el documento queda en error con un mensaje claro. También
    pueden habilitarse `CloudOcrExtractor` (Google Cloud Vision) o `AiVisionExtractor` (Chat
    Completions compatible con OpenAI); ambos están deshabilitados por defecto.
-3. **Coincidencia**: proveedor por RFC; líneas por mapping proveedor (código del proveedor →
+3. **Coincidencia**: proveedor por RFC o, en tickets sin RFC, por nombre normalizado (si no hay
+   coincidencia se elige manualmente); líneas por mapping proveedor (código del proveedor →
    producto), código de barras, SKU y nombre aproximado, con nivel de coincidencia visible.
 4. **Revisión humana**: `/app/supplier-documents/{id}` permite corregir proveedor, almacén,
    documento, fecha, cantidades, costos, impuestos y productos, ignorar líneas o crear un producto
@@ -988,7 +1014,8 @@ Requisitos y configuración del OCR/QR local:
   la lectura local con Tesseract. Si tu sistema no tiene Tesseract/poppler instalados, ponlo en
   `false`: la app rechazará PDF/fotos con un mensaje claro y solo aceptará XML CFDI (la pantalla de
   subida también oculta PDF/fotos). `PURCHASING_QR_ENABLED=true|false` hace lo equivalente para la
-  lectura local de QR con `zbarimg`.
+  lectura local de QR con `zbarimg`. `PURCHASING_OCR_PREPROCESS=true|false` controla la
+  normalización de imagen antes de Tesseract (por defecto activa).
 - El idioma, DPI del PDF, modo de segmentación (`psm`), timeout y rutas de binarios se ajustan en
   `config/purchasing.php` (`ocr`); por defecto `spa+eng`, 200 DPI, `--psm 6` y 120 s. `.env.example`
   documenta las variables opcionales.
@@ -999,17 +1026,22 @@ Requisitos y configuración del OCR/QR local:
   validarse con el proveedor real.
 - Los tests no necesitan Tesseract, poppler, zbarimg ni credenciales externas:
   `TesseractOcrExtractor` y `QrCodeDecoder` reciben `ProcessRunner` y la suite inyecta
-  `FakeOcrProcessRunner`; los drivers nube/IA se prueban con `Http::fake`.
+  `FakeOcrProcessRunner`; los drivers nube/IA se prueban con `Http::fake`. Los formatos de ticket,
+  el preprocesador de imagen, el reintento `--psm 4`, la coincidencia por nombre y la
+  confirmación/recepción se cubren en `SupplierTicketOcrTest` con textos transcritos; las fotos
+  reales de prueba quedan en `storage/app/private/samples` (ignorado por git).
 
 Pendientes y limitaciones:
 
-- Validar el parser OCR/QR con documentos reales de proveedores mexicanos y ajustar las
-  heurísticas si hace falta.
+- Otros formatos de ticket de proveedores distintos a los soportados pueden requerir ajustar
+  `SupplierTicketTextParser`; la pantalla de revisión siempre permite corregir las líneas.
 - El QR estándar mexicano solo identifica el CFDI (UUID, RFC, total): no trae conceptos. No se
   descarga automáticamente un XML desde la URL del QR para evitar SSRF; las líneas requieren subir
   el XML, PDF o foto del ticket.
 - Los drivers `CloudOcrExtractor` / `AiVisionExtractor` están implementados pero deshabilitados por
   defecto hasta definir proveedor, credenciales y modelo compatibles.
+- Para OCR real se usa la imagen Docker (incluye Tesseract+poppler); en un host sin esos binarios
+  solo funciona el XML CFDI.
 
 ## Datos de productos
 

@@ -15,17 +15,48 @@ class ProductMatcher
         return Str::upper(trim((string) $value));
     }
 
-    public function matchSupplier(Tenant $tenant, ?string $rfc): ?Supplier
+    public function matchSupplier(Tenant $tenant, ?string $rfc, ?string $name = null): ?Supplier
     {
+        $suppliers = $tenant->suppliers()->get();
         $normalized = $this->normalizeCode($rfc);
 
-        if ($normalized === '') {
+        if ($normalized !== '') {
+            $byRfc = $suppliers->first(fn (Supplier $supplier): bool => $this->normalizeCode($supplier->document) === $normalized);
+
+            if ($byRfc !== null) {
+                return $byRfc;
+            }
+        }
+
+        $normalizedName = $this->normalizeText($name);
+
+        if ($normalizedName === '' || $normalizedName === 'proveedor no identificado') {
             return null;
         }
 
-        return $tenant->suppliers()
-            ->get()
-            ->first(fn (Supplier $supplier): bool => $this->normalizeCode($supplier->document) === $normalized);
+        $best = null;
+        $bestScore = 0.0;
+
+        foreach ($suppliers as $supplier) {
+            $supplierName = $this->normalizeText($supplier->name);
+
+            if ($supplierName === '') {
+                continue;
+            }
+
+            if ($supplierName === $normalizedName || str_contains($normalizedName, $supplierName) || str_contains($supplierName, $normalizedName)) {
+                return $supplier;
+            }
+
+            similar_text($normalizedName, $supplierName, $percent);
+
+            if ($percent > $bestScore) {
+                $bestScore = $percent;
+                $best = $supplier;
+            }
+        }
+
+        return $bestScore >= 78.0 ? $best : null;
     }
 
     /**

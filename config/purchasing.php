@@ -44,6 +44,7 @@ return [
 
     'ocr' => [
         'languages' => env('PURCHASING_OCR_LANGUAGES', 'spa+eng'),
+        'preprocess' => (bool) env('PURCHASING_OCR_PREPROCESS', true),
         'pdf_dpi' => (int) env('PURCHASING_OCR_PDF_DPI', 200),
         'psm' => (int) env('PURCHASING_OCR_PSM', 6),
         'timeout' => (int) env('PURCHASING_OCR_TIMEOUT', 120),

@@ -1,7 +1,7 @@
 # PROYECT_CONTEXT.md — TiendaLEVA
 
 > Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
-> Última actualización: **2026-12-22** (cobro automático y paquetes).
+> Última actualización: **2026-12-23** (lectura de tickets de proveedor con Tesseract en Docker).
 >
 > Leyenda:
 > - `[x]` hecho y probado.
@@ -23,8 +23,11 @@ mensual con IVA incluido, límites y funciones, suscripciones con Stripe o Merca
 por `.env`, webhooks idempotentes, portal/cancelación, periodo de gracia de 5 días y activación
 manual desde `/admin`. Fase 2 en curso: catálogo, inventario y compras operativos (incluye edición de
 borradores, deduplicación de documentos, pagos a proveedores con cuentas por pagar reales y lectura de
-facturas de proveedor en México: XML CFDI en Tanda 1A, PDF/fotos con Tesseract local en Tanda 1B y QR
-+ creación de producto en revisión + drivers nube/IA configurables en Tanda 1C). La sincronización 2A,
+tickets/facturas de proveedor en México: XML CFDI en Tanda 1A, fotos/PDF de tickets no fiscales y
+CFDI con Tesseract local en Docker (Tanda 1B), lectura de QR y creación de producto en revisión más
+drivers nube/IA configurables (Tanda 1C). Para tickets no fiscales se agregó preprocesamiento de
+imagen (recorte, limpieza de tinta azul), parser multiformato, coincidencia de proveedor por nombre
+y prueba real con fotos de preventas LALA/LEGIL/DIZORY/Pedigree. La sincronización 2A,
 2B y 2C está hecha: UUIDs y tombstones en entidades sincronizables, contrato en `docs/sync-contract.md`,
 emparejamiento/autenticación de terminales POS (`/app/pos-devices`, `/api/pos/pair`, `/api/pos/me`),
 `GET /api/pos/sync/pull` incremental de catálogo/stock/tombstones con cursor opaco/filtro/paginación,
@@ -42,9 +45,10 @@ de pago en `/app/reports`), los movimientos manuales de efectivo (retiros/depós
 POS con `POST /api/pos/sync/cash-movements`, auditoría y efecto en caja), los reportes avanzados
 (inventario valorizado/rotación estimada, compras/proveedores con pagos y CxP real, y exportación
 CSV/Excel), los reportes programados por correo, el chat/soporte en tiempo real con asistente IA y
-escalamiento humano, y los pagos a proveedores también están hechos; faltan la validación con
-documentos reales/credenciales externas, credenciales reales de cobro y facturación fiscal
-(CFDI/PAC queda para un sistema separado); producción sigue pendiente.
+escalamiento humano, y los pagos a proveedores también están hechos; la lectura de tickets reales de
+proveedores (fotos con Tesseract en Docker) está probada y cubierta por tests; faltan credenciales
+reales de cobro, credenciales de OCR nube/IA (opcional) y facturación fiscal (CFDI/PAC queda para un
+sistema separado); producción sigue pendiente.
 
 ---
 
@@ -317,9 +321,28 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       (cantidad, descripción/código, costo), impuesto y totales; el texto crudo se guarda en
       `supplier_documents.raw_text`. Si no detecta líneas, marca el documento como `failed` con
       mensaje en español para subir una imagen más nítida.
-- [x] Dockerfile con `poppler-utils`, `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-spa` y
-      `zbar-tools`; worker de Docker con `--timeout=180`. Los tests usan `FakeOcrProcessRunner`
-      (no requieren binarios instalados).
+- [x] Tickets de proveedor no fiscales (preventas, notas, órdenes de venta) con fotos reales:
+      `ImagePreprocessor` recorta el papel sobre fondo oscuro, elimina tinta azul/bolígrafo con
+      dilatación de máscara, convierte a escala de grises y reescala (`PURCHASING_OCR_PREPROCESS=true`
+      por defecto; si la imagen es inválida no la toca). `TesseractOcrExtractor` reintenta con
+      `--psm 4` los tickets `NO. CLAVE CANT PRECIO IMPORTE` cuando detecta más filas con precio y
+      combina líneas con los totales del pase normal. `SupplierTicketTextParser` soporta 4 layouts
+      observados (filas con código tipo LALA, `$precio, CANT: n, TOTAL: $x` tipo DIZORY, orden con
+      `Cant. Precio Desc. SubTot` tipo Pedigree y columnas `Cant Descripcion Tot` tipo LEGIL),
+      fechas `dd/mm/yyyy` y largas en español, folios opcionales, descuentos/IVA/IEPS, detección de
+      impuesto incluido, tasas efectivas, costo derivado de total/cantidad, inferencia de cantidad
+      por importe/precio, tolerancia de redondeo y corrección de totales mal leídos; `meta.ticket_layout`
+      y `meta.document_type=ticket` se muestran en revisión. `ProductMatcher::matchSupplier` busca
+      primero por RFC y luego por nombre normalizado (tickets sin RFC); proveedor no identificado se
+      elige manual. La UI usa “tickets/facturas”, oculta el QR en un bloque colapsable y muestra el
+      aviso de totales con tolerancia $0.05 en tickets. Tests en `SupplierTicketOcrTest` con fixtures
+      de texto; fotos reales quedan en `storage/app/private/samples` (ignoradas).
+- [x] Dockerfile con `poppler-utils`, `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-spa`,
+      `zbar-tools` y copia de `lang/`; worker de Docker con `--timeout=180`. `docker-compose.yml`
+      monta `./storage` compartido en todos los servicios y `docker-compose.override.yml` monta
+      código/tests/lang/config en `app`, `queue`, `reverb` y `scheduler` para desarrollo. Los tests
+      usan `FakeOcrProcessRunner` (no requieren binarios instalados); la validación real con fotos se
+      hizo dentro de Docker (Tesseract 5.3 + spa/eng).
 - [x] La integración local se controla desde `.env`: `PURCHASING_TESSERACT_ENABLED=true|false` y
       `PURCHASING_QR_ENABLED=true|false`. Si todos los motores OCR están apagados, la subida de
       PDF/fotos se rechaza con mensaje claro y solo se aceptan XML CFDI; la página de subida oculta
@@ -638,16 +661,22 @@ con IA y escalamiento humano hechos).**
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 245 tests / 4169 assertions en la suite PHP al cierre de esta actualización (incluye
+- [~] Tests: 252 tests / 4291 assertions en la suite PHP al cierre de esta actualización (incluye
+      `SupplierTicketOcrTest` con 4 layouts de ticket, preprocesador de imagen, reintento PSM,
+      coincidencia de proveedor por nombre y confirmación/recepción; además de
       `BillingCheckoutTest`, `BillingWebhookTest` con formas legadas y Stripe API 2026,
       `BillingLifecycleTest`, `PlanLimitsTest`, `PlanManagementTest` con `Http::fake`, y
       `ReportScheduleTest` con el mensaje exacto de secciones personalizadas); Playwright E2E del
       POS es manual (no CI). El spec `report-schedules.spec.ts` se validó manualmente y pasa
       completo (incidencia #5 corregida con `lang/es/validation.php`). Se validaron en vivo:
       cobro de Stripe en modo test (checkout, activación por webhooks, portal y cancelación al
-      final del periodo) y suscripción de MercadoPago con cuentas vendedora/compradora de prueba
+      final del periodo), suscripción de MercadoPago con cuentas vendedora/compradora de prueba
       (preapproval aprobado, activación por webhooks, cancelación al final del periodo, pago
-      rechazado sin activar).
+      rechazado sin activar) y OCR real en Docker con fotos de 4 tickets (LALA, LEGIL, DIZORY,
+      Pedigree) procesadas por el worker `ProcessSupplierDocument` (5 líneas en LALA, totales y
+      fechas correctos). En Docker los tests también corren con `lang/` montado/copiado; el
+      `Dockerfile` ahora copia `lang/` y `docker-compose.override.yml` monta código en los 4
+      servicios más `./storage` compartido.
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
       middleware `tenant.can`, props compartidos y `/app/team` con PIN POS (Tandas 3E/4B).
@@ -838,11 +867,14 @@ con IA y escalamiento humano hechos).**
 - **Variantes:** se dejaron fuera en v1; decidir cuándo agregar talla/color.
 - **Catálogo maestro:** se acordó “productos por tienda + maestro compartido opcional”; falta
   construir el maestro y el importador.
-- **Facturas de proveedor:** México con CFDI 4.0/3.3 XML, Tesseract local, QR/de cabecera y
-  creación de producto en revisión (Tandas 1A, 1B y 1C hechas). Los drivers nube/IA están
-  implementados pero deshabilitados por defecto: falta decidir proveedor/credenciales definitivos y
-  validarlos con documentos reales; la descarga automática de XML desde el QR queda descartada por
-  ahora por seguridad (SSRF).
+- **Tickets y facturas de proveedor:** el caso real son tickets no fiscales (preventas, notas,
+  órdenes de venta) que se suben como foto/PDF y se leen con Tesseract local en Docker. Se
+  validaron 4 formatos reales (LALA, LEGIL, DIZORY, Pedigree) con preprocesamiento de imagen
+  (recorte/tinta azul), parser multiformato, coincidencia de proveedor por nombre y revisión
+  editable; XML CFDI 4.0/3.3 y QR opcional siguen soportados. Los drivers nube/IA están
+  implementados pero deshabilitados por defecto: falta decidir si se contrata un proveedor para
+  fotos muy difíciles; la descarga automática de XML desde el QR queda descartada por seguridad
+  (SSRF). Otros formatos de ticket pueden requerir nuevas reglas en `SupplierTicketTextParser`.
 - **Cobros:** Stripe y MercadoPago implementados y seleccionables globalmente con
   `BILLING_GATEWAY` (no por tienda); default `manual`. Planes mensuales por ahora (anual después),
   precios capturados con **IVA incluido**; el cobro automático solo para dueño (platform admin puede
@@ -894,8 +926,9 @@ con IA y escalamiento humano hechos).**
    definitivos de los paquetes en producción.
 2. Validación en hardware real/impresión silenciosa del POS y endurecimiento de producción
    (backups, monitoreo, 2FA, despliegue y beta).
-3. Validar facturas de proveedor con documentos reales/credenciales externas; configuración avanzada
-   de tienda, dashboard de plataforma con métricas reales e impersonation de soporte con auditoría.
+3. Agregar más formatos de ticket de proveedor si aparecen (usar fotos reales en Docker y ampliar
+   `SupplierTicketTextParser`); configuración avanzada de tienda, dashboard de plataforma con
+   métricas reales e impersonation de soporte con auditoría.
 4. Integrar facturación fiscal CFDI/PAC mediante un sistema separado cuando se decida.
 
 > Al completar una tarea, cambiar `[ ]` por `[x]` en este archivo y añadir una nota breve si hay

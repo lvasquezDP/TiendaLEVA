@@ -59,7 +59,7 @@ function reviewLine(page: Page, code: string) {
 
 async function uploadDocument(page: Page, name: string, contents: string, mimeType = 'application/xml'): Promise<string> {
     await page.goto('/app/supplier-documents/create');
-    await expect(page.getByRole('heading', { name: 'Importar factura de proveedor' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Importar ticket o factura de proveedor' })).toBeVisible();
 
     const submit = page.getByRole('button', { name: 'Subir y procesar' });
     await expect(submit).toBeDisabled();
@@ -73,7 +73,7 @@ async function uploadDocument(page: Page, name: string, contents: string, mimeTy
     await submit.click();
 
     await expect(page).toHaveURL(/\/app\/supplier-documents\/\d+$/);
-    await expect(page.getByText('Factura subida. Revisa las líneas antes de confirmar.')).toBeVisible();
+    await expect(page.getByText('Documento subido. Revisa las líneas antes de confirmar.')).toBeVisible();
 
     const id = page.url().match(/\/app\/supplier-documents\/(\d+)$/)?.[1];
     expect(id).toBeTruthy();
@@ -82,12 +82,12 @@ async function uploadDocument(page: Page, name: string, contents: string, mimeTy
 }
 
 async function waitForReview(page: Page): Promise<void> {
-    await expect(page.getByText('Datos extraídos de la factura')).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByText('Datos extraídos del documento')).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText('En revisión', { exact: true }).first()).toBeVisible();
 }
 
 async function waitForFailed(page: Page): Promise<void> {
-    await expect(page.getByText('No se pudo leer la factura.')).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByText('No se pudo leer el documento.')).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText('Error', { exact: true }).first()).toBeVisible();
 }
 
@@ -112,9 +112,9 @@ test.describe('facturas de proveedor como dueño', () => {
         const documentId = await uploadDocument(page, `factura-${suffix}.xml`, xml);
         await waitForReview(page);
 
-        await expect(page.getByRole('heading', { name: `Factura #${documentId}` })).toBeVisible();
+        await expect(page.getByRole('heading', { name: `Documento #${documentId}` })).toBeVisible();
         await expect(page.getByText(`factura-${suffix}.xml`)).toBeVisible();
-        await expect(page.getByText('Datos extraídos de la factura')).toBeVisible();
+        await expect(page.getByText('Datos extraídos del documento')).toBeVisible();
         await expect(page.getByText(state.documentsSupplierName).first()).toBeVisible();
         await expect(page.getByText(state.documentsSupplierDocument).first()).toBeVisible();
         await expect(page.getByText(docNumber).first()).toBeVisible();
@@ -196,13 +196,13 @@ test.describe('facturas de proveedor como dueño', () => {
         await expect(page.getByText(/Impuestos calculados:/)).toContainText(/80[.,]00/);
         await expect(page.getByText(/Total calculado:/)).toContainText(/580[.,]00/);
         await expect(page.getByText(/Los totales calculados/)).toBeVisible();
-        await expect(page.getByText(/no coinciden con los de la factura/)).toBeVisible();
+        await expect(page.getByText(/no coinciden con los del documento/)).toBeVisible();
 
         await page.locator('#notes').fill(`Notas factura ${suffix}`);
         await page.getByRole('button', { name: 'Guardar borrador' }).click();
 
         await expect(page).toHaveURL(/\/app\/purchases\/\d+$/);
-        await expect(page.getByText('Factura importada como compra en borrador.')).toBeVisible();
+        await expect(page.getByText('Documento importado como compra en borrador.')).toBeVisible();
         await expect(page.getByText('Borrador', { exact: true }).first()).toBeVisible();
         await expect(page.getByText(state.documentsSupplierName).first()).toBeVisible();
         await expect(page.getByText(docNumber).first()).toBeVisible();
@@ -291,7 +291,7 @@ test.describe('facturas de proveedor como dueño', () => {
         await page.getByRole('button', { name: 'Confirmar y recibir' }).click();
 
         await expect(page).toHaveURL(/\/app\/purchases\/\d+$/);
-        await expect(page.getByText('Factura confirmada. La compra fue recibida y el stock se actualizó.')).toBeVisible();
+        await expect(page.getByText('Documento confirmado. La compra fue recibida y el stock se actualizó.')).toBeVisible();
         await expect(page.getByText('Recibida', { exact: true }).first()).toBeVisible();
         await expect(page.getByText(state.documentsSupplierName).first()).toBeVisible();
         await expect(page.getByText(docNumber).first()).toBeVisible();
@@ -310,7 +310,7 @@ test.describe('facturas de proveedor como dueño', () => {
         await expect(stock2.locator('td').nth(2)).toContainText('1 unit');
 
         await page.goto('/app/supplier-documents');
-        await expect(page.getByRole('heading', { name: 'Facturas importadas' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Tickets y facturas importadas' })).toBeVisible();
         const documentRow = page.locator('main table tbody tr').filter({ hasText: docNumber });
         await expect(documentRow).toHaveCount(1);
         await expect(documentRow).toContainText('Confirmada');
@@ -330,14 +330,14 @@ test.describe('facturas de proveedor como dueño', () => {
         expect(fileResponse.status()).toBe(200);
         expect(await fileResponse.text()).toContain(`archivo-roto-${suffix}`);
 
-        await page.getByRole('link', { name: 'Subir otra factura' }).click();
+        await page.getByRole('link', { name: 'Subir otro documento' }).click();
         await expect(page).toHaveURL(/\/app\/supplier-documents\/create$/);
-        await expect(page.getByRole('heading', { name: 'Importar factura de proveedor' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Importar ticket o factura de proveedor' })).toBeVisible();
     });
 
     test('rechaza archivos con formato no soportado y permanece en la carga', async ({ page }) => {
         await page.goto('/app/supplier-documents/create');
-        await expect(page.getByRole('heading', { name: 'Importar factura de proveedor' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Importar ticket o factura de proveedor' })).toBeVisible();
 
         await page.locator('#file').setInputFiles({
             name: 'notas.txt',
@@ -368,7 +368,7 @@ test.describe('facturas de proveedor como dueño', () => {
         await waitForReview(page);
         await page.getByRole('button', { name: 'Guardar borrador' }).click();
         await expect(page).toHaveURL(/\/app\/purchases\/\d+$/);
-        await expect(page.getByText('Factura importada como compra en borrador.')).toBeVisible();
+        await expect(page.getByText('Documento importado como compra en borrador.')).toBeVisible();
 
         await uploadDocument(page, `duplicado-${suffix}.xml`, xml);
         await waitForReview(page);
@@ -390,7 +390,7 @@ test.describe('permisos de facturas de proveedor', () => {
 
         test('no ve facturas en el sidebar y recibe 403 en listado y creación', async ({ page }) => {
             await page.goto('/app');
-            await expect(page.locator('[data-sidebar="sidebar"]').getByRole('link', { name: 'Facturas', exact: true })).toHaveCount(0);
+            await expect(page.locator('[data-sidebar="sidebar"]').getByRole('link', { name: 'Tickets', exact: true })).toHaveCount(0);
 
             const indexResponse = await page.goto('/app/supplier-documents');
             expect(indexResponse?.status()).toBe(403);
@@ -406,11 +406,11 @@ test.describe('permisos de facturas de proveedor', () => {
         test('puede abrir listado y carga de facturas', async ({ page }) => {
             const indexResponse = await page.goto('/app/supplier-documents');
             expect(indexResponse?.status()).toBe(200);
-            await expect(page.getByRole('heading', { name: 'Facturas importadas' })).toBeVisible();
+            await expect(page.getByRole('heading', { name: 'Tickets y facturas importadas' })).toBeVisible();
 
             const createResponse = await page.goto('/app/supplier-documents/create');
             expect(createResponse?.status()).toBe(200);
-            await expect(page.getByRole('heading', { name: 'Importar factura de proveedor' })).toBeVisible();
+            await expect(page.getByRole('heading', { name: 'Importar ticket o factura de proveedor' })).toBeVisible();
             await expect(page.locator('#file')).toBeVisible();
         });
     });
