@@ -73,6 +73,7 @@ class BillingCheckoutTest extends TestCase
             'billing.providers.mercadopago.access_token' => 'mp_test_token',
             'billing.providers.mercadopago.webhook_secret' => 'mp_webhook_secret',
             'billing.providers.mercadopago.sandbox' => false,
+            'billing.providers.mercadopago.back_url' => null,
         ]);
     }
 
@@ -294,6 +295,7 @@ class BillingCheckoutTest extends TestCase
                 && $request->hasHeader('Authorization', 'Bearer mp_test_token')
                 && ($data['external_reference'] ?? null) === (string) $this->tenant->id
                 && ($data['payer_email'] ?? null) === $this->owner->email
+                && ($data['back_url'] ?? null) === route('dashboard', ['billing' => 'success'])
                 && ($data['auto_recurring']['frequency'] ?? null) === 1
                 && ($data['auto_recurring']['frequency_type'] ?? null) === 'months'
                 && (float) ($data['auto_recurring']['transaction_amount'] ?? 0) === 199.0
@@ -329,6 +331,47 @@ class BillingCheckoutTest extends TestCase
             ->post(route('billing.portal', $this->tenant))
             ->assertRedirect()
             ->assertSessionHas('error');
+    }
+
+    public function test_mercadopago_checkout_uses_configured_https_back_url(): void
+    {
+        $this->configureMercadoPago();
+        config(['billing.providers.mercadopago.back_url' => 'https://tienda.example.test/dashboard?billing=success']);
+
+        Http::fake([
+            'https://api.mercadopago.com/preapproval' => Http::response([
+                'id' => 'pre_https',
+                'status' => 'pending',
+                'init_point' => 'https://www.mercadopago.com.mx/subscriptions/checkout?preapproval_id=pre_https',
+            ]),
+        ]);
+
+        $this->actingAs($this->owner)
+            ->post(route('billing.checkout', $this->tenant))
+            ->assertRedirect('https://www.mercadopago.com.mx/subscriptions/checkout?preapproval_id=pre_https');
+
+        Http::assertSent(fn (ClientRequest $request): bool => ($request->data()['back_url'] ?? null) === 'https://tienda.example.test/dashboard?billing=success');
+    }
+
+    public function test_mercadopago_sandbox_falls_back_to_init_point_when_sandbox_url_is_missing(): void
+    {
+        $this->configureMercadoPago();
+        config([
+            'billing.providers.mercadopago.sandbox' => true,
+            'billing.providers.mercadopago.back_url' => 'https://tienda.example.test/dashboard?billing=success',
+        ]);
+
+        Http::fake([
+            'https://api.mercadopago.com/preapproval' => Http::response([
+                'id' => 'pre_sandbox',
+                'status' => 'pending',
+                'init_point' => 'https://www.mercadopago.com.mx/subscriptions/checkout?preapproval_id=pre_sandbox',
+            ]),
+        ]);
+
+        $this->actingAs($this->owner)
+            ->post(route('billing.checkout', $this->tenant))
+            ->assertRedirect('https://www.mercadopago.com.mx/subscriptions/checkout?preapproval_id=pre_sandbox');
     }
 
     public function test_mercadopago_checkout_rejects_free_plans(): void

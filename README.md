@@ -353,11 +353,17 @@ subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.p
     `ProcessBillingWebhook`, por lo que los reintentos son idempotentes.
   - Variables en `.env`: `BILLING_GRACE_DAYS=5`, `STRIPE_KEY`, `STRIPE_SECRET`,
     `STRIPE_WEBHOOK_SECRET`, `MERCADOPAGO_PUBLIC_KEY`, `MERCADOPAGO_ACCESS_TOKEN`,
-    `MERCADOPAGO_WEBHOOK_SECRET` (opcionales `*/BASE_URL`, `MERCADOPAGO_SANDBOX` y
-    `BILLING_CA_BUNDLE` para un bundle de certificados local en Windows). Las pruebas usan
-    `Http::fake` y no requieren credenciales reales. El gateway de Stripe soporta tanto los campos
-    de periodo en la raíz como la forma nueva de la API 2026 (`items.data[].current_period_*` e
-    invoices con `parent.subscription_details.subscription`).
+    `MERCADOPAGO_WEBHOOK_SECRET` (opcionales `*/BASE_URL`, `MERCADOPAGO_SANDBOX`,
+    `MERCADOPAGO_BACK_URL` y `BILLING_CA_BUNDLE` para un bundle de certificados local en Windows).
+    MercadoPago exige `back_url` HTTPS: en local usa la URL HTTPS de tu túnel
+    (`MERCADOPAGO_BACK_URL=https://<tunel>/dashboard?billing=success`); si no se define, usa la ruta
+    del dashboard con `APP_URL`. Las pruebas usan `Http::fake` y no requieren credenciales reales.
+    El gateway de Stripe soporta tanto los campos de periodo en la raíz como la forma nueva de la API
+    2026 (`items.data[].current_period_*` e invoices con `parent.subscription_details.subscription`).
+    En MercadoPago, `sandbox_init_point` es opcional: si no viene, se usa `init_point`. Para probar
+    suscripciones reales en sandbox se necesitan dos cuentas de prueba (vendedora y compradora), una
+    aplicación creada desde la cuenta vendedora de prueba con sus credenciales de producción y el
+    webhook configurado en esa aplicación.
 - **Dashboard central (`/dashboard`)**: cada tienda muestra su paquete (precio con IVA incluido),
   uso vs. límite de cada recurso y funciones. Solo el dueño (o un administrador de plataforma)
   puede iniciar checkout, abrir el portal de pagos o cancelar al final del periodo.

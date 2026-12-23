@@ -638,14 +638,16 @@ con IA y escalamiento humano hechos).**
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 243 tests / 4164 assertions en la suite PHP al cierre de esta actualización (incluye
+- [~] Tests: 245 tests / 4169 assertions en la suite PHP al cierre de esta actualización (incluye
       `BillingCheckoutTest`, `BillingWebhookTest` con formas legadas y Stripe API 2026,
       `BillingLifecycleTest`, `PlanLimitsTest`, `PlanManagementTest` con `Http::fake`, y
       `ReportScheduleTest` con el mensaje exacto de secciones personalizadas); Playwright E2E del
       POS es manual (no CI). El spec `report-schedules.spec.ts` se validó manualmente y pasa
-      completo (incidencia #5 corregida con `lang/es/validation.php`). Se validó además un cobro
-      real de Stripe en modo test (checkout, activación por webhooks, portal y cancelación al final
-      del periodo).
+      completo (incidencia #5 corregida con `lang/es/validation.php`). Se validaron en vivo:
+      cobro de Stripe en modo test (checkout, activación por webhooks, portal y cancelación al
+      final del periodo) y suscripción de MercadoPago con cuentas vendedora/compradora de prueba
+      (preapproval aprobado, activación por webhooks, cancelación al final del periodo, pago
+      rechazado sin activar).
 - [~] Seguridad: `is_platform_admin` y aislamiento por tenant; falta 2FA/auditoría.
 - [x] Roles y permisos: `MembershipRole` (`owner`/`admin`/`cashier`/`warehouse`), `TenantAccess`,
       middleware `tenant.can`, props compartidos y `/app/team` con PIN POS (Tandas 3E/4B).
@@ -812,6 +814,11 @@ con IA y escalamiento humano hechos).**
     Stripe API 2026+ expone el periodo en `items.data[].current_period_*` y la suscripción de un
     invoice en `parent.subscription_details.subscription`; `StripeGateway` soporta ambas formas
     (nueva y campos raíz legados). `BILLING_CA_BUNDLE` es opcional para cURL/Guzzle en Windows.
+    `MercadoPagoGateway` exige `back_url` HTTPS: acepta `MERCADOPAGO_BACK_URL` para usar el túnel
+    local y, si la API no devuelve `sandbox_init_point`, cae a `init_point`. Las suscripciones
+    MercadoPago no tienen credenciales de prueba propias: para probar en sandbox se usa una cuenta
+    vendedora de prueba con su app y credenciales de producción, más una cuenta compradora de prueba
+    y el webhook configurado en esa app.
     Prueba vencida o pago fallido pasa a `past_due` con `grace_ends_at = vencimiento + 5 días`;
     `billing:process-subscriptions` (cada 10 minutos) suspende al expirar la gracia o al terminar
     un periodo con `cancel_at_period_end`, y un pago/reactivación limpia la gracia. Los correos

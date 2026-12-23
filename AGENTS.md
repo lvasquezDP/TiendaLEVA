@@ -236,6 +236,10 @@ fail with `Vite manifest not found`.
   `ProcessBillingWebhook`. Stripe API 2026 period fields are read from `items.data[]` and invoices
   resolve the subscription from `parent.subscription_details.subscription` (legacy shapes also
   supported); an optional `BILLING_CA_BUNDLE` config points Guzzle to a local CA file on Windows.
+  MercadoPago requires an HTTPS `back_url` (optional `MERCADOPAGO_BACK_URL`, local tunnel in dev) and
+  may return only `init_point` (the `sandbox_init_point` preference falls back to it); real MP
+  subscription tests need two test accounts (test seller app with production credentials + test
+  buyer) and the webhook configured in that test-seller app.
   Checkout/portal/cancel are owner-only (platform admin allowed) via `TenantPolicy::manageBilling`
   on `/dashboard` (`BillingController`). Expired trials/failed payments enter `past_due` for 5 days
   then suspend; cancel-at-period-end cancels at period end. `billing:process-subscriptions` runs

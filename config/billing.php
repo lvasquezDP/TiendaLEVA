@@ -39,6 +39,7 @@ return [
             'public_key' => env('MERCADOPAGO_PUBLIC_KEY'),
             'access_token' => env('MERCADOPAGO_ACCESS_TOKEN'),
             'webhook_secret' => env('MERCADOPAGO_WEBHOOK_SECRET'),
+            'back_url' => env('MERCADOPAGO_BACK_URL'),
             'base_url' => env('MERCADOPAGO_BASE_URL', 'https://api.mercadopago.com'),
             'sandbox' => (bool) env('MERCADOPAGO_SANDBOX', false),
             'timeout' => (int) env('MERCADOPAGO_TIMEOUT', 30),

@@ -38,6 +38,13 @@ class MercadoPagoGateway implements BillingGateway
         return false;
     }
 
+    private function backUrl(): string
+    {
+        $configured = trim((string) config('billing.providers.mercadopago.back_url', ''));
+
+        return $configured !== '' ? $configured : route('dashboard', ['billing' => 'success']);
+    }
+
     public function startCheckout(Tenant $tenant, Plan $plan, User $actor): string
     {
         if ((float) $plan->price <= 0) {
@@ -50,7 +57,7 @@ class MercadoPagoGateway implements BillingGateway
             'reason' => 'Suscripción '.$plan->name.' - '.$tenant->name,
             'external_reference' => (string) $tenant->id,
             'payer_email' => $actor->email,
-            'back_url' => route('dashboard', ['billing' => 'success']),
+            'back_url' => $this->backUrl(),
             'status' => 'pending',
             'auto_recurring' => [
                 'frequency' => $frequency,
@@ -66,7 +73,7 @@ class MercadoPagoGateway implements BillingGateway
 
         $sandbox = (bool) config('billing.providers.mercadopago.sandbox', false);
         $url = $sandbox
-            ? $response->json('sandbox_init_point')
+            ? ($response->json('sandbox_init_point') ?? $response->json('init_point'))
             : ($response->json('init_point') ?? $response->json('sandbox_init_point'));
 
         if (! is_string($url) || $url === '') {
