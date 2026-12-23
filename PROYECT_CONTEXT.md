@@ -917,6 +917,7 @@ con IA y escalamiento humano hechos).**
 | `3b66389` | Chat de soporte en tiempo real en `/app/support` y bandeja `/admin/soporte`. |
 | `31bd7e2` | Correcciones E2E de auth, ventas y notas de crédito. |
 | `0a3403e` | Cobro automático con Stripe/MercadoPago y paquetes con límites/funciones, gracia y webhooks. |
+| `bef45b3` | Lectura de tickets de proveedor con OCR, parser multiformato, Docker compartido y pruebas reales. |
 
 ---
 
