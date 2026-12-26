@@ -34,6 +34,7 @@ interface CreditNoteShowProps {
         tax_total: string;
         total: string;
         refund_amount: string;
+        adjustment_amount: string;
         returned_at: string | null;
         notes: string | null;
         sale: { id: number; folio: string; uuid: string } | null;
@@ -203,6 +204,12 @@ export default function CreditNoteShow({ creditNote }: CreditNoteShowProps) {
                                 <span className="text-muted-foreground">Impuestos</span>
                                 <span>{money.format(Number(creditNote.tax_total))}</span>
                             </div>
+                            {Number(creditNote.adjustment_amount) !== 0 && (
+                                <div className="flex justify-between" data-testid="credit-note-adjustment">
+                                    <span className="text-muted-foreground">Ajuste a la cuenta (proporcional)</span>
+                                    <span>{money.format(Number(creditNote.adjustment_amount))}</span>
+                                </div>
+                            )}
                             <div className="flex justify-between border-t pt-2 text-base font-semibold">
                                 <span>Total reembolsado</span>
                                 <span>{money.format(Number(creditNote.refund_amount))}</span>

@@ -393,6 +393,42 @@ class CreditNoteManager
             $subtotalTotal = round($subtotalTotal, 2);
             $taxTotal = round($taxTotal, 2);
             $total = round($total, 2);
+            $saleAdjustment = round((float) $lockedSale->adjustment_amount, 2);
+            $saleBaseTotal = round((float) $lockedSale->items->sum('line_total'), 2);
+            $previousAdjustment = round(
+                (float) CreditNote::query()
+                    ->where('tenant_id', $lockedSale->tenant_id)
+                    ->where('sale_id', $lockedSale->id)
+                    ->sum('adjustment_amount'),
+                2,
+            );
+            $previousReturnedBase = round(
+                (float) DB::table('credit_note_items')
+                    ->join('credit_notes', 'credit_notes.id', '=', 'credit_note_items.credit_note_id')
+                    ->where('credit_notes.tenant_id', $lockedSale->tenant_id)
+                    ->where('credit_notes.sale_id', $lockedSale->id)
+                    ->where('credit_note_items.tenant_id', $lockedSale->tenant_id)
+                    ->sum('credit_note_items.line_total'),
+                2,
+            );
+            $cumulativeReturnedBase = round($previousReturnedBase + $total, 2);
+            $adjustmentShare = 0.0;
+
+            if (abs($saleAdjustment) > 0.0001 && $saleBaseTotal > 0) {
+                $ratio = max(0.0, min(1.0, $cumulativeReturnedBase / $saleBaseTotal));
+                $targetCumulative = abs($cumulativeReturnedBase - $saleBaseTotal) < 0.005
+                    ? $saleAdjustment
+                    : round($saleAdjustment * $ratio, 2);
+                $adjustmentShare = round($targetCumulative - $previousAdjustment, 2);
+            }
+
+            $refundTotal = round($total + $adjustmentShare, 2);
+
+            if ($refundTotal < 0) {
+                $refundTotal = 0.0;
+                $adjustmentShare = round(-$total, 2);
+            }
+
             $series = Str::upper(trim((string) config('pos.return_series', 'NC'))) ?: 'NC';
 
             if (preg_match('/^[A-Z0-9-]{1,10}$/', $series) !== 1) {
@@ -420,8 +456,9 @@ class CreditNoteManager
                 'refund_method' => $refundMethod,
                 'subtotal' => number_format($subtotalTotal, 2, '.', ''),
                 'tax_total' => number_format($taxTotal, 2, '.', ''),
-                'total' => number_format($total, 2, '.', ''),
-                'refund_amount' => number_format($total, 2, '.', ''),
+                'total' => number_format($refundTotal, 2, '.', ''),
+                'refund_amount' => number_format($refundTotal, 2, '.', ''),
+                'adjustment_amount' => number_format($adjustmentShare, 2, '.', ''),
                 'notes' => $trimmedNotes,
                 'returned_at' => $returnedAt,
             ]);
@@ -500,6 +537,7 @@ class CreditNoteManager
             'subtotal' => (string) $creditNote->subtotal,
             'tax_total' => (string) $creditNote->tax_total,
             'total' => (string) $creditNote->total,
+            'adjustment_amount' => (string) $creditNote->adjustment_amount,
             'returned_at' => $creditNote->returned_at?->toIso8601String(),
             'notes' => $creditNote->notes,
             'cashier_uuid' => $creditNote->cashier_uuid,

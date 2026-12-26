@@ -32,13 +32,13 @@ class ReportService
         $tenantId = (int) $tenant->id;
 
         $salesRow = $this->salesQuery($tenantId, $startUtc, $endUtc, $branchId)
-            ->selectRaw('COUNT(*) as sales_count, COALESCE(SUM(subtotal), 0) as subtotal, COALESCE(SUM(discount_total), 0) as discount_total, COALESCE(SUM(tax_total), 0) as tax_total, COALESCE(SUM(total), 0) as total, COALESCE(SUM(tip_amount), 0) as tip_total')
+            ->selectRaw('COUNT(*) as sales_count, COALESCE(SUM(subtotal), 0) as subtotal, COALESCE(SUM(discount_total), 0) as discount_total, COALESCE(SUM(tax_total), 0) as tax_total, COALESCE(SUM(total), 0) as total, COALESCE(SUM(tip_amount), 0) as tip_total, COALESCE(SUM(adjustment_amount), 0) as adjustment_total')
             ->first();
         $needsReviewCount = $this->salesQuery($tenantId, $startUtc, $endUtc, $branchId)
             ->where('status', SaleStatus::NeedsReview->value)
             ->count();
         $returnsRow = $this->creditNotesQuery($tenantId, $startUtc, $endUtc, $branchId)
-            ->selectRaw('COUNT(*) as returns_count, COALESCE(SUM(subtotal), 0) as subtotal, COALESCE(SUM(tax_total), 0) as tax_total, COALESCE(SUM(total), 0) as total')
+            ->selectRaw('COUNT(*) as returns_count, COALESCE(SUM(subtotal), 0) as subtotal, COALESCE(SUM(tax_total), 0) as tax_total, COALESCE(SUM(total), 0) as total, COALESCE(SUM(adjustment_amount), 0) as adjustment_total')
             ->first();
 
         $salesCount = (int) ($salesRow->sales_count ?? 0);
@@ -47,19 +47,23 @@ class ReportService
         $taxTotal = round((float) ($salesRow->tax_total ?? 0), 2);
         $grossSales = round((float) ($salesRow->total ?? 0), 2);
         $tipTotal = round((float) ($salesRow->tip_total ?? 0), 2);
+        $adjustmentTotal = round((float) ($salesRow->adjustment_total ?? 0), 2);
 
         $returnsCount = (int) ($returnsRow->returns_count ?? 0);
         $returnsSubtotal = round((float) ($returnsRow->subtotal ?? 0), 2);
         $returnsTaxTotal = round((float) ($returnsRow->tax_total ?? 0), 2);
         $returnsTotal = round((float) ($returnsRow->total ?? 0), 2);
+        $returnsAdjustmentTotal = round((float) ($returnsRow->adjustment_total ?? 0), 2);
 
         $netSubtotal = round($subtotal - $returnsSubtotal, 2);
+        $netAdjustment = round($adjustmentTotal - $returnsAdjustmentTotal, 2);
         $netSales = round($grossSales - $returnsTotal, 2);
         $salesCost = round($this->salesCost($tenantId, $startUtc, $endUtc, $branchId), 2);
         $returnsCost = round($this->returnsCost($tenantId, $startUtc, $endUtc, $branchId), 2);
         $netCost = round($salesCost - $returnsCost, 2);
-        $grossProfit = round($netSubtotal - $netCost, 2);
-        $margin = $netSubtotal > 0 ? round(($grossProfit / $netSubtotal) * 100, 2) : 0.0;
+        $grossProfit = round($netSubtotal + $netAdjustment - $netCost, 2);
+        $marginBase = round($netSubtotal + $netAdjustment, 2);
+        $margin = $marginBase > 0 ? round(($grossProfit / $marginBase) * 100, 2) : 0.0;
         $averageTicket = $salesCount > 0 ? round($grossSales / $salesCount, 2) : 0.0;
 
         $cashSessions = $this->cashSessionReport($tenantId, $startUtc, $endUtc, $branchId);
@@ -75,11 +79,14 @@ class ReportService
                 'tax_total' => $this->money($taxTotal),
                 'gross_sales' => $this->money($grossSales),
                 'tip_total' => $this->money($tipTotal),
+                'adjustment_total' => $this->money($adjustmentTotal),
                 'returns_count' => $returnsCount,
                 'returns_subtotal' => $this->money($returnsSubtotal),
                 'returns_tax_total' => $this->money($returnsTaxTotal),
                 'returns_total' => $this->money($returnsTotal),
+                'returns_adjustment_total' => $this->money($returnsAdjustmentTotal),
                 'net_subtotal' => $this->money($netSubtotal),
+                'net_adjustment' => $this->money($netAdjustment),
                 'net_sales' => $this->money($netSales),
                 'cost_total' => $this->money($salesCost),
                 'returns_cost_total' => $this->money($returnsCost),
@@ -349,7 +356,7 @@ class ReportService
     private function cashiers(int $tenantId, Carbon $startUtc, Carbon $endUtc, ?int $branchId): array
     {
         $salesRows = $this->salesQuery($tenantId, $startUtc, $endUtc, $branchId)
-            ->selectRaw('sales.cashier_uuid as cashier_uuid, MAX(sales.cashier_name) as cashier_name, COUNT(*) as sales_count, COALESCE(SUM(sales.subtotal), 0) as subtotal, COALESCE(SUM(sales.discount_total), 0) as discount_total, COALESCE(SUM(sales.total), 0) as gross_sales, COALESCE(SUM(sales.tip_amount), 0) as tip_total')
+            ->selectRaw('sales.cashier_uuid as cashier_uuid, MAX(sales.cashier_name) as cashier_name, COUNT(*) as sales_count, COALESCE(SUM(sales.subtotal), 0) as subtotal, COALESCE(SUM(sales.discount_total), 0) as discount_total, COALESCE(SUM(sales.total), 0) as gross_sales, COALESCE(SUM(sales.tip_amount), 0) as tip_total, COALESCE(SUM(sales.adjustment_amount), 0) as adjustment_total')
             ->groupBy('sales.cashier_uuid')
             ->get();
 
@@ -370,6 +377,7 @@ class ReportService
                 'discount_total' => (float) $row->discount_total,
                 'gross_sales' => (float) $row->gross_sales,
                 'tip_total' => (float) $row->tip_total,
+                'adjustment_total' => (float) $row->adjustment_total,
                 'returns_count' => 0,
                 'returns_total' => 0.0,
             ];
@@ -387,6 +395,7 @@ class ReportService
                     'discount_total' => 0.0,
                     'gross_sales' => 0.0,
                     'tip_total' => 0.0,
+                    'adjustment_total' => 0.0,
                     'returns_count' => 0,
                     'returns_total' => 0.0,
                 ];
@@ -411,6 +420,7 @@ class ReportService
                 'discount_total' => $this->money($row['discount_total']),
                 'gross_sales' => $this->money($row['gross_sales']),
                 'tip_total' => $this->money($row['tip_total']),
+                'adjustment_total' => $this->money($row['adjustment_total']),
                 'returns_count' => $row['returns_count'],
                 'returns_total' => $this->money($row['returns_total']),
                 'net_sales' => $this->money($netSales),

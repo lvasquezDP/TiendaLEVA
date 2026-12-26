@@ -1,4 +1,4 @@
-import { ArrowDownUp, List, Maximize2, Minimize2, PauseCircle, Percent, Plus, RefreshCw, RotateCcw, Search, Trash2, Unplug, UserRound, Wallet, X } from 'lucide-react';
+import { RefreshCw, UserRound, X } from 'lucide-react';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
     clearClosedLocalCashSession,
@@ -10,12 +10,13 @@ import {
 } from '../cash';
 import { getActiveCashier, getPosCashiers, setActiveCashier as persistActiveCashier } from '../cashier';
 import { db, getMeta, setMeta } from '../db';
-import { buildCartLine, calculateCart, formatDateTime, formatQuantity, quantityToApi, round3, type CartLine } from '../pricing';
+import { buildCartLine, calculateCart, evaluateAdjustmentExpression, formatDateTime, quantityToApi, round3, type CartLine } from '../pricing';
 import { buildReceipt, flushOutbox, isUnauthorized, queueSale, reserveNextFolio } from '../sales';
 import type {
     PosCashier,
     PosCashMovementType,
     PosCashSessionLocal,
+    PosCategory,
     PosDeviceInfo,
     PosDiscountsInfo,
     PosProduct,
@@ -29,18 +30,17 @@ import CashierUnlockModal from './CashierUnlockModal';
 import CashMovementModal from './CashMovementModal';
 import CloseCashSessionModal from './CloseCashSessionModal';
 import OpenCashSessionModal from './OpenCashSessionModal';
-import PaymentModal, { type PaymentSubmission } from './PaymentModal';
+import PaymentModal, { type PaymentMethod, type PaymentSubmission } from './PaymentModal';
+import PosCartView, { type HeldSale } from './PosCartView';
+import PosDashboardView from './PosDashboardView';
+import PosProductsView, { type PosStockInfo } from './PosProductsView';
+import PosRail, { type PosView } from './PosRail';
+import PosSalesView from './PosSalesView';
 import QueueModal from './QueueModal';
 import ReceiptModal from './ReceiptModal';
 import ReturnModal from './ReturnModal';
 
-interface HeldSale {
-    id: string;
-    created_at: string;
-    cart: CartLine[];
-}
-
-interface PosSaleScreenProps {
+interface PosTerminalProps {
     tenantName: string;
     token: string;
     device: PosDeviceInfo;
@@ -58,7 +58,7 @@ interface PosSaleScreenProps {
     onUnauthorized: () => void;
 }
 
-export default function PosSaleScreen({
+export default function PosTerminal({
     tenantName,
     token,
     device,
@@ -74,16 +74,23 @@ export default function PosSaleScreen({
     onUnpair,
     onOutboxChanged,
     onUnauthorized,
-}: PosSaleScreenProps) {
+}: PosTerminalProps) {
+    const [activeView, setActiveView] = useState<PosView>('sell');
+
     const [products, setProducts] = useState<PosProduct[]>([]);
+    const [categories, setCategories] = useState<PosCategory[]>([]);
     const [taxes, setTaxes] = useState<Record<string, PosTax>>({});
-    const [stockByProduct, setStockByProduct] = useState<Record<string, string>>({});
+    const [stockByProduct, setStockByProduct] = useState<Record<string, PosStockInfo>>({});
     const [loading, setLoading] = useState(true);
 
     const [search, setSearch] = useState('');
+    const [focusSearchTick, setFocusSearchTick] = useState(0);
     const searchInputRef = useRef<HTMLInputElement>(null);
 
     const [cart, setCart] = useState<CartLine[]>([]);
+    const [adjustmentExpression, setAdjustmentExpression] = useState('');
+    const [adjustmentReason, setAdjustmentReason] = useState('');
+    const [paymentType, setPaymentType] = useState<PaymentMethod>('cash');
     const [heldSales, setHeldSales] = useState<HeldSale[]>([]);
     const [holdsOpen, setHoldsOpen] = useState(false);
 
@@ -104,12 +111,14 @@ export default function PosSaleScreen({
     const [cashiersLoaded, setCashiersLoaded] = useState(false);
     const [cashierUnlocked, setCashierUnlocked] = useState(false);
     const [returnsOpen, setReturnsOpen] = useState(false);
+    const [returnInitialReceipt, setReturnInitialReceipt] = useState<PosReceipt | null>(null);
     const [queueOpen, setQueueOpen] = useState(false);
     const [discountsInfo, setDiscountsInfo] = useState<PosDiscountsInfo | null>(null);
     const [discountEditing, setDiscountEditing] = useState<string | null>(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
 
     const activeCurrency = device.tenant.currency ?? currency ?? 'MXN';
+    const timeZone = device.tenant.timezone ?? null;
     const money = useMemo(
         () => new Intl.NumberFormat('es', { style: 'currency', currency: activeCurrency, minimumFractionDigits: 2 }),
         [activeCurrency],
@@ -121,22 +130,24 @@ export default function PosSaleScreen({
         (async () => {
             setLoading(true);
 
-            const allProducts = await db.products.orderBy('name').toArray();
-            const taxRows = await db.taxes.toArray();
+            const [allProducts, allCategories, taxRows, stocks] = await Promise.all([
+                db.products.orderBy('name').toArray(),
+                db.categories.orderBy('name').toArray(),
+                db.taxes.toArray(),
+                device.warehouse.uuid ? db.stocks.where('warehouse_uuid').equals(device.warehouse.uuid).toArray() : Promise.resolve([]),
+            ]);
             const taxMap: Record<string, PosTax> = {};
             taxRows.forEach((tax) => {
                 taxMap[tax.uuid] = tax;
             });
-
-            const warehouseUuid = device.warehouse.uuid;
-            const stocks = warehouseUuid ? await db.stocks.where('warehouse_uuid').equals(warehouseUuid).toArray() : [];
-            const stockMap: Record<string, string> = {};
+            const stockMap: Record<string, PosStockInfo> = {};
             stocks.forEach((stock) => {
-                stockMap[stock.product_uuid] = stock.quantity;
+                stockMap[stock.product_uuid] = { quantity: stock.quantity, min_quantity: stock.min_quantity };
             });
 
             if (!cancelled) {
                 setProducts(allProducts);
+                setCategories(allCategories);
                 setTaxes(taxMap);
                 setStockByProduct(stockMap);
                 setLoading(false);
@@ -232,29 +243,12 @@ export default function PosSaleScreen({
         await setMeta('held_sales', next);
     };
 
-    const filtered = useMemo(() => {
-        const term = search.trim().toLowerCase();
+    const adjustmentAmount = useMemo(() => evaluateAdjustmentExpression(adjustmentExpression), [adjustmentExpression]);
+    const { lines: calculatedLines, totals } = useMemo(() => calculateCart(cart, adjustmentAmount), [cart, adjustmentAmount]);
 
-        return products.filter((product) => {
-            if (!product.is_active) {
-                return false;
-            }
-
-            if (term === '') {
-                return true;
-            }
-
-            return (
-                product.name.toLowerCase().includes(term) ||
-                product.sku.toLowerCase().includes(term) ||
-                (product.barcode ?? '').toLowerCase().includes(term)
-            );
-        });
-    }, [products, search]);
-
-    const { lines: calculatedLines, totals } = useMemo(() => calculateCart(cart), [cart]);
     const discountLimitForCashier =
         activeCashier && ['owner', 'admin'].includes(activeCashier.role) ? 100 : Number(discountsInfo?.cashier_limit_percent ?? 0);
+
     const findDiscountError = (): string | null => {
         for (const line of calculatedLines) {
             if (line.discount_amount <= 0) {
@@ -282,6 +276,46 @@ export default function PosSaleScreen({
     };
     const discountError = findDiscountError();
 
+    const adjustmentError = useMemo(() => {
+        if (totals.negative) {
+            return 'El ajuste no puede dejar el total en negativo.';
+        }
+
+        if (totals.adjustment_amount < 0) {
+            if (!activeCashier) {
+                return 'Los ajustes negativos requieren un cajero desbloqueado.';
+            }
+
+            if (!['owner', 'admin'].includes(activeCashier.role)) {
+                const effectivePercent = totals.base_total > 0 ? (Math.abs(totals.adjustment_amount) / totals.base_total) * 100 : 0;
+
+                if (effectivePercent > discountLimitForCashier + 0.0001) {
+                    return `El ajuste negativo supera el límite de descuento del cajero (${discountLimitForCashier}%).`;
+                }
+            }
+        }
+
+        return null;
+    }, [totals.negative, totals.adjustment_amount, totals.base_total, activeCashier, discountLimitForCashier]);
+
+    const searchResults = useMemo(() => {
+        const term = search.trim().toLowerCase();
+
+        if (term === '') {
+            return [];
+        }
+
+        return products
+            .filter(
+                (product) =>
+                    product.is_active &&
+                    (product.name.toLowerCase().includes(term) ||
+                        product.sku.toLowerCase().includes(term) ||
+                        (product.barcode ?? '').toLowerCase().includes(term)),
+            )
+            .slice(0, 12);
+    }, [products, search]);
+
     const updateLineDiscount = (productUuid: string, patch: Partial<Pick<CartLine, 'discount_type' | 'discount_value' | 'discount_reason'>>) => {
         setCart((current) => current.map((line) => (line.product_uuid === productUuid ? { ...line, ...patch } : line)));
     };
@@ -302,6 +336,16 @@ export default function PosSaleScreen({
         });
     };
 
+    const handleAddFromSearch = (product: PosProduct) => {
+        addProduct(product);
+        setSearch('');
+    };
+
+    const handleAddFromCatalog = (product: PosProduct) => {
+        addProduct(product);
+        setActiveView('sell');
+    };
+
     const changeQuantity = (productUuid: string, delta: number) => {
         setCart((current) =>
             current
@@ -312,6 +356,12 @@ export default function PosSaleScreen({
 
     const removeLine = (productUuid: string) => {
         setCart((current) => current.filter((line) => line.product_uuid !== productUuid));
+    };
+
+    const clearCart = () => {
+        setCart([]);
+        setAdjustmentExpression('');
+        setAdjustmentReason('');
     };
 
     const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -330,12 +380,29 @@ export default function PosSaleScreen({
         const exact = products.find(
             (product) => product.is_active && ((product.barcode ?? '').toLowerCase() === term || product.sku.toLowerCase() === term),
         );
-        const product = exact ?? (filtered.length === 1 ? filtered[0] : undefined);
+        const product = exact ?? (searchResults.length === 1 ? searchResults[0] : undefined);
 
         if (product) {
-            addProduct(product);
-            setSearch('');
+            handleAddFromSearch(product);
         }
+    };
+
+    const handleCalculatorKey = (key: string) => {
+        setAdjustmentExpression((current) => {
+            if (key === 'C') {
+                return '';
+            }
+
+            if (key === '⌫') {
+                return current.slice(0, -1);
+            }
+
+            if (current.length >= 32) {
+                return current;
+            }
+
+            return current + key;
+        });
     };
 
     const holdCurrentSale = async () => {
@@ -343,9 +410,15 @@ export default function PosSaleScreen({
             return;
         }
 
-        const hold: HeldSale = { id: crypto.randomUUID(), created_at: new Date().toISOString(), cart };
+        const hold: HeldSale = {
+            id: crypto.randomUUID(),
+            created_at: new Date().toISOString(),
+            cart,
+            adjustment_expression: adjustmentExpression,
+            adjustment_reason: adjustmentReason,
+        };
         await persistHeld([...heldSales, hold]);
-        setCart([]);
+        clearCart();
     };
 
     const resumeHold = async (hold: HeldSale) => {
@@ -354,8 +427,11 @@ export default function PosSaleScreen({
         }
 
         setCart(hold.cart);
+        setAdjustmentExpression(hold.adjustment_expression ?? '');
+        setAdjustmentReason(hold.adjustment_reason ?? '');
         await persistHeld(heldSales.filter((entry) => entry.id !== hold.id));
         setHoldsOpen(false);
+        setActiveView('sell');
     };
 
     const removeHold = async (holdId: string) => {
@@ -372,6 +448,7 @@ export default function PosSaleScreen({
         await persistActiveCashier(cashier);
         setActiveCashier(cashier);
         setCashierUnlocked(true);
+        setActiveView('sell');
     };
 
     const handleOpenCash = async (openingAmount: string) => {
@@ -497,7 +574,15 @@ export default function PosSaleScreen({
     };
 
     const openPayment = () => {
-        if (cart.length === 0 || cashSession?.status !== 'open' || !cashierUnlocked || !activeCashier || discountError !== null) {
+        if (
+            cart.length === 0 ||
+            cashSession?.status !== 'open' ||
+            !cashierUnlocked ||
+            !activeCashier ||
+            discountError !== null ||
+            adjustmentError !== null ||
+            totals.negative
+        ) {
             return;
         }
 
@@ -525,8 +610,8 @@ export default function PosSaleScreen({
                 event.preventDefault();
 
                 if (!anyModalOpen) {
-                    searchInputRef.current?.focus();
-                    searchInputRef.current?.select();
+                    setActiveView('sell');
+                    setFocusSearchTick((value) => value + 1);
                 }
                 return;
             }
@@ -540,8 +625,11 @@ export default function PosSaleScreen({
                     cashSession?.status === 'open' &&
                     cashierUnlocked &&
                     activeCashier &&
-                    discountError === null
+                    discountError === null &&
+                    adjustmentError === null &&
+                    !totals.negative
                 ) {
+                    setActiveView('sell');
                     setSubmitError(null);
                     setPaymentOpen(true);
                 }
@@ -573,12 +661,13 @@ export default function PosSaleScreen({
         cashierUnlocked,
         activeCashier,
         discountError,
+        adjustmentError,
+        totals.negative,
         receipt,
         paymentOpen,
         submitting,
         holdsOpen,
         queueOpen,
-        closeCashOpen,
         cashMovementOpen,
         cashBusy,
     ]);
@@ -605,6 +694,11 @@ export default function PosSaleScreen({
             return;
         }
 
+        if (adjustmentError !== null || totals.negative) {
+            setSubmitError(adjustmentError ?? 'El ajuste no puede dejar el total en negativo.');
+            return;
+        }
+
         setSubmitting(true);
         setSubmitError(null);
 
@@ -612,7 +706,10 @@ export default function PosSaleScreen({
             const uuid = crypto.randomUUID();
             const soldAt = new Date().toISOString();
             const { series, number } = await reserveNextFolio(token);
-            const { lines, totals: cartTotals } = calculateCart(cart);
+            const { lines, totals: cartTotals } = calculateCart(cart, adjustmentAmount);
+            const trimmedReason = adjustmentReason.trim();
+            const payloadAdjustmentReason =
+                Math.abs(cartTotals.adjustment_amount) > 0.0001 && trimmedReason !== '' ? trimmedReason.slice(0, 120) : null;
 
             const payload: PosSalePayload = {
                 uuid,
@@ -622,6 +719,8 @@ export default function PosSaleScreen({
                 cash_session_uuid: cashSession.uuid,
                 cashier_uuid: activeCashier.uuid,
                 tip_amount: submission.tipAmount,
+                adjustment_amount: cartTotals.adjustment_amount.toFixed(2),
+                adjustment_reason: payloadAdjustmentReason,
                 items: lines.map((line) => ({
                     product_uuid: line.product_uuid,
                     quantity: quantityToApi(line.quantity),
@@ -668,6 +767,8 @@ export default function PosSaleScreen({
                 totals: payload.totals,
                 discountTotal: cartTotals.discount_total.toFixed(2),
                 tipAmount: submission.tipAmount,
+                adjustmentAmount: cartTotals.adjustment_amount.toFixed(2),
+                adjustmentReason: payloadAdjustmentReason,
                 cashReceived: submission.cashReceived,
                 change: submission.change,
                 device,
@@ -683,8 +784,9 @@ export default function PosSaleScreen({
 
                 if (synced) {
                     setReceipt(synced);
-                    setCart([]);
+                    clearCart();
                     setPaymentOpen(false);
+                    setSubmitError(null);
                     onOutboxChanged();
                     return;
                 }
@@ -703,8 +805,9 @@ export default function PosSaleScreen({
 
                 if (stored && (stored.status === 'accepted' || stored.status === 'needs_review')) {
                     setReceipt(stored);
-                    setCart([]);
+                    clearCart();
                     setPaymentOpen(false);
+                    setSubmitError(null);
                     onOutboxChanged();
                     return;
                 }
@@ -717,8 +820,9 @@ export default function PosSaleScreen({
 
                 if (await db.outbox.get(uuid)) {
                     setReceipt({ ...receiptDraft, status: 'queued' });
-                    setCart([]);
+                    clearCart();
                     setPaymentOpen(false);
+                    setSubmitError(null);
                     onOutboxChanged();
                     return;
                 }
@@ -734,8 +838,9 @@ export default function PosSaleScreen({
                 // La venta ya quedó guardada en el outbox local: mostrarla como
                 // pendiente aunque el servidor no haya respondido (red o 5xx).
                 setReceipt({ ...receiptDraft, status: 'queued' });
-                setCart([]);
+                clearCart();
                 setPaymentOpen(false);
+                setSubmitError(null);
                 onOutboxChanged();
                 return;
             }
@@ -770,39 +875,54 @@ export default function PosSaleScreen({
         }
     };
 
+    const openReturnsModal = () => {
+        setReturnInitialReceipt(null);
+        setReturnsOpen(true);
+    };
+
+    const openReturnForReceipt = (selectedReceipt: PosReceipt) => {
+        setReturnInitialReceipt(selectedReceipt);
+        setReturnsOpen(true);
+    };
+
+    const closeReturnsModal = () => {
+        setReturnsOpen(false);
+        setReturnInitialReceipt(null);
+    };
+
     return (
-        <div className="flex h-screen flex-col overflow-hidden bg-neutral-950 text-neutral-100">
-            <header className="shrink-0 border-b border-neutral-800 bg-neutral-900/80 px-4 py-3 backdrop-blur sm:px-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
+        <div className="flex h-dvh flex-col-reverse overflow-hidden bg-neutral-950 text-neutral-100 md:flex-row">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-900/80 px-4 py-2.5 backdrop-blur sm:px-5">
+                    <div className="min-w-0">
                         <p className="text-[10px] font-semibold tracking-[0.2em] text-emerald-400 uppercase">Punto de venta</p>
-                        <h1 className="text-lg font-semibold tracking-tight">
+                        <h1 className="truncate text-base font-semibold tracking-tight sm:text-lg">
                             {tenantName} · {device.name}
                         </h1>
-                        <p className="text-xs text-neutral-400">
+                        <p className="text-[11px] text-neutral-400">
                             {device.branch.name ?? 'Sucursal'} · {device.warehouse.name ?? 'Almacén'}
                         </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                         {cashierUnlocked && activeCashier && (
-                            <>
-                                <span
-                                    data-testid="pos-cashier-status"
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-2.5 py-1 font-medium text-indigo-300"
-                                >
-                                    <UserRound className="size-3.5" />
-                                    {activeCashier.name || 'Cajero'}
-                                </span>
-                                <button
-                                    type="button"
-                                    data-testid="pos-cashier-lock"
-                                    onClick={() => setCashierUnlocked(false)}
-                                    className="inline-flex h-9 items-center rounded-lg border border-neutral-700 px-3 font-medium text-neutral-300 transition-colors hover:border-neutral-500"
-                                >
-                                    Bloquear turno
-                                </button>
-                            </>
+                            <span
+                                data-testid="pos-cashier-status"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-2.5 py-1 font-medium text-indigo-300"
+                            >
+                                <UserRound className="size-3.5" />
+                                {activeCashier.name || 'Cajero'}
+                            </span>
+                        )}
+
+                        {cashSession?.status === 'open' && (
+                            <span
+                                data-testid="pos-cash-status"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-1 font-medium text-sky-300"
+                            >
+                                Caja abierta · {money.format(Number(cashSession.opening_amount))}
+                                {cashSession.sync_status === 'pending' ? ' · pendiente' : ''}
+                            </span>
                         )}
 
                         <span
@@ -816,67 +936,7 @@ export default function PosSaleScreen({
 
                         <button
                             type="button"
-                            data-testid="pos-queue-open"
-                            onClick={() => setQueueOpen(true)}
-                            className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 font-medium transition-colors ${
-                                queuedCount > 0
-                                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:border-amber-400'
-                                    : 'border-neutral-700 text-neutral-200 hover:border-neutral-500'
-                            }`}
-                        >
-                            <List className="size-3.5" />
-                            Cola
-                            {queuedCount > 0 && (
-                                <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
-                                    {queuedCount}
-                                </span>
-                            )}
-                        </button>
-
-                        {cashSession?.status === 'open' && (
-                            <>
-                                <span
-                                    data-testid="pos-cash-status"
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-1 font-medium text-sky-300"
-                                >
-                                    Caja abierta · {money.format(Number(cashSession.opening_amount))}
-                                    {cashSession.sync_status === 'pending' ? ' · pendiente' : ''}
-                                </span>
-                                <button
-                                    type="button"
-                                    data-testid="pos-cash-movement-open"
-                                    onClick={() => setCashMovementOpen(true)}
-                                    disabled={cashBusy || !cashierUnlocked || !activeCashier}
-                                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-700 px-3 font-medium text-neutral-200 transition-colors hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                    <ArrowDownUp className="size-3.5" />
-                                    Movimiento
-                                </button>
-                                <button
-                                    type="button"
-                                    data-testid="pos-returns-open"
-                                    onClick={() => setReturnsOpen(true)}
-                                    disabled={!cashierUnlocked || !activeCashier}
-                                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-700 px-3 font-medium text-neutral-200 transition-colors hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                    <RotateCcw className="size-3.5" />
-                                    Devoluciones
-                                </button>
-                                <button
-                                    type="button"
-                                    data-testid="pos-cash-close-open"
-                                    onClick={() => setCloseCashOpen(true)}
-                                    disabled={cashBusy || closeCashOpen}
-                                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-700 px-3 font-medium text-neutral-200 transition-colors hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                    <Wallet className="size-3.5" />
-                                    Cerrar caja
-                                </button>
-                            </>
-                        )}
-
-                        <button
-                            type="button"
+                            data-testid="pos-sync-button"
                             onClick={onSync}
                             disabled={!online || syncStatus.status === 'syncing'}
                             className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-700 px-3 font-medium text-neutral-200 transition-colors hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
@@ -884,35 +944,13 @@ export default function PosSaleScreen({
                             <RefreshCw className={`size-3.5 ${syncStatus.status === 'syncing' ? 'animate-spin' : ''}`} />
                             {syncStatus.status === 'syncing' ? 'Sincronizando…' : 'Sincronizar'}
                         </button>
-
-                        {fullscreenSupported && (
-                            <button
-                                type="button"
-                                data-testid="pos-fullscreen-toggle"
-                                onClick={() => void toggleFullscreen()}
-                                title={isFullscreen ? 'Salir de pantalla completa' : 'Modo kiosco: pantalla completa'}
-                                className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-700 px-3 font-medium text-neutral-200 transition-colors hover:border-neutral-500"
-                            >
-                                {isFullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-                                {isFullscreen ? 'Salir' : 'Pantalla completa'}
-                            </button>
-                        )}
-
-                        <button
-                            type="button"
-                            onClick={unpair}
-                            className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-800 px-3 font-medium text-neutral-400 transition-colors hover:border-red-500/50 hover:text-red-300"
-                        >
-                            <Unplug className="size-3.5" />
-                            Desemparejar
-                        </button>
                     </div>
-                </div>
+                </header>
 
                 {updateAvailable && (
                     <div
                         data-testid="pos-update-banner"
-                        className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200"
+                        className="mx-4 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200"
                     >
                         <span>Hay una nueva versión del POS disponible. Se aplicará al recargar la terminal.</span>
                         <button
@@ -927,7 +965,7 @@ export default function PosSaleScreen({
                     </div>
                 )}
 
-                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-500">
+                <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-0.5 border-b border-neutral-800/70 bg-neutral-900/40 px-4 py-1.5 text-[11px] text-neutral-500">
                     <span>Última sincronización: {formatDateTime(syncStatus.lastSyncAt)}</span>
                     {syncStatus.status === 'error' && syncStatus.message && <span className="text-red-400">{syncStatus.message}</span>}
                     {syncStatus.status === 'idle' && syncStatus.message && <span className="text-emerald-400">{syncStatus.message}</span>}
@@ -937,303 +975,108 @@ export default function PosSaleScreen({
                         </span>
                     )}
                 </div>
-            </header>
 
-            <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
-                <section className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
-                    <div className="flex shrink-0 flex-wrap items-center gap-3">
-                        <div className="relative min-w-0 flex-1">
-                            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-neutral-500" />
-                            <input
-                                ref={searchInputRef}
-                                type="search"
-                                value={search}
-                                onChange={(event) => setSearch(event.target.value)}
-                                onKeyDown={handleSearchKeyDown}
-                                placeholder="Buscar o escanear código (F2)"
-                                className="h-12 w-full rounded-xl border border-neutral-800 bg-neutral-900 pr-4 pl-10 text-base text-neutral-100 placeholder:text-neutral-500 focus:border-emerald-500 focus:outline-none"
-                            />
-                        </div>
-                        <p className="text-xs text-neutral-500">
-                            {filtered.length} de {products.length} productos
-                        </p>
-                    </div>
+                <main className="min-h-0 flex-1 overflow-hidden">
+                    {activeView === 'dashboard' && (
+                        <PosDashboardView
+                            currency={activeCurrency}
+                            device={device}
+                            refreshKey={refreshKey}
+                            cashSession={cashSession}
+                            cashLoaded={cashLoaded}
+                            activeCashier={activeCashier}
+                            cashierUnlocked={cashierUnlocked}
+                            online={online}
+                            syncStatus={syncStatus}
+                            queuedCount={queuedCount}
+                            onNavigate={(view) => setActiveView(view)}
+                        />
+                    )}
 
-                    <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
-                        {loading ? (
-                            <p className="mt-10 text-center text-sm text-neutral-500">Cargando catálogo local…</p>
-                        ) : filtered.length === 0 ? (
-                            <div className="mt-10 rounded-2xl border border-dashed border-neutral-800 p-10 text-center text-sm text-neutral-400">
-                                {products.length === 0
-                                    ? 'El catálogo local está vacío. Conéctate y pulsa Sincronizar para descargarlo.'
-                                    : 'No hay productos que coincidan con la búsqueda.'}
-                            </div>
-                        ) : (
-                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                                {filtered.map((product) => {
-                                    const quantity = stockByProduct[product.uuid];
+                    {activeView === 'sell' && (
+                        <PosCartView
+                            currency={activeCurrency}
+                            loading={loading}
+                            stockByProduct={stockByProduct}
+                            cart={cart}
+                            calculatedLines={calculatedLines}
+                            totals={totals}
+                            search={search}
+                            onSearchChange={setSearch}
+                            searchInputRef={searchInputRef}
+                            focusSearchTick={focusSearchTick}
+                            searchResults={searchResults}
+                            onSearchKeyDown={handleSearchKeyDown}
+                            onAddProduct={handleAddFromSearch}
+                            onRemoveLine={removeLine}
+                            onChangeQuantity={changeQuantity}
+                            discountEditing={discountEditing}
+                            onDiscountEditingChange={setDiscountEditing}
+                            onUpdateLineDiscount={updateLineDiscount}
+                            discountError={discountError}
+                            discountLimitForCashier={discountLimitForCashier}
+                            activeCashier={activeCashier}
+                            heldSalesCount={heldSales.length}
+                            onHoldCurrent={() => void holdCurrentSale()}
+                            onOpenHolds={() => setHoldsOpen(true)}
+                            adjustmentExpression={adjustmentExpression}
+                            onCalculatorKey={handleCalculatorKey}
+                            adjustmentError={adjustmentError}
+                            adjustmentReason={adjustmentReason}
+                            onAdjustmentReasonChange={setAdjustmentReason}
+                            paymentType={paymentType}
+                            onPaymentTypeChange={setPaymentType}
+                            onPay={openPayment}
+                            timeZone={timeZone}
+                        />
+                    )}
 
-                                    return (
-                                        <button
-                                            key={product.uuid}
-                                            type="button"
-                                            data-testid={`pos-product-${product.sku}`}
-                                            onClick={() => addProduct(product)}
-                                            className="flex flex-col justify-between rounded-xl border border-neutral-800 bg-neutral-900 p-4 text-left transition-colors hover:border-emerald-500/70 focus:border-emerald-500 focus:outline-none"
-                                        >
-                                            <div>
-                                                <h2 className="line-clamp-2 font-medium text-neutral-100">{product.name}</h2>
-                                                <p className="mt-1 font-mono text-xs text-neutral-500">
-                                                    {product.sku}
-                                                    {product.barcode ? ` · ${product.barcode}` : ''}
-                                                </p>
-                                            </div>
-                                            <div className="mt-4 flex items-end justify-between gap-2">
-                                                <p className="text-lg font-semibold text-emerald-300">{money.format(Number(product.price))}</p>
-                                                <span
-                                                    className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                                                        !product.track_stock
-                                                            ? 'bg-neutral-800 text-neutral-400'
-                                                            : Number(quantity ?? 0) > 0
-                                                              ? 'bg-emerald-500/15 text-emerald-300'
-                                                              : 'bg-amber-500/15 text-amber-300'
-                                                    }`}
-                                                >
-                                                    {product.track_stock
-                                                        ? `Stock ${quantity === undefined ? '0' : formatQuantity(Number(quantity))}`
-                                                        : 'Sin stock'}
-                                                </span>
-                                            </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </div>
-                </section>
+                    {activeView === 'products' && (
+                        <PosProductsView
+                            currency={activeCurrency}
+                            products={products}
+                            categories={categories}
+                            stockByProduct={stockByProduct}
+                            loading={loading}
+                            onAddProduct={handleAddFromCatalog}
+                        />
+                    )}
 
-                <aside className="flex max-h-[55vh] w-full shrink-0 flex-col border-t border-neutral-800 bg-neutral-900 lg:max-h-none lg:w-[380px] lg:border-t-0 lg:border-l">
-                    <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
-                        <div>
-                            <h2 className="font-semibold">Carrito</h2>
-                            <p className="text-xs text-neutral-400">
-                                {cart.length === 0 ? 'Sin artículos' : `${cart.length} ${cart.length === 1 ? 'artículo' : 'artículos'}`}
-                            </p>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                            {heldSales.length > 0 && (
-                                <button
-                                    type="button"
-                                    onClick={() => setHoldsOpen(true)}
-                                    className="rounded-lg border border-neutral-700 px-2.5 py-1.5 text-xs font-medium text-neutral-300 hover:border-neutral-500"
-                                >
-                                    En espera ({heldSales.length})
-                                </button>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => void holdCurrentSale()}
-                                disabled={cart.length === 0}
-                                title="Poner venta en espera"
-                                className="rounded-lg border border-neutral-700 p-2 text-neutral-300 hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                                <PauseCircle className="size-4" />
-                                <span className="sr-only">Poner en espera</span>
-                            </button>
-                        </div>
-                    </div>
+                    {activeView === 'sales' && (
+                        <PosSalesView
+                            currency={activeCurrency}
+                            device={device}
+                            refreshKey={refreshKey}
+                            cashierUnlocked={cashierUnlocked}
+                            hasActiveCashier={activeCashier !== null}
+                            onReprint={(selectedReceipt) => setReceipt(selectedReceipt)}
+                            onReturn={openReturnForReceipt}
+                        />
+                    )}
+                </main>
+            </div>
 
-                    <div className="min-h-0 flex-1 overflow-y-auto p-3">
-                        {cart.length === 0 ? (
-                            <div className="rounded-xl border border-dashed border-neutral-800 p-6 text-center text-sm text-neutral-500">
-                                Toca un producto o escanea su código para agregarlo.
-                            </div>
-                        ) : (
-                            <ul className="space-y-2">
-                                {calculatedLines.map((line) => (
-                                    <li key={line.product_uuid} className="rounded-xl border border-neutral-800 bg-neutral-950/60 p-3">
-                                        <div className="flex items-start justify-between gap-2">
-                                            <div className="min-w-0">
-                                                <p className="truncate text-sm font-medium">{line.name}</p>
-                                                <p className="font-mono text-[11px] text-neutral-500">{line.sku}</p>
-                                            </div>
-                                            <div className="shrink-0 text-right">
-                                                {line.discount_amount > 0 && (
-                                                    <p className="text-[11px] text-neutral-500 line-through">{money.format(line.gross_base)}</p>
-                                                )}
-                                                <p className="text-sm font-semibold">{money.format(line.line_total)}</p>
-                                            </div>
-                                        </div>
-                                        <div className="mt-2 flex items-center justify-between gap-2">
-                                            <div className="flex items-center gap-1">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => changeQuantity(line.product_uuid, -1)}
-                                                    className="size-8 rounded-lg border border-neutral-700 text-lg leading-none hover:border-neutral-500"
-                                                    aria-label="Quitar uno"
-                                                >
-                                                    −
-                                                </button>
-                                                <span className="min-w-10 text-center text-sm font-medium">{formatQuantity(line.quantity)}</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => changeQuantity(line.product_uuid, 1)}
-                                                    className="flex size-8 items-center justify-center rounded-lg border border-neutral-700 hover:border-neutral-500"
-                                                    aria-label="Agregar uno"
-                                                >
-                                                    <Plus className="size-4" />
-                                                </button>
-                                            </div>
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-xs text-neutral-500">{money.format(Number(line.unit_price))} c/u</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        setDiscountEditing(discountEditing === line.product_uuid ? null : line.product_uuid)
-                                                    }
-                                                    className={`rounded-lg p-1.5 transition-colors ${
-                                                        line.discount_amount > 0
-                                                            ? 'bg-amber-500/15 text-amber-300'
-                                                            : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200'
-                                                    }`}
-                                                    aria-label="Descuento de línea"
-                                                >
-                                                    <Percent className="size-4" />
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => removeLine(line.product_uuid)}
-                                                    className="rounded-lg p-1.5 text-neutral-500 hover:bg-neutral-800 hover:text-red-300"
-                                                    aria-label="Eliminar línea"
-                                                >
-                                                    <Trash2 className="size-4" />
-                                                </button>
-                                            </div>
-                                        </div>
-                                        {line.discount_amount > 0 && discountEditing !== line.product_uuid && (
-                                            <p className="mt-1 text-[11px] text-amber-300">
-                                                Descuento -{money.format(line.discount_amount)}
-                                                {line.discount_reason ? ` · ${line.discount_reason}` : ''}
-                                            </p>
-                                        )}
-                                        {discountEditing === line.product_uuid && (
-                                            <div className="mt-2 space-y-2 rounded-lg border border-neutral-800 bg-neutral-900/60 p-2 text-xs">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <select
-                                                        value={line.discount_type ?? 'percent'}
-                                                        onChange={(event) =>
-                                                            updateLineDiscount(line.product_uuid, {
-                                                                discount_type: event.target.value as 'percent' | 'amount',
-                                                            })
-                                                        }
-                                                        aria-label="Tipo de descuento"
-                                                        className="h-8 rounded-lg border border-neutral-700 bg-neutral-950 px-2 text-xs text-neutral-100 focus:border-emerald-500 focus:outline-none"
-                                                    >
-                                                        <option value="percent">%</option>
-                                                        <option value="amount">$</option>
-                                                    </select>
-                                                    <input
-                                                        type="number"
-                                                        min="0"
-                                                        max={line.discount_type === 'percent' ? 100 : undefined}
-                                                        step="0.01"
-                                                        value={line.discount_value ?? '0'}
-                                                        onChange={(event) =>
-                                                            updateLineDiscount(line.product_uuid, { discount_value: event.target.value })
-                                                        }
-                                                        data-testid={`pos-line-discount-${line.product_uuid}`}
-                                                        className="h-8 w-20 rounded-lg border border-neutral-700 bg-neutral-950 px-2 text-right text-xs text-neutral-100 focus:border-emerald-500 focus:outline-none"
-                                                    />
-                                                    <input
-                                                        type="text"
-                                                        maxLength={120}
-                                                        value={line.discount_reason ?? ''}
-                                                        onChange={(event) =>
-                                                            updateLineDiscount(line.product_uuid, { discount_reason: event.target.value })
-                                                        }
-                                                        placeholder="Motivo (opcional)"
-                                                        className="h-8 min-w-0 flex-1 rounded-lg border border-neutral-700 bg-neutral-950 px-2 text-xs text-neutral-100 focus:border-emerald-500 focus:outline-none"
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setDiscountEditing(null)}
-                                                        className="h-8 rounded-lg border border-neutral-700 px-2 text-xs text-neutral-300 hover:border-neutral-500"
-                                                    >
-                                                        Listo
-                                                    </button>
-                                                </div>
-                                                <div className="flex items-center justify-between text-[11px] text-neutral-500">
-                                                    <span>
-                                                        {activeCashier && ['owner', 'admin'].includes(activeCashier.role)
-                                                            ? 'Sin límite de descuento'
-                                                            : `Límite de descuento: ${discountLimitForCashier}%`}
-                                                    </span>
-                                                    {line.discount_amount > 0 && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                updateLineDiscount(line.product_uuid, {
-                                                                    discount_type: 'percent',
-                                                                    discount_value: '0',
-                                                                    discount_reason: '',
-                                                                })
-                                                            }
-                                                            className="text-red-300 hover:underline"
-                                                        >
-                                                            Quitar descuento
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </div>
-
-                    <div className="shrink-0 space-y-2 border-t border-neutral-800 p-4 text-sm">
-                        <div className="flex justify-between text-neutral-400">
-                            <span>Subtotal</span>
-                            <span>{money.format(totals.subtotal)}</span>
-                        </div>
-                        {totals.discount_total > 0 && (
-                            <div className="flex justify-between text-amber-300">
-                                <span>Descuento</span>
-                                <span>-{money.format(totals.discount_total)}</span>
-                            </div>
-                        )}
-                        <div className="flex justify-between text-neutral-400">
-                            <span>Impuestos</span>
-                            <span>{money.format(totals.tax_total)}</span>
-                        </div>
-                        <div className="flex justify-between border-t border-neutral-800 pt-2 text-lg font-semibold">
-                            <span>Total</span>
-                            <span>{money.format(totals.total)}</span>
-                        </div>
-                        {discountError && (
-                            <p
-                                data-testid="pos-discount-error"
-                                className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
-                            >
-                                {discountError}
-                            </p>
-                        )}
-                        <button
-                            type="button"
-                            data-testid="pos-pay-open"
-                            onClick={openPayment}
-                            disabled={
-                                cart.length === 0 || cashSession?.status !== 'open' || !cashierUnlocked || !activeCashier || discountError !== null
-                            }
-                            className="mt-2 h-12 w-full rounded-xl bg-emerald-500 text-base font-semibold text-neutral-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                            Cobrar (F4)
-                        </button>
-                        <p className="text-center text-[11px] text-neutral-500">F2 buscar · F4 cobrar</p>
-                    </div>
-                </aside>
-            </main>
+            <PosRail
+                activeView={activeView}
+                onNavigate={setActiveView}
+                queuedCount={queuedCount}
+                hasOpenCashSession={cashSession?.status === 'open'}
+                cashierUnlocked={cashierUnlocked}
+                hasActiveCashier={activeCashier !== null}
+                cashBusy={cashBusy}
+                online={online}
+                syncStatus={syncStatus.status}
+                fullscreenSupported={fullscreenSupported}
+                isFullscreen={isFullscreen}
+                onQueue={() => setQueueOpen(true)}
+                onCashMovement={() => setCashMovementOpen(true)}
+                onReturns={openReturnsModal}
+                onCloseCash={() => setCloseCashOpen(true)}
+                onLock={() => setCashierUnlocked(false)}
+                onSync={onSync}
+                onFullscreen={() => void toggleFullscreen()}
+                onUnpair={unpair}
+            />
 
             {paymentOpen && (
                 <PaymentModal
@@ -1241,6 +1084,7 @@ export default function PosSaleScreen({
                     currency={activeCurrency}
                     submitting={submitting}
                     error={submitError}
+                    initialMethod={paymentType}
                     onSubmit={(submission) => void handlePaymentSubmit(submission)}
                     onClose={() => {
                         if (!submitting) {
@@ -1302,6 +1146,7 @@ export default function PosSaleScreen({
             {holdsOpen && (
                 <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm sm:items-center">
                     <div
+                        data-testid="pos-holds-modal"
                         className="w-full max-w-lg rounded-2xl border border-neutral-800 bg-neutral-900 shadow-2xl"
                         role="dialog"
                         aria-modal="true"
@@ -1326,7 +1171,10 @@ export default function PosSaleScreen({
                                 <p className="text-center text-sm text-neutral-400">No hay ventas en espera.</p>
                             ) : (
                                 heldSales.map((hold) => {
-                                    const holdTotals = calculateCart(hold.cart).totals;
+                                    const holdTotals = calculateCart(
+                                        hold.cart,
+                                        evaluateAdjustmentExpression(hold.adjustment_expression ?? ''),
+                                    ).totals;
 
                                     return (
                                         <div
@@ -1364,14 +1212,15 @@ export default function PosSaleScreen({
                 </div>
             )}
 
-            {returnsOpen && activeCashier && cashierUnlocked && cashSession?.status === 'open' && (
+            {returnsOpen && activeCashier && cashierUnlocked && (
                 <ReturnModal
                     token={token}
                     currency={activeCurrency}
-                    cashSessionUuid={cashSession.uuid}
-                    cashSessionOpen
+                    cashSessionUuid={cashSession?.status === 'open' ? cashSession.uuid : null}
+                    cashSessionOpen={cashSession?.status === 'open'}
                     cashier={activeCashier}
-                    onClose={() => setReturnsOpen(false)}
+                    initialReceipt={returnInitialReceipt}
+                    onClose={closeReturnsModal}
                     onOutboxChanged={onOutboxChanged}
                     onUnauthorized={onUnauthorized}
                 />

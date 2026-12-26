@@ -24,8 +24,12 @@ controlled PWA updates, queue maintenance and intermittent-network E2E), basic r
 sales, profit, products, cashiers, cash sessions), manual cash movements (withdrawals, deposits,
 adjustments), advanced reports (inventory valuation/estimated rotation, purchases/suppliers with
 real payments/AP, CSV and Excel exports), scheduled reports by email, supplier payments, and
-real-time support chat (AI first line with human escalation), supplier payments, and automatic
-billing/paquetes (Stripe + MercadoPago, webhooks, 5-day grace, limits/features) are done.
+real-time support chat (AI first line with human escalation), supplier payments, automatic
+billing/paquetes (Stripe + MercadoPago, webhooks, 5-day grace, limits/features), line
+discounts/tips, account adjustments (`adjustment_amount` + `adjustment_reason` on sales, prorated
+into credit notes and reports/backoffice) and the terminal POS views Panel/Vender/Productos/Ventas
+(cart-centric Vender with calculator adjustment keypad, local dashboard without costs, offline
+sales/returns/queue) are done.
 Remaining: production billing credentials, cloud/AI OCR provider credentials/real validation
 (optional), and CFDI/PAC fiscal invoicing (deferred).
 `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
@@ -321,6 +325,23 @@ fail with `Vite manifest not found`.
   and included in cash sale payments for cash-session expected amounts. Keep the PHP formula and
   `resources/js/pos/pricing.ts` (`calculateLine`) exactly aligned, and expose the cashier limit in
   `pair`/`me` (`discounts.cashier_limit_percent`) stored in Dexie `meta.discounts`.
+- Account adjustment is `sales.adjustment_amount` (signed decimal after taxes) + optional
+  `sales.adjustment_reason` (max 120 chars, `PushSalesRequest` must whitelist both fields). Server
+  `SaleSyncService` computes `total = lines_total + adjustment_amount`, rejects negative totals,
+  rejects non-numeric adjustments, requires identified cashier and enforces `PosDiscountPolicy::
+  accountAdjustmentError` (negative adjustment <= cashier limit percent of pre-adjustment total;
+  owner/admin unlimited; positive allowed) and ignores reason when adjustment is 0; missing field
+  = 0 for legacy queued sales. `totals.total` includes adjustment; payments validate against
+  `total + tip_amount`. Client math lives in `pricing.ts` (`calculateCart(lines, adjustmentAmount)`
+  and safe `evaluateArithmeticExpression`/`evaluateAdjustmentExpression` for the calculator keypad,
+  no eval/Function). `PosReceipt` carries `adjustment_amount`/`adjustment_reason`; detail in
+  `/app/sales/{sale}` shows them. Returns prorate the sale adjustment proportionally to returned
+  line base total (remainder on the final return so full returns equal `sales.total`);
+  `credit_notes.adjustment_amount` stores the share and `total`/`refund_amount` include it; local
+  POS `returns.ts`/`ReturnModal` mirrors the same formula. Reports include `adjustment_total`,
+  `returns_adjustment_total`, `net_adjustment` (gross profit includes net adjustment) and cashier
+  adjustment column; CSV/Excel summary reflects them. Cash expected uses actual payments/refunds
+  (already adjusted) and credit note refund_amount including prorated adjustment.
 - `Tenant` carries `currency` and `timezone`; use those for tenant-facing money/dates, not global config.
 
 ## Frontend / Inertia
@@ -424,7 +445,23 @@ fail with `Vite manifest not found`.
   those checks in sync with route permissions and never rely on UI hiding for security.
 - The POS PWA shell lives in `resources/js/pos/` (own Vite entry `resources/js/pos/main.tsx`, Blade
   `resources/views/pos.blade.php`, `App\Http\Controllers\Pos\PosShellController` at `/pos` behind
-  `tenant.required`, no Inertia/Ziggy). Local data is Dexie in `resources/js/pos/db.ts` keyed by
+  `tenant.required`, no Inertia/Ziggy). `PosTerminal.tsx` is the shell holding the cart and
+  adjustment expression/reason state across views, with right-hand icon rail `PosRail.tsx`
+  (accessible labels/testids `pos-nav-dashboard/sell/products/sales`, plus queue/movement/returns/
+  close-cash/lock/sync/fullscreen/unpair) and views `PosDashboardView.tsx` (today metrics from
+  Dexie offline: sales, tickets, average, payment methods, expected cash, cash/cashier/sync/queue
+  status, low stock, top products, recent sales; no costs/profit), `PosCartView.tsx` (Vender is the
+  initial view after cashier unlock: wide cart cards with initials placeholder, stepper, delete,
+  line discounts, held sales; right panel search/F2 dropdown, Tipo select preselecting
+  PaymentModal initial method while keeping tips/mixed payments/keypad, summary with Subtotal/
+  Impuestos/Ajuste/Total, calculator keypad for adjustment expression and optional reason, Cobrar/
+  F4), `PosProductsView.tsx` (local read-only catalog search/category filter, stock/low-stock
+  badges, click adds to cart and navigates to Vender, `pos-product-${sku}`) and `PosSalesView.tsx`
+  (30-day local history merging receipts + outbox, folio/date/status/method/cashier filters,
+  detail modal, reprint via `ReceiptModal`, return via `ReturnModal` optional `initialReceipt`,
+  queued/rejected errors visible without duplicating `QueueModal`). `reporting.ts` builds local
+  dashboard/history data. `PosSaleScreen.tsx` was removed in favor of these components. Local
+  data is Dexie in `resources/js/pos/db.ts` keyed by
   UUID (catalog, stocks, `cashiers`, `outbox`, `receipts`, `meta`, `cash_events`, `credit_notes`,
   `return_outbox`, `cash_movements`), incremental pull in `resources/js/pos/sync.ts` (cursor
   advances only when `has_more=false`; applies `cashiers` bulkPut and `cashiers` tombstones),
@@ -440,9 +477,22 @@ fail with `Vite manifest not found`.
   `createLocalReturn`, local stock restore on sync), and local maintenance in `maintenance.ts`
   (receipt retention 30 days, rejected receipt purge/discard,
   `requestPersistentStorage`/`getStorageStatus`).
-  Components: `PosSaleScreen`, `PaymentModal`, `ReceiptModal`, `NumericKeypad`, `PairingScreen`,
+  Components: `PosTerminal`, `PosRail`, `PosDashboardView`, `PosCartView`, `PosProductsView`,
+  `PosSalesView`, `PaymentModal`, `ReceiptModal`, `NumericKeypad`, `PairingScreen`,
   `OpenCashSessionModal`, `CloseCashSessionModal`, `CashClosedSummaryModal`, `CashierUnlockModal`,
-  `CashMovementModal`, `ReturnModal`, `QueueModal`.
+  `CashMovementModal`, `ReturnModal`, `QueueModal` (old `PosSaleScreen.tsx` removed).
+  `PosCartView` and `PaymentModal` keep `initialMethod` from Vender's Tipo selector while preserving
+  tip, cash received/change and multiple payment rows; `ReceiptModal` prints the adjustment line
+  and reason; `ReturnModal` accepts optional `initialReceipt` (from Ventas detail) and shows the
+  proportional adjustment share; held sales persist cart + adjustment expression/reason in
+  `meta.held_sales`. Keep existing data-testids (`pos-product-${sku}`, `pos-pay-open`,
+  `pos-payment-submit`, `pos-received-input`, `pos-change`, `pos-receipt`, `pos-queue-open`,
+  `pos-cash-*`, `pos-cashier-*`, `pos-return-*`, etc.) and add new ones with `pos-` prefix. E2E
+  `pos-terminal.spec.ts` pairs with `terminalPairingCode`/`terminalDeviceName` (second POS device
+  created/reset by `tests/e2e/prepare.php`), writes screenshots to `test-results/pos-*.png` and
+  covers dashboard empty/full, navigation without losing cart, products add, adjustment keypad,
+  offline queued adjusted sale, sales detail/reprint/return and expected cash; `pos-sale.spec.ts`
+  adds products via the Vender search results (`pos-search-result-${sku}`).
   Held sales live in `meta` key `held_sales`; the active/closed cash session lives in `meta` key
   `cash_session` with `cash_events` queued in Dexie. The POS requires a selected cashier unlocked
   with PIN (re-locks on reload; header lets lock/change cashier) before opening cash or charging,
@@ -695,9 +745,13 @@ fail with `Vite manifest not found`.
 - Line discounts and tips are covered in `DiscountTipTest`: server re-computation of percent
   discounts and tip, payment mismatch against total+tip, cashier limit vs owner override, rejected
   discount without cashier/invalid values, handshake `discounts.cashier_limit_percent`, and credit
-  note refunds using proportional discounted line totals while excluding tip. The POS discount
-  editor/PaymentModal tip/receipt math has no unit harness; keep `tsc` + build green and update the
-  manual E2E when changing it.
+  note refunds using proportional discounted line totals while excluding tip. Account adjustment
+  is covered in `SaleAdjustmentTest`: positive/negative/idempotent/legacy-zero push, non-numeric
+  and negative-total rejection, cashier limit vs owner unlimited, prorated returns with
+  `adjustment_amount` reconciling to sale total, cash expected with adjusted payments/refunds,
+  backoffice sale/credit-note display and report summary adjustment totals. The POS discount
+  editor/PaymentModal tip/receipt math and the new terminal views have no unit harness; keep
+  `tsc` + build green and update `pos-sale.spec.ts` / `pos-terminal.spec.ts` when changing them.
 - Offline hardening (4C: retries/backoff, queue modal, persistent storage, SW update banner,
   preclaimed numbering ranges) has no Vitest harness; keep `tsc` + build green and update the
   manual Playwright POS spec when changing it. `PosShellTest` still covers shell/manifest/SW route

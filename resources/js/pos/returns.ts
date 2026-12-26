@@ -13,6 +13,59 @@ export interface SelectedReturnLine {
     tax_included: boolean;
 }
 
+export function getReceiptBaseTotal(receipt: PosReceipt): number {
+    return round2(receipt.items.reduce((sum, item) => sum + Number(item.line_total), 0));
+}
+
+export async function getSaleReturnContext(saleUuid: string): Promise<{ returnedBase: number; adjustmentRefunded: number }> {
+    const notes = await db.credit_notes.filter((note) => note.sale_uuid === saleUuid && note.status !== 'rejected').toArray();
+    let returnedBase = 0;
+    let adjustmentRefunded = 0;
+
+    for (const note of notes) {
+        adjustmentRefunded = round2(adjustmentRefunded + Number(note.adjustment_amount ?? 0));
+
+        for (const item of note.items) {
+            returnedBase = round2(returnedBase + Number(item.line_total));
+        }
+    }
+
+    return { returnedBase, adjustmentRefunded };
+}
+
+/**
+ * Porción del ajuste de la venta que corresponde a una devolución. El ajuste
+ * (positivo o negativo) se reparte de forma proporcional al total de líneas
+ * devueltas sobre el total de líneas de la venta; la última devolución que
+ * completa la venta recibe el remanente para que el reembolso total cuadre
+ * exactamente con `sale.total`. Debe coincidir con CreditNoteManager en PHP.
+ */
+export function calculateReturnAdjustmentShare(params: {
+    saleAdjustment: number;
+    saleBaseTotal: number;
+    previousReturnedBase: number;
+    previousAdjustmentRefunded: number;
+    currentReturnedBase: number;
+}): number {
+    const adjustment = round2(params.saleAdjustment);
+    const saleBase = round2(params.saleBaseTotal);
+
+    if (Math.abs(adjustment) < 0.0001 || saleBase <= 0) {
+        return 0;
+    }
+
+    const cumulativeBase = round2(params.previousReturnedBase + params.currentReturnedBase);
+    const ratio = Math.max(0, Math.min(1, cumulativeBase / saleBase));
+    const targetCumulative = Math.abs(cumulativeBase - saleBase) < 0.005 ? adjustment : round2(adjustment * ratio);
+    const share = round2(targetCumulative - round2(params.previousAdjustmentRefunded));
+
+    return Object.is(share, -0) ? 0 : share;
+}
+
+export function refundTotalWithAdjustment(baseTotal: number, adjustmentShare: number): number {
+    return Math.max(0, round2(baseTotal + adjustmentShare));
+}
+
 export async function getReturnedQuantities(saleUuid: string): Promise<Record<string, number>> {
     const notes = await db.credit_notes.filter((note) => note.sale_uuid === saleUuid && note.status !== 'rejected').toArray();
     const quantities: Record<string, number> = {};
@@ -73,6 +126,16 @@ export async function createLocalReturn(params: {
     const uuid = crypto.randomUUID();
     const returnedAt = new Date().toISOString();
     const notes = params.notes.trim() !== '' ? params.notes.trim() : null;
+    const previous = await getSaleReturnContext(params.receipt.uuid);
+    const adjustmentShare = calculateReturnAdjustmentShare({
+        saleAdjustment: Number(params.receipt.adjustment_amount ?? 0),
+        saleBaseTotal: getReceiptBaseTotal(params.receipt),
+        previousReturnedBase: previous.returnedBase,
+        previousAdjustmentRefunded: previous.adjustmentRefunded,
+        currentReturnedBase: total,
+    });
+    const refundTotal = refundTotalWithAdjustment(total, adjustmentShare);
+    const appliedAdjustmentShare = round2(refundTotal - total);
     const payload: PosReturnPayload = {
         uuid,
         sale_uuid: params.receipt.uuid,
@@ -104,8 +167,9 @@ export async function createLocalReturn(params: {
         folio: null,
         subtotal: subtotal.toFixed(2),
         tax_total: taxTotal.toFixed(2),
-        total: total.toFixed(2),
-        refund_amount: total.toFixed(2),
+        total: refundTotal.toFixed(2),
+        refund_amount: refundTotal.toFixed(2),
+        adjustment_amount: appliedAdjustmentShare.toFixed(2),
         items,
         error: null,
     };
@@ -176,6 +240,7 @@ export async function markReturnSynced(uuid: string, creditNote: PosCreditNoteRe
         tax_total: creditNote.tax_total,
         total: creditNote.total,
         refund_amount: creditNote.refund_amount,
+        adjustment_amount: creditNote.adjustment_amount ?? local.adjustment_amount ?? '0.00',
         returned_at: creditNote.returned_at ?? local.returned_at,
         notes: creditNote.notes,
         cashier_name: creditNote.cashier_name ?? local.cashier_name,

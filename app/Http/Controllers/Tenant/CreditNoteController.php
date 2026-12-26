@@ -32,6 +32,7 @@ class CreditNoteController extends TenantController
                 'sale_folio' => $note->sale?->folio(),
                 'refund_method' => $note->refund_method,
                 'refund_amount' => $note->refund_amount,
+                'adjustment_amount' => $note->adjustment_amount,
                 'total' => $note->total,
                 'source' => $note->source,
                 'cashier' => $note->cashier_name,
@@ -67,6 +68,7 @@ class CreditNoteController extends TenantController
                 'tax_total' => $creditNote->tax_total,
                 'total' => $creditNote->total,
                 'refund_amount' => $creditNote->refund_amount,
+                'adjustment_amount' => $creditNote->adjustment_amount,
                 'returned_at' => $creditNote->returned_at?->toIso8601String(),
                 'notes' => $creditNote->notes,
                 'sale' => $creditNote->sale === null ? null : [

@@ -182,6 +182,15 @@ export default function ReceiptModal({ receipt, currency, onClose }: ReceiptModa
                                 <span>Impuestos</span>
                                 <span>{money(receipt.tax_total)}</span>
                             </div>
+                            {Number(receipt.adjustment_amount ?? 0) !== 0 && (
+                                <>
+                                    <div className="flex justify-between" data-testid="receipt-adjustment">
+                                        <span>Ajuste a la cuenta</span>
+                                        <span>{money(receipt.adjustment_amount ?? '0.00')}</span>
+                                    </div>
+                                    {receipt.adjustment_reason && <p className="text-[10px]">Motivo: {receipt.adjustment_reason}</p>}
+                                </>
+                            )}
                             <div className="flex justify-between text-[13px] font-bold">
                                 <span>TOTAL</span>
                                 <span>{money(receipt.total)}</span>

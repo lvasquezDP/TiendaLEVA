@@ -4,8 +4,6 @@ import { formatMoney, round2 } from '../pricing';
 import type { PosSalePaymentPayload } from '../types';
 import NumericKeypad from './NumericKeypad';
 
-type PaymentMethod = 'cash' | 'card' | 'transfer';
-
 interface PaymentRow {
     id: PaymentMethod;
     method: PaymentMethod;
@@ -21,11 +19,21 @@ export interface PaymentSubmission {
     tipAmount: string;
 }
 
+export type PaymentMethod = 'cash' | 'card' | 'transfer';
+
+export interface PaymentSubmission {
+    payments: PosSalePaymentPayload[];
+    cashReceived: string | null;
+    change: string | null;
+    tipAmount: string;
+}
+
 interface PaymentModalProps {
     total: number;
     currency: string;
     submitting: boolean;
     error: string | null;
+    initialMethod?: PaymentMethod;
     onSubmit: (submission: PaymentSubmission) => void;
     onClose: () => void;
 }
@@ -46,14 +54,16 @@ function sanitizeDecimal(value: string): string {
     return rest.length > 0 ? `${integer}.${decimals.slice(0, 2)}` : integer;
 }
 
-export default function PaymentModal({ total, currency, submitting, error, onSubmit, onClose }: PaymentModalProps) {
+export default function PaymentModal({ total, currency, submitting, error, initialMethod = 'cash', onSubmit, onClose }: PaymentModalProps) {
     const [tipRaw, setTipRaw] = useState('');
     const tip = round2(Math.max(0, Number(tipRaw.replace(',', '.')) || 0));
     const payableTotal = round2(total + tip);
-    const [rows, setRows] = useState<PaymentRow[]>([{ id: 'cash', method: 'cash', amount: total.toFixed(2), received: '', reference: '' }]);
+    const [rows, setRows] = useState<PaymentRow[]>([
+        { id: initialMethod, method: initialMethod, amount: total.toFixed(2), received: '', reference: '' },
+    ]);
     const [activeField, setActiveField] = useState<{ rowId: PaymentMethod; field: 'amount' | 'received' } | null>({
-        rowId: 'cash',
-        field: 'received',
+        rowId: initialMethod,
+        field: initialMethod === 'cash' ? 'received' : 'amount',
     });
 
     const sum = round2(rows.reduce((acc, row) => acc + (Number(row.amount) || 0), 0));

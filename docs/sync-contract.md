@@ -8,7 +8,8 @@
 > `POST /api/pos/sync/cash-sessions`, movimientos manuales de efectivo con
 > `POST /api/pos/sync/cash-movements`, atribución de cajero en ventas/cajas, devoluciones/notas de
 > crédito con `POST /api/pos/sync/returns` y endurecimiento offline de la terminal). La PWA POS en
-> `/pos` (caja offline, cajero/PIN, devoluciones, descuentos, propina, movimientos manuales y
+> `/pos` (caja offline, cajero/PIN, devoluciones, descuentos, propina, ajuste a la cuenta con
+> teclado tipo calculadora, movimientos manuales, vistas Panel/Vender/Productos/Ventas y
 > cola/reintentos offline) y el backoffice de ventas/cajas/equipo/devoluciones ya existen.
 
 ## 1. Principios
@@ -278,6 +279,8 @@ Request:
       "cash_session_uuid": "660e8400-e29b-41d4-a716-446655440000",
       "cashier_uuid": "770e8400-e29b-41d4-a716-446655440000",
       "tip_amount": "20.00",
+      "adjustment_amount": "15.00",
+      "adjustment_reason": "Cargo por envío",
       "notes": "Venta mostrador",
       "items": [
         {
@@ -327,6 +330,25 @@ Request:
   pagos se compara contra `total + tip_amount` (no contra `total`); una diferencia marca
   `payments_mismatch` con el total exigible en `server`. La propina no forma parte de `subtotal` ni
   `total`, no se devuelve en notas de crédito y sí suma en los pagos en efectivo de la caja.
+- `adjustment_amount` (opcional, firmado) es el **ajuste a la cuenta** posterior a impuestos y
+  separado de descuentos por línea y propina: `total = subtotal + tax_total + adjustment_amount`
+  (donde `subtotal + tax_total` ya es la suma de `line_total` con descuentos de línea aplicados).
+  El POS lo captura con el teclado tipo calculadora (expresiones `+ - * /` con precedencia estándar,
+  redondeadas a 2 decimales) y el servidor lo recalcula/valida. El total nunca puede quedar
+  negativo: si `total < 0` la venta se rechaza sin guardar nada. Un ajuste negativo (descuento a la
+  cuenta) exige cajero identificado y respeta el límite de descuento del rol `cashier` (porcentaje
+  efectivo `|adjustment_amount| / total_de_líneas_antes_del_ajuste` contra
+  `POS_CASHIER_DISCOUNT_LIMIT_PERCENT`, vía `PosDiscountPolicy::accountAdjustmentError`); `owner` y
+  `admin` no tienen límite. Un ajuste positivo no tiene límite. `adjustment_reason` es opcional
+  (máximo 120 caracteres) y solo se guarda cuando el ajuste es distinto de cero. Ventas antiguas en
+  cola que omiten `adjustment_amount` valen `0.00`. El ajuste queda en `sales.adjustment_amount` /
+  `sales.adjustment_reason`; `totals.total` enviado por el cliente y devuelto por el servidor ya lo
+  incluye, por lo que un `totals` sin el ajuste marca `totals_mismatch`. Los pagos se validan contra
+  `total + tip_amount`; el efectivo esperado de caja sigue usando los pagos y reembolsos reales, que
+  ya reflejan el total ajustado. Los reportes exponen `adjustment_total`, `net_adjustment` y
+  `returns_adjustment_total`, y la utilidad bruta del resumen incorpora el ajuste neto; los
+  reportes por producto y cajero siguen agrupando líneas/montos cobrados reales (el bruto por
+  cajero ya incluye el ajuste porque sale de `sales.total`).
 - La sucursal y el almacén de la venta son los de la terminal autenticada (`PosDevice`); no se
   aceptan IDs de sucursal/almacén en el payload.
 - Cada línea referencia el producto por `product_uuid` del tenant. `tax_rate` y `tax_included` son
@@ -356,7 +378,9 @@ Respuesta `200`:
       "cashier_name": "Cajera Ana",
       "discount_total": "30.00",
       "tip_amount": "20.00",
-      "totals": { "subtotal": "270.00", "tax_total": "43.20", "total": "313.20" },
+      "adjustment_amount": "15.00",
+      "adjustment_reason": "Cargo por envío",
+      "totals": { "subtotal": "270.00", "tax_total": "43.20", "total": "328.20" },
       "review_reasons": [],
       "errors": []
     }
@@ -580,6 +604,7 @@ Respuesta `200`:
         "source": "pos",
         "refund_method": "cash",
         "refund_amount": "116.00",
+        "adjustment_amount": "0.00",
         "subtotal": "100.00",
         "tax_total": "16.00",
         "total": "116.00",
@@ -618,6 +643,16 @@ Reglas:
   cantidad devuelta y **sin** incluir la propina; **nunca** confía en totales del cliente. No se
   puede devolver más cantidad de la vendida menos devoluciones previas (acumulado entre notas); si
   se excede responde `rejected`. Cada línea de la nota guarda `discount_amount` como snapshot.
+- **Ajuste a la cuenta en devoluciones (criterio proporcional):** si la venta tiene
+  `adjustment_amount` distinto de cero, cada devolución incluye su parte proporcional al total de
+  líneas devueltas sobre el total de líneas originales de la venta. La nota guarda
+  `adjustment_amount` (con signo) y `total`/`refund_amount = líneas devueltas + adjustment_amount`;
+  la devolución que completa la venta recibe el remanente por redondeo, de modo que la suma de
+  `refund_amount` de todas las notas de una venta completamente devuelta cuadra exactamente con
+  `sales.total`. `subtotal` y `tax_total` de la nota siguen siendo los de las líneas devueltas
+  (sin ajuste). Los reembolsos en efectivo restan `refund_amount` (incluido el ajuste prorrateado)
+  del esperado de la caja; el POS replica la misma fórmula en `returns.ts`/`ReturnModal` y el
+  criterio está cubierto en `SaleAdjustmentTest`.
 - `refund_method` es `cash`, `card` o `transfer`. Con rol `cashier` debe existir entre los métodos
   de pago de la venta original; solo `owner`/`admin` pueden reembolsar con un método distinto
   (override). En backoffice el permiso equivalente es `returns.refund_override`.

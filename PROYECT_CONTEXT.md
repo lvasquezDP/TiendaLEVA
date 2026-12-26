@@ -1,7 +1,8 @@
 # PROYECT_CONTEXT.md — TiendaLEVA
 
 > Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
-> Última actualización: **2026-12-23** (lectura de tickets de proveedor con Tesseract en Docker).
+> Última actualización: **2026-12-26** (ajuste a la cuenta de punta a punta y terminal POS con
+> vistas Panel/Vender/Productos/Ventas).
 >
 > Leyenda:
 > - `[x]` hecho y probado.
@@ -454,6 +455,20 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       cajero identificado. Propina opcional (`tip_amount`) separada del total de productos, validada
       contra pagos (`total + tip_amount`), incluida en tickets y efectivo de caja pero excluida de
       notas de crédito; devoluciones aplican descuento proporcional por cantidad.
+- [x] Tanda 2026-12-26: ajuste a la cuenta (`sales.adjustment_amount` firmado después de
+      impuestos + `sales.adjustment_reason` opcional, separado de descuentos por línea y propina)
+      con `total = líneas + ajuste` nunca negativo, validación autoritativa en `SaleSyncService`,
+      límite de descuento del cajero para ajustes negativos (`PosDiscountPolicy::
+      accountAdjustmentError`, dueño/admin sin límite), payload offline/idempotente (ventas viejas
+      sin campo = 0), teclado tipo calculadora seguro en `pricing.ts`, ticket, detalle de venta,
+      reportes/exportaciones (`adjustment_total`, `net_adjustment`, `returns_adjustment_total`),
+      devoluciones proporcionales (`credit_notes.adjustment_amount`) que cuadran con `sales.total`
+      y efectivo esperado con pagos/reembolsos ajustados. Terminal POS `/pos` con riel de iconos y
+      vistas Panel (métricas locales offline sin costos/utilidad), Vender (carrito tipo tarjetas,
+      teclado de ajuste, Tipo integrado a `PaymentModal`, ventas en espera), Productos (catálogo
+      local solo lectura) y Ventas (historial local 30 días, detalle, reimpresión y devolución);
+      carrito y ajuste se conservan al navegar. Pruebas `SaleAdjustmentTest` y Playwright
+      `pos-sale.spec.ts`/`pos-terminal.spec.ts`; capturas en `test-results/pos-*.png`.
 - [~] PWA POS offline y UI de ventas/backoffice (Fases 3/4): POS `/pos` con carrito/pagos/ticket,
       descuentos por línea y propina, caja offline, cajero/PIN y devoluciones; backoffice de
       ventas/cajas/devoluciones/equipo, endurecimiento offline (4C), reportes básicos/avanzados
@@ -509,7 +524,10 @@ exportación CSV por cajero e impresión silenciosa pendiente).**
       con stock negativo y `needs_review`).
 - [~] Pruebas Playwright del flujo de venta: emparejamiento + venta en efectivo + ticket +
       devolución parcial + venta offline en cola/sincronización al reconectar en
-      `tests/e2e/pos-sale.spec.ts` (manual, no en CI aún; el SW está bloqueado en Playwright).
+      `tests/e2e/pos-sale.spec.ts`; navegación de terminal, Panel vacío/con ventas, Productos,
+      Vender con ajuste por teclado, venta offline con ajuste, Ventas con detalle/reimpresión/
+      devolución y efectivo esperado en `tests/e2e/pos-terminal.spec.ts` (manual, no en CI aún; el
+      SW está bloqueado en Playwright). Capturas de escritorio/tablet en `test-results/pos-*.png`.
 
 ## Fase 4 — POS offline (PWA)
 

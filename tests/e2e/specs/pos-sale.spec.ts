@@ -49,9 +49,8 @@ test('empareja una terminal, vende, devuelve y sincroniza una venta offline', as
     await expect(page.getByText('Cambio extra E2E')).toBeVisible();
     await page.getByTestId('pos-cash-movement-close').click();
 
-    const product = page.getByTestId(`pos-product-${state.productSku}`);
-    await expect(product).toBeVisible({ timeout: 15_000 });
-    await product.click();
+    await page.getByTestId('pos-search-input').fill(state.productSku);
+    await page.getByTestId(`pos-search-result-${state.productSku}`).click();
 
     await expect(page.getByTestId('pos-pay-open')).toBeEnabled();
     await page.getByTestId('pos-pay-open').click();
@@ -87,7 +86,8 @@ test('empareja una terminal, vende, devuelve y sincroniza una venta offline', as
     await page.context().setOffline(true);
     await expect(page.getByText('Sin conexión')).toBeVisible();
 
-    await product.click();
+    await page.getByTestId('pos-search-input').fill(state.productSku);
+    await page.getByTestId(`pos-search-result-${state.productSku}`).click();
     await expect(page.getByTestId('pos-pay-open')).toBeEnabled();
     await page.getByTestId('pos-pay-open').click();
     await page.getByTestId('pos-received-input').fill('500');

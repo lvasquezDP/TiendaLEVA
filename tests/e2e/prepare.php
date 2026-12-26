@@ -1907,15 +1907,24 @@ $pairing = $existing !== null
 $device = $pairing['device'];
 $pairingCode = $pairing['code'];
 
+$terminalDeviceName = 'Caja Terminal E2E';
+$existingTerminalDevice = $tenant->posDevices()->where('name', $terminalDeviceName)->first();
+$terminalPairing = $existingTerminalDevice !== null
+    ? ['device' => $existingTerminalDevice, 'code' => $deviceManager->refreshPairingCode($existingTerminalDevice)]
+    : $deviceManager->create($tenant, $branch, $warehouse, $terminalDeviceName);
+$terminalDevice = $terminalPairing['device'];
+$terminalPairingCode = $terminalPairing['code'];
+
 $cashSessionManager = app(CashSessionManager::class);
 
 CashSession::query()
     ->where('tenant_id', $tenant->id)
-    ->where('pos_device_id', $device->id)
+    ->whereIn('pos_device_id', [$device->id, $terminalDevice->id])
     ->where('status', 'open')
     ->get()
-    ->each(function (CashSession $session) use ($cashSessionManager, $device): void {
-        $cashSessionManager->push($device, [[
+    ->each(function (CashSession $session) use ($cashSessionManager, $device, $terminalDevice): void {
+        $sessionDevice = (int) $session->pos_device_id === (int) $terminalDevice->id ? $terminalDevice : $device;
+        $cashSessionManager->push($sessionDevice, [[
             'uuid' => $session->uuid,
             'type' => 'closed',
             'counted_amount' => 0,
@@ -1946,6 +1955,9 @@ echo json_encode([
     'deviceId' => $device->id,
     'deviceName' => $deviceName,
     'pairingCode' => $pairingCode,
+    'terminalDeviceId' => $terminalDevice->id,
+    'terminalDeviceName' => $terminalDeviceName,
+    'terminalPairingCode' => $terminalPairingCode,
     'cashierName' => $owner->name,
     'cashierPin' => '1234',
     'users' => [

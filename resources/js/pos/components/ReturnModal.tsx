@@ -1,9 +1,17 @@
 import { paymentMethodLabel } from '@/lib/sales';
 import { RotateCcw, Search, X } from 'lucide-react';
-import { FormEventHandler, useMemo, useState } from 'react';
+import { FormEventHandler, useEffect, useMemo, useState } from 'react';
 import { db } from '../db';
 import { calculateLine, formatDateTime, formatMoney, round2, round3 } from '../pricing';
-import { createLocalReturn, getReturnedQuantities, type SelectedReturnLine } from '../returns';
+import {
+    calculateReturnAdjustmentShare,
+    createLocalReturn,
+    getReceiptBaseTotal,
+    getReturnedQuantities,
+    getSaleReturnContext,
+    refundTotalWithAdjustment,
+    type SelectedReturnLine,
+} from '../returns';
 import { flushOutbox, isUnauthorized } from '../sales';
 import type { PosCashier, PosCreditNoteLocal, PosReceipt } from '../types';
 
@@ -13,6 +21,7 @@ interface ReturnModalProps {
     cashSessionUuid: string | null;
     cashSessionOpen: boolean;
     cashier: PosCashier;
+    initialReceipt?: PosReceipt | null;
     onClose: () => void;
     onOutboxChanged: () => void;
     onUnauthorized: () => void;
@@ -36,6 +45,7 @@ export default function ReturnModal({
     cashSessionUuid,
     cashSessionOpen,
     cashier,
+    initialReceipt = null,
     onClose,
     onOutboxChanged,
     onUnauthorized,
@@ -46,6 +56,7 @@ export default function ReturnModal({
     const [receipt, setReceipt] = useState<PosReceipt | null>(null);
     const [productUuids, setProductUuids] = useState<Array<string | null>>([]);
     const [returnedQuantities, setReturnedQuantities] = useState<Record<string, number>>({});
+    const [returnContext, setReturnContext] = useState({ returnedBase: 0, adjustmentRefunded: 0 });
     const [quantities, setQuantities] = useState<Record<number, string>>({});
     const [refundMethod, setRefundMethod] = useState('cash');
     const [notes, setNotes] = useState('');
@@ -113,7 +124,7 @@ export default function ReturnModal({
     const totals = useMemo(() => {
         let subtotal = 0;
         let taxTotal = 0;
-        let total = 0;
+        let baseTotal = 0;
 
         for (const line of selectedLines) {
             const calculated = calculateLine(
@@ -126,11 +137,80 @@ export default function ReturnModal({
             );
             subtotal = round2(subtotal + calculated.subtotal);
             taxTotal = round2(taxTotal + calculated.tax);
-            total = round2(total + calculated.total);
+            baseTotal = round2(baseTotal + calculated.total);
         }
 
-        return { subtotal, tax_total: taxTotal, total };
-    }, [selectedLines]);
+        const adjustmentShare = receipt
+            ? calculateReturnAdjustmentShare({
+                  saleAdjustment: Number(receipt.adjustment_amount ?? 0),
+                  saleBaseTotal: getReceiptBaseTotal(receipt),
+                  previousReturnedBase: returnContext.returnedBase,
+                  previousAdjustmentRefunded: returnContext.adjustmentRefunded,
+                  currentReturnedBase: baseTotal,
+              })
+            : 0;
+        const total = refundTotalWithAdjustment(baseTotal, adjustmentShare);
+
+        return { subtotal, tax_total: taxTotal, adjustment_amount: round2(total - baseTotal), total };
+    }, [selectedLines, receipt, returnContext]);
+
+    const hydrateReceipt = async (found: PosReceipt) => {
+        const resolved = await Promise.all(
+            found.items.map(async (item) => {
+                if (item.product_uuid) {
+                    return item.product_uuid;
+                }
+
+                if (!item.sku) {
+                    return null;
+                }
+
+                const product = await db.products.where('sku').equals(item.sku).first();
+
+                return product?.uuid ?? null;
+            }),
+        );
+
+        const [returned, context] = await Promise.all([getReturnedQuantities(found.uuid), getSaleReturnContext(found.uuid)]);
+        const methods = allowedRefundMethods(found, cashier);
+
+        setReceipt(found);
+        setProductUuids(resolved);
+        setReturnedQuantities(returned);
+        setReturnContext(context);
+        setQuantities({});
+        setNotes('');
+        setRefundMethod(methods[0] ?? 'cash');
+        setSearchError(null);
+        setFormError(null);
+        setResult(null);
+        setResultError(null);
+    };
+
+    useEffect(() => {
+        if (!initialReceipt) {
+            return;
+        }
+
+        let cancelled = false;
+
+        (async () => {
+            try {
+                if (!cancelled) {
+                    await hydrateReceipt(initialReceipt);
+                }
+            } catch {
+                if (!cancelled) {
+                    setSearchError('No se pudo preparar el ticket para devolución.');
+                }
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [initialReceipt]);
 
     const search: FormEventHandler = async (event) => {
         event.preventDefault();
@@ -165,31 +245,7 @@ export default function ReturnModal({
                 return;
             }
 
-            const resolved = await Promise.all(
-                found.items.map(async (item) => {
-                    if (item.product_uuid) {
-                        return item.product_uuid;
-                    }
-
-                    if (!item.sku) {
-                        return null;
-                    }
-
-                    const product = await db.products.where('sku').equals(item.sku).first();
-
-                    return product?.uuid ?? null;
-                }),
-            );
-
-            const returned = await getReturnedQuantities(found.uuid);
-            const methods = allowedRefundMethods(found, cashier);
-
-            setReceipt(found);
-            setProductUuids(resolved);
-            setReturnedQuantities(returned);
-            setQuantities({});
-            setNotes('');
-            setRefundMethod(methods[0] ?? 'cash');
+            await hydrateReceipt(found);
         } catch {
             setSearchError('No se pudo consultar el ticket local.');
         } finally {
@@ -528,6 +584,12 @@ export default function ReturnModal({
                                 <span>Impuestos</span>
                                 <span>{money(totals.tax_total)}</span>
                             </div>
+                            {Math.abs(totals.adjustment_amount) > 0.001 && (
+                                <div className="flex justify-between text-neutral-400" data-testid="pos-return-adjustment">
+                                    <span>Ajuste a la cuenta (proporcional)</span>
+                                    <span>{money(totals.adjustment_amount)}</span>
+                                </div>
+                            )}
                             <div className="flex justify-between border-t border-neutral-800 pt-2 text-lg font-semibold">
                                 <span>Total a reembolsar</span>
                                 <span>{money(totals.total)}</span>

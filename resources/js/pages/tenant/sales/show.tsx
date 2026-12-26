@@ -64,6 +64,8 @@ interface SaleShowProps {
         discount_total: string;
         tax_total: string;
         total: string;
+        adjustment_amount: string;
+        adjustment_reason: string | null;
         tip_amount: string;
         sold_at: string | null;
         synced_at: string | null;
@@ -483,6 +485,15 @@ export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
                                     <span className="text-muted-foreground">Impuestos</span>
                                     <span>{money.format(Number(sale.tax_total))}</span>
                                 </div>
+                                {Number(sale.adjustment_amount) !== 0 && (
+                                    <div className="flex justify-between" data-testid="sale-adjustment">
+                                        <span className="text-muted-foreground">
+                                            Ajuste a la cuenta
+                                            {sale.adjustment_reason && <span className="block text-xs">Motivo: {sale.adjustment_reason}</span>}
+                                        </span>
+                                        <span>{money.format(Number(sale.adjustment_amount))}</span>
+                                    </div>
+                                )}
                                 <div className="flex justify-between border-t pt-2 text-base font-semibold">
                                     <span>Total</span>
                                     <span>{money.format(Number(sale.total))}</span>

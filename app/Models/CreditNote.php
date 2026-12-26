@@ -34,6 +34,7 @@ class CreditNote extends Model
         'tax_total',
         'total',
         'refund_amount',
+        'adjustment_amount',
         'notes',
         'returned_at',
     ];
@@ -49,6 +50,7 @@ class CreditNote extends Model
             'tax_total' => 'decimal:2',
             'total' => 'decimal:2',
             'refund_amount' => 'decimal:2',
+            'adjustment_amount' => 'decimal:2',
             'returned_at' => 'datetime',
         ];
     }

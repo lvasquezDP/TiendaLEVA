@@ -19,11 +19,14 @@ interface ReportSummary {
     tax_total: string;
     gross_sales: string;
     tip_total: string;
+    adjustment_total: string;
     returns_count: number;
     returns_subtotal: string;
     returns_tax_total: string;
     returns_total: string;
+    returns_adjustment_total: string;
     net_subtotal: string;
+    net_adjustment: string;
     net_sales: string;
     cost_total: string;
     returns_cost_total: string;
@@ -69,6 +72,7 @@ interface CashierReportRow {
     discount_total: string;
     gross_sales: string;
     tip_total: string;
+    adjustment_total: string;
     returns_count: number;
     returns_total: string;
     net_sales: string;
@@ -514,6 +518,10 @@ export default function ReportsIndex({ report, advancedEnabled, branches, filter
                                 <span className="text-muted-foreground">Impuestos</span>
                                 <span>{money.format(Number(summary.tax_total))}</span>
                             </div>
+                            <div className="flex justify-between" data-testid="report-summary-adjustment">
+                                <span className="text-muted-foreground">Ajuste a la cuenta</span>
+                                <span>{money.format(Number(summary.adjustment_total))}</span>
+                            </div>
                             <div className="flex justify-between border-t pt-2 font-medium">
                                 <span>Total vendido</span>
                                 <span>{money.format(Number(summary.gross_sales))}</span>
@@ -688,6 +696,7 @@ export default function ReportsIndex({ report, advancedEnabled, branches, filter
                                             <th className="px-3 py-2 font-medium">Cajero</th>
                                             <th className="px-3 py-2 text-right font-medium">Ventas</th>
                                             <th className="px-3 py-2 text-right font-medium">Bruto</th>
+                                            <th className="px-3 py-2 text-right font-medium">Ajustes</th>
                                             <th className="px-3 py-2 text-right font-medium">Devoluciones</th>
                                             <th className="px-3 py-2 text-right font-medium">Neto</th>
                                             <th className="px-3 py-2 text-right font-medium">Propinas</th>
@@ -700,6 +709,7 @@ export default function ReportsIndex({ report, advancedEnabled, branches, filter
                                                 <td className="px-3 py-2 font-medium">{row.cashier_name}</td>
                                                 <td className="px-3 py-2 text-right">{row.sales_count}</td>
                                                 <td className="px-3 py-2 text-right">{money.format(Number(row.gross_sales))}</td>
+                                                <td className="px-3 py-2 text-right">{money.format(Number(row.adjustment_total))}</td>
                                                 <td className="px-3 py-2 text-right">
                                                     {money.format(Number(row.returns_total))}
                                                     {row.returns_count > 0 && (

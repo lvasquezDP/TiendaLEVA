@@ -25,7 +25,10 @@ export interface CartTotals {
     subtotal: number;
     discount_total: number;
     tax_total: number;
+    base_total: number;
+    adjustment_amount: number;
     total: number;
+    negative: boolean;
 }
 
 export function round2(value: number): number {
@@ -70,7 +73,7 @@ export function calculateLine(
     return { subtotal, tax, total: round2(subtotal + tax), discount, gross_base: grossBase };
 }
 
-export function calculateCart(lines: CartLine[]): { lines: CalculatedLine[]; totals: CartTotals } {
+export function calculateCart(lines: CartLine[], adjustmentAmount = 0): { lines: CalculatedLine[]; totals: CartTotals } {
     const calculated = lines.map((line) => {
         const discountValue = Number(line.discount_value ?? 0);
         const result = calculateLine(
@@ -95,9 +98,137 @@ export function calculateCart(lines: CartLine[]): { lines: CalculatedLine[]; tot
     const subtotal = round2(calculated.reduce((sum, line) => sum + line.line_subtotal, 0));
     const discountTotal = round2(calculated.reduce((sum, line) => sum + line.discount_amount, 0));
     const taxTotal = round2(calculated.reduce((sum, line) => sum + line.line_tax, 0));
-    const total = round2(calculated.reduce((sum, line) => sum + line.line_total, 0));
+    const baseTotal = round2(calculated.reduce((sum, line) => sum + line.line_total, 0));
+    const parsedAdjustment = Number(adjustmentAmount);
+    const adjustment = round2(Number.isFinite(parsedAdjustment) ? parsedAdjustment : 0);
+    const rawTotal = round2(baseTotal + adjustment);
+    const total = Math.max(0, rawTotal);
 
-    return { lines: calculated, totals: { subtotal, discount_total: discountTotal, tax_total: taxTotal, total } };
+    return {
+        lines: calculated,
+        totals: {
+            subtotal,
+            discount_total: discountTotal,
+            tax_total: taxTotal,
+            base_total: baseTotal,
+            adjustment_amount: adjustment,
+            total,
+            negative: rawTotal < -0.0001,
+        },
+    };
+}
+
+/**
+ * Evaluador aritmético seguro para el teclado de ajuste (sin eval/Function).
+ * Soporta + - * / con precedencia estándar, decimales y signo unario, igual
+ * que la calculadora del sistema referente. Devuelve null si la expresión
+ * está incompleta o es inválida.
+ */
+export function evaluateArithmeticExpression(expression: string): number | null {
+    const input = expression.replace(/\s+/g, '');
+
+    if (input === '') {
+        return null;
+    }
+
+    let index = 0;
+
+    const fail = (): never => {
+        throw new Error('invalid-expression');
+    };
+
+    const parseNumber = (): number => {
+        const match = /^(\d+(?:\.\d*)?|\.\d+)/.exec(input.slice(index));
+
+        if (!match) {
+            return fail();
+        }
+
+        index += match[0].length;
+
+        return Number(match[0]);
+    };
+
+    const parseExpression = (): number => {
+        let value = parseTerm();
+
+        while (index < input.length && (input[index] === '+' || input[index] === '-')) {
+            const operator = input[index];
+            index += 1;
+            const right = parseTerm();
+            value = operator === '+' ? value + right : value - right;
+        }
+
+        return value;
+    };
+
+    const parseTerm = (): number => {
+        let value = parseFactor();
+
+        while (index < input.length && (input[index] === '*' || input[index] === '/')) {
+            const operator = input[index];
+            index += 1;
+            const right = parseFactor();
+
+            if (operator === '/') {
+                if (right === 0) {
+                    return fail();
+                }
+
+                value /= right;
+            } else {
+                value *= right;
+            }
+        }
+
+        return value;
+    };
+
+    const parseFactor = (): number => {
+        if (input[index] === '+') {
+            index += 1;
+            return parseFactor();
+        }
+
+        if (input[index] === '-') {
+            index += 1;
+            return -parseFactor();
+        }
+
+        if (input[index] === '(') {
+            index += 1;
+            const value = parseExpression();
+
+            if (input[index] !== ')') {
+                return fail();
+            }
+
+            index += 1;
+
+            return value;
+        }
+
+        return parseNumber();
+    };
+
+    try {
+        const result = parseExpression();
+
+        if (index !== input.length || !Number.isFinite(result)) {
+            return null;
+        }
+
+        return result;
+    } catch {
+        return null;
+    }
+}
+
+export function evaluateAdjustmentExpression(expression: string): number {
+    const result = evaluateArithmeticExpression(expression);
+    const rounded = result === null ? 0 : round2(result);
+
+    return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 export function buildCartLine(product: PosProduct, tax: PosTax | undefined, quantity: number): CartLine {
@@ -137,6 +268,21 @@ export function formatDateTime(iso: string | null | undefined): string {
     }
 
     return new Intl.DateTimeFormat('es', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
+}
+
+export function productInitials(name: string): string {
+    const words = name
+        .trim()
+        .split(/\s+/)
+        .filter((word) => word.length > 0);
+
+    if (words.length === 0) {
+        return '?';
+    }
+
+    const initials = words.length >= 2 ? `${words[0][0]}${words[1][0]}` : words[0].slice(0, 2);
+
+    return initials.toUpperCase();
 }
 
 export function describeReviewReason(reason: Record<string, unknown>): string {

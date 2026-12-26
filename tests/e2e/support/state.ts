@@ -37,6 +37,9 @@ export interface E2eState {
     deviceId: number;
     deviceName: string;
     pairingCode: string;
+    terminalDeviceId: number;
+    terminalDeviceName: string;
+    terminalPairingCode: string;
     cashierName: string;
     cashierPin: string;
     users: Record<E2eRole, E2eUser>;

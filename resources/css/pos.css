@@ -39,3 +39,78 @@
         display: none !important;
     }
 }
+
+/*
+ * Panel derecho de Vender compacto para alturas de tablet/pantalla chica
+ * (p. ej. 1024x768 o 1366x768): mantiene buscador, Tipo, resumen, motivo,
+ * expresión, teclado completo y Cobrar visibles y tocables sin scroll ni
+ * recorte. En escritorio alto (>= 861px) se conserva el tamaño original.
+ */
+@media (max-height: 860px) {
+    .pos-sell-aside .pos-sell-aside-body {
+        gap: 0.5rem;
+        padding: 0.6rem 0.75rem;
+    }
+
+    .pos-sell-aside .pos-sell-search {
+        height: 2.5rem;
+    }
+
+    .pos-sell-aside .pos-sell-type {
+        height: 2.25rem;
+    }
+
+    .pos-sell-aside .pos-sell-summary {
+        font-size: 0.8125rem;
+        line-height: 1.15rem;
+    }
+
+    .pos-sell-aside .pos-sell-summary > * + * {
+        margin-top: 0.125rem;
+    }
+
+    .pos-sell-aside .pos-sell-total {
+        padding-top: 0.3rem;
+        font-size: 1.125rem;
+        line-height: 1.3;
+    }
+
+    .pos-sell-aside .pos-sell-reason {
+        height: 2rem;
+        margin-top: 0.125rem;
+    }
+
+    .pos-sell-aside .pos-sell-display {
+        height: 2.5rem;
+        font-size: 1rem;
+    }
+
+    .pos-sell-aside .pos-sell-backspace {
+        height: 2.5rem;
+        width: 3rem;
+    }
+
+    .pos-sell-aside .pos-sell-keypad {
+        gap: 0.35rem;
+    }
+
+    .pos-sell-aside .pos-sell-key {
+        height: 2.3rem;
+        border-radius: 0.65rem;
+        font-size: 1rem;
+    }
+
+    .pos-sell-aside .pos-sell-aside-footer {
+        padding: 0.5rem 0.75rem;
+    }
+
+    .pos-sell-aside .pos-sell-pay {
+        height: 3rem;
+        border-radius: 0.75rem;
+        font-size: 1.05rem;
+    }
+
+    .pos-sell-aside .pos-sell-hint {
+        margin-top: 0.25rem;
+    }
+}

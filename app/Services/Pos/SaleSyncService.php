@@ -303,7 +303,39 @@ class SaleSyncService
         $subtotal = round($subtotal, 2);
         $discountTotal = round($discountTotal, 2);
         $taxTotal = round($taxTotal, 2);
-        $total = round($total, 2);
+        $linesTotal = round($total, 2);
+        $adjustmentInput = $saleData['adjustment_amount'] ?? 0;
+
+        if ($adjustmentInput === null || $adjustmentInput === '') {
+            $adjustmentInput = 0;
+        }
+
+        if (! is_numeric($adjustmentInput)) {
+            return $this->rejectedResult($uuid, ['El ajuste a la cuenta debe ser un número válido.'], $series, $number);
+        }
+
+        $adjustmentAmount = round((float) $adjustmentInput, 2);
+
+        if ($adjustmentAmount < 0) {
+            $adjustmentError = $this->discountPolicy->accountAdjustmentError($cashier, $linesTotal, $adjustmentAmount);
+
+            if ($adjustmentError !== null) {
+                return $this->rejectedResult($uuid, [$adjustmentError], $series, $number);
+            }
+        }
+
+        $total = round($linesTotal + $adjustmentAmount, 2);
+
+        if ($total < 0) {
+            return $this->rejectedResult($uuid, ['El ajuste no puede dejar el total de la venta en negativo.'], $series, $number);
+        }
+
+        $adjustmentReason = null;
+
+        if (abs($adjustmentAmount) > 0.0001 && isset($saleData['adjustment_reason']) && trim((string) $saleData['adjustment_reason']) !== '') {
+            $adjustmentReason = mb_substr(trim((string) $saleData['adjustment_reason']), 0, 120);
+        }
+
         $tipInput = $saleData['tip_amount'] ?? 0;
 
         if (! is_numeric($tipInput) || (float) $tipInput < 0) {
@@ -405,6 +437,8 @@ class SaleSyncService
                 $taxTotal,
                 $total,
                 $tipAmount,
+                $adjustmentAmount,
+                $adjustmentReason,
                 $soldAt,
                 $notes,
                 $items,
@@ -430,6 +464,8 @@ class SaleSyncService
                     'tax_total' => number_format($taxTotal, 2, '.', ''),
                     'total' => number_format($total, 2, '.', ''),
                     'tip_amount' => number_format($tipAmount, 2, '.', ''),
+                    'adjustment_amount' => number_format($adjustmentAmount, 2, '.', ''),
+                    'adjustment_reason' => $adjustmentReason,
                     'sold_at' => $soldAt,
                     'synced_at' => now(),
                     'review_reasons' => null,
@@ -492,6 +528,8 @@ class SaleSyncService
             'cashier_name' => $sale->cashier_name,
             'discount_total' => (string) $sale->discount_total,
             'tip_amount' => (string) $sale->tip_amount,
+            'adjustment_amount' => (string) $sale->adjustment_amount,
+            'adjustment_reason' => $sale->adjustment_reason,
             'totals' => [
                 'subtotal' => (string) $sale->subtotal,
                 'tax_total' => (string) $sale->tax_total,
@@ -516,6 +554,8 @@ class SaleSyncService
             'folio' => $series !== null && $number !== null ? $series.'-'.$number : null,
             'sale_status' => null,
             'totals' => null,
+            'adjustment_amount' => null,
+            'adjustment_reason' => null,
             'review_reasons' => [],
             'errors' => $errors,
         ];

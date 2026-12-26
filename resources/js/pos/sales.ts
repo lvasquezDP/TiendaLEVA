@@ -1,10 +1,5 @@
 import { PosApiError, claimNumberRange, pushCashMovements, pushCashSessions, pushReturns, pushSales } from './api';
-import {
-    markCashMovementAccepted,
-    markCashMovementRejected,
-    markCashSessionRejected,
-    syncLocalCashSessionFromServer,
-} from './cash';
+import { markCashMovementAccepted, markCashMovementRejected, markCashSessionRejected, syncLocalCashSessionFromServer } from './cash';
 import type { PosCashEvent, PosCashMovementLocal, PosOutboxEntry, PosReturnOutboxEntry } from './db';
 import { db, getMeta, nextQueueSeq, setMeta } from './db';
 import { round3 } from './pricing';
@@ -159,6 +154,8 @@ export function buildReceipt(params: {
     totals: PosSaleTotals;
     discountTotal: string;
     tipAmount: string;
+    adjustmentAmount?: string;
+    adjustmentReason?: string | null;
     cashReceived: string | null;
     change: string | null;
     device: PosDeviceInfo;
@@ -180,6 +177,8 @@ export function buildReceipt(params: {
         tax_total: params.totals.tax_total,
         total: params.totals.total,
         tip_amount: params.tipAmount,
+        adjustment_amount: params.adjustmentAmount ?? '0.00',
+        adjustment_reason: params.adjustmentReason ?? null,
         items: params.items,
         payments: params.payments,
         review_reasons: [],
@@ -288,6 +287,8 @@ async function flushSaleBatch(token: string, batch: PosOutboxEntry[], outcome: F
             subtotal: result.totals?.subtotal ?? entry.receipt.subtotal,
             tax_total: result.totals?.tax_total ?? entry.receipt.tax_total,
             total: result.totals?.total ?? entry.receipt.total,
+            adjustment_amount: result.adjustment_amount ?? entry.receipt.adjustment_amount ?? '0.00',
+            adjustment_reason: result.adjustment_reason !== undefined ? result.adjustment_reason : (entry.receipt.adjustment_reason ?? null),
             review_reasons: (result.review_reasons ?? []) as PosReviewReason[],
         };
 

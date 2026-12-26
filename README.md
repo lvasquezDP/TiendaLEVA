@@ -108,13 +108,30 @@ soporte en tiempo real con IA de primera línea y escalamiento humano hechos.**
   (retiros restan, depósitos suman, ajustes usan el signo del monto). El backoffice
   `/app/cash-sessions` muestra el neto de movimientos y su detalle auditable (tipo, monto, efecto,
   motivo, cajero y fecha).
-- POS `/pos` (Tandas 3B/3C/4A/4B/3F/3G/4C): shell PWA independiente por subdominio con
-  emparejamiento por código, catálogo/stock local en IndexedDB (Dexie) alimentado por pull
-  incremental, carrito con búsqueda y escaneo, pagos mixtos con cambio, ventas en espera, caja
-  offline con apertura/cierre/arqueo y movimientos manuales, desbloqueo por cajero/PIN,
-  devoluciones offline con cola propia, folios por rango de terminal, cola local de ventas, caja y
-  movimientos idempotente, ticket imprimible 58/80 mm, cola/mantenimiento local, reintentos
+- POS `/pos` (Tandas 3B/3C/4A/4B/3F/3G/4C y terminal con vistas): shell PWA independiente por
+  subdominio con emparejamiento por código, catálogo/stock local en IndexedDB (Dexie) alimentado por
+  pull incremental, vistas navegables por riel de iconos: **Panel** (métricas locales de hoy y
+  estado de caja/cajero/sync/cola/stock bajo sin costos ni utilidad), **Vender** (vista inicial al
+  desbloquear, carrito tipo tarjetas con placeholder de iniciales, stepper, eliminar, descuentos
+  por línea, ventas en espera, buscador/F2, selector Tipo integrado a `PaymentModal`, resumen con
+  Subtotal/Impuestos/Ajuste/Total, teclado de calculadora para el ajuste a la cuenta con motivo
+  opcional y botón Cobrar/F4), **Productos** (catálogo local de solo lectura con búsqueda por
+  nombre/SKU/código, filtro por categoría, stock bajo/agotado y agregar al carrito) y **Ventas**
+  (historial local de 30 días con filtros, detalle, reimpresión y devolución con `ReturnModal`);
+  además caja offline con apertura/cierre/arqueo y movimientos manuales, desbloqueo por cajero/PIN,
+  devoluciones offline con cola propia, folios por rango de terminal, cola local idempotente de
+  ventas/caja/movimientos, ticket imprimible 58/80 mm, cola/mantenimiento local, reintentos
   automáticos y manifest/service worker servidos por rutas del POS.
+- Ajuste a la cuenta de punta a punta: `sales.adjustment_amount` (firmado, después de impuestos,
+  separado de descuentos por línea y propina) + `sales.adjustment_reason` opcional; el total es
+  `líneas + ajuste` y nunca queda negativo; ajustes negativos respetan el límite de descuento del
+  cajero (`PosDiscountPolicy::accountAdjustmentError`) con dueño/admin sin límite; se recalcula en
+  `SaleSyncService`, viaja en el payload offline y en `docs/sync-contract.md`, se captura con
+  teclado tipo calculadora evaluado de forma segura en `pricing.ts`, se imprime en el ticket, se
+  muestra en `/app/sales/{sale}`, se incluye en reportes/exportaciones (`adjustment_total`,
+  `net_adjustment`, `returns_adjustment_total`) y las devoluciones lo prorratean proporcionalmente
+  (`credit_notes.adjustment_amount`) para que un reembolso total cuadre con `sales.total`; el
+  efectivo esperado usa pagos y reembolsos reales ya ajustados.
 - Base multi-tenant: contexto de tienda, middleware de resolución y aislamiento por `tenant_id`.
 - Panel de plataforma con Filament 4 en `/admin` (solo administradores).
 - Laravel Reverb + Echo configurados para WebSockets.

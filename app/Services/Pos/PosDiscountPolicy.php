@@ -50,4 +50,34 @@ class PosDiscountPolicy
 
         return null;
     }
+
+    /**
+     * Ajuste negativo a la cuenta: se evalúa como porcentaje del total de las
+     * líneas antes del ajuste. Requiere cajero identificado y respeta el mismo
+     * límite que los descuentos por línea; owner/admin no tienen límite.
+     */
+    public function accountAdjustmentError(?Membership $cashier, float $baseAmount, float $adjustmentAmount): ?string
+    {
+        if ($adjustmentAmount >= 0) {
+            return null;
+        }
+
+        if ($cashier === null) {
+            return 'Los ajustes negativos a la cuenta requieren un cajero identificado.';
+        }
+
+        if ($this->unlimited($cashier)) {
+            return null;
+        }
+
+        $discount = abs($adjustmentAmount);
+        $effectivePercent = $baseAmount > 0 ? ($discount / $baseAmount) * 100 : 0;
+
+        if ($effectivePercent > $this->cashierLimitPercent() + 0.0001) {
+            return 'El ajuste negativo a la cuenta supera el límite permitido para el cajero ('
+                .number_format($this->cashierLimitPercent(), 2, '.', '').'%).';
+        }
+
+        return null;
+    }
 }

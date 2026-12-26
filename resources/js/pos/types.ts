@@ -260,6 +260,8 @@ export interface PosSalePayload {
     cash_session_uuid?: string | null;
     cashier_uuid?: string | null;
     tip_amount?: string;
+    adjustment_amount?: string;
+    adjustment_reason?: string | null;
     notes?: string | null;
     items: PosSaleItemPayload[];
     payments: PosSalePaymentPayload[];
@@ -279,6 +281,8 @@ export interface PosSaleResult {
     folio: string | null;
     sale_status: string | null;
     totals: PosSaleTotals | null;
+    adjustment_amount?: string | null;
+    adjustment_reason?: string | null;
     review_reasons: PosReviewReason[];
     errors: string[];
 }
@@ -328,6 +332,8 @@ export interface PosReceipt {
     tax_total: string;
     total: string;
     tip_amount?: string;
+    adjustment_amount?: string;
+    adjustment_reason?: string | null;
     items: PosReceiptItem[];
     payments: PosReceiptPayment[];
     review_reasons: PosReviewReason[];
@@ -382,6 +388,7 @@ export interface PosCreditNoteResult {
     subtotal: string;
     tax_total: string;
     total: string;
+    adjustment_amount?: string;
     returned_at: string | null;
     notes: string | null;
     cashier_uuid: string | null;
@@ -435,6 +442,7 @@ export interface PosCreditNoteLocal {
     tax_total: string;
     total: string;
     refund_amount: string;
+    adjustment_amount?: string;
     items: PosCreditNoteLocalItem[];
     error?: string | null;
 }

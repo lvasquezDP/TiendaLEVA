@@ -59,11 +59,14 @@ class ReportCsvExporter
                 ['Impuestos', $summary['tax_total']],
                 ['Total vendido', $summary['gross_sales']],
                 ['Propinas', $summary['tip_total']],
+                ['Ajustes a la cuenta', $summary['adjustment_total']],
                 ['Devoluciones (cantidad)', $summary['returns_count']],
                 ['Subtotal devoluciones', $summary['returns_subtotal']],
                 ['Impuestos devoluciones', $summary['returns_tax_total']],
+                ['Ajustes en devoluciones', $summary['returns_adjustment_total']],
                 ['Total devoluciones', $summary['returns_total']],
                 ['Subtotal neto', $summary['net_subtotal']],
+                ['Ajuste neto', $summary['net_adjustment']],
                 ['Ventas netas', $summary['net_sales']],
                 ['Costo de ventas', $summary['cost_total']],
                 ['Costo de devoluciones', $summary['returns_cost_total']],
@@ -138,7 +141,7 @@ class ReportCsvExporter
     private function cashiers(array $report): array
     {
         return [
-            'headers' => ['Cajero', 'Ventas', 'Subtotal', 'Descuentos', 'Bruto', 'Propinas', 'Devoluciones', 'Total devuelto', 'Neto', 'Ticket promedio'],
+            'headers' => ['Cajero', 'Ventas', 'Subtotal', 'Descuentos', 'Bruto', 'Propinas', 'Ajustes', 'Devoluciones', 'Total devuelto', 'Neto', 'Ticket promedio'],
             'rows' => array_map(fn (array $row): array => [
                 $this->text($row['cashier_name']),
                 $row['sales_count'],
@@ -146,6 +149,7 @@ class ReportCsvExporter
                 $row['discount_total'],
                 $row['gross_sales'],
                 $row['tip_total'],
+                $row['adjustment_total'],
                 $row['returns_count'],
                 $row['returns_total'],
                 $row['net_sales'],

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PosApiError, fetchMe } from './api';
 import { adoptServerCashSession } from './cash';
 import PairingScreen from './components/PairingScreen';
-import PosSaleScreen from './components/PosSaleScreen';
+import PosTerminal from './components/PosTerminal';
 import { clearDeviceSession, getMeta, setMeta } from './db';
 import { purgeOldReceipts, requestPersistentStorage } from './maintenance';
 import { ensureNumberingRange, flushOutbox, getPendingQueueSummary, isUnauthorized } from './sales';
@@ -190,9 +190,7 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
 
                 if (movementsProcessed > 0) {
                     parts.push(
-                        movementsProcessed === 1
-                            ? '1 movimiento de efectivo enviado'
-                            : `${movementsProcessed} movimientos de efectivo enviados`,
+                        movementsProcessed === 1 ? '1 movimiento de efectivo enviado' : `${movementsProcessed} movimientos de efectivo enviados`,
                     );
                 }
 
@@ -311,7 +309,7 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
     }
 
     return (
-        <PosSaleScreen
+        <PosTerminal
             tenantName={tenantName}
             token={token}
             device={device}
