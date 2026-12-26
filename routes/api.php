@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\Pos\NumberingController;
 use App\Http\Controllers\Api\Pos\PosAuthController;
+use App\Http\Controllers\Api\Pos\ProductImageController;
 use App\Http\Controllers\Api\Pos\SyncController;
 use Illuminate\Support\Facades\Route;
 
@@ -17,6 +18,10 @@ Route::prefix('pos')->group(function (): void {
     Route::get('sync/pull', [SyncController::class, 'pull'])
         ->middleware(['tenant.required', 'pos.device'])
         ->name('api.pos.sync.pull');
+
+    Route::get('products/{product}/image', [ProductImageController::class, 'show'])
+        ->middleware(['tenant.required', 'pos.device'])
+        ->name('api.pos.products.image');
 
     Route::post('sync/push', [SyncController::class, 'push'])
         ->middleware(['tenant.required', 'pos.device'])

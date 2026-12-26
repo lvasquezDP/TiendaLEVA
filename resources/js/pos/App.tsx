@@ -4,6 +4,7 @@ import { adoptServerCashSession } from './cash';
 import PairingScreen from './components/PairingScreen';
 import PosTerminal from './components/PosTerminal';
 import { clearDeviceSession, getMeta, setMeta } from './db';
+import { clearProductImageCache } from './images';
 import { purgeOldReceipts, requestPersistentStorage } from './maintenance';
 import { ensureNumberingRange, flushOutbox, getPendingQueueSummary, isUnauthorized } from './sales';
 import { syncCatalog } from './sync';
@@ -38,6 +39,7 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
     const handleUnauthorized = useCallback(async (message?: string) => {
         retryAttemptRef.current = 0;
         await clearDeviceSession();
+        await clearProductImageCache();
         setToken(null);
         setDevice(null);
         setBootstrapError(message ?? 'La terminal ya no está autorizada. Genera un código nuevo en /app/pos-devices y vuelve a emparejar.');
@@ -289,6 +291,7 @@ export default function PosApp({ tenantName, currency, receiptFooter }: PosAppPr
     const handleUnpair = async () => {
         retryAttemptRef.current = 0;
         await clearDeviceSession();
+        await clearProductImageCache();
         setToken(null);
         setDevice(null);
         setBootstrapError(null);

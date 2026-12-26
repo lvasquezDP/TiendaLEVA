@@ -270,6 +270,27 @@ export function formatDateTime(iso: string | null | undefined): string {
     return new Intl.DateTimeFormat('es', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
 }
 
+export function unitLabel(unit: string): string {
+    switch (unit) {
+        case 'unit':
+            return 'Unidad';
+        case 'kg':
+            return 'Kilogramo';
+        case 'g':
+            return 'Gramo';
+        case 'l':
+            return 'Litro';
+        case 'ml':
+            return 'Mililitro';
+        case 'pack':
+            return 'Paquete';
+        case 'box':
+            return 'Caja';
+        default:
+            return unit;
+    }
+}
+
 export function productInitials(name: string): string {
     const words = name
         .trim()

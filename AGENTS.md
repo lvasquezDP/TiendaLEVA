@@ -30,8 +30,10 @@ discounts/tips, account adjustments (`adjustment_amount` + `adjustment_reason` o
 into credit notes and reports/backoffice) and the terminal POS views Panel/Vender/Productos/Ventas
 (cart-centric Vender with calculator adjustment keypad, local dashboard without costs, offline
 sales/returns/queue) are done.
-Remaining: production billing credentials, cloud/AI OCR provider credentials/real validation
-(optional), and CFDI/PAC fiscal invoicing (deferred).
+Product images (stored in TiendaLEVA, never hotlinked), the shared seed grocery catalog with
+one-time queued image downloads, and the tenant initial-catalog wizard + quick price capture are
+also done. Remaining: production billing credentials, cloud/AI OCR provider credentials/real
+validation (optional), and CFDI/PAC fiscal invoicing (deferred).
 `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
@@ -47,6 +49,9 @@ Remaining: production billing credentials, cloud/AI OCR provider credentials/rea
 - Filament assets: `php artisan filament:assets`
 - Trial reminders: `php artisan tenants:send-trial-reminders`; scheduled reports:
   `php artisan reports:send-scheduled`; check schedule with `php artisan schedule:list`
+- Seed catalog: `php artisan seed-catalog:import {file?} --download`,
+  `php artisan seed-catalog:download-images [--limit=N] [--retry-failed]`,
+  `php artisan seed-catalog:stats`, or `php artisan db:seed --class=SeedCatalogSeeder`
 - Docker (PHP/Composer in Docker; Node/Vite on the host for HMR): `docker compose up -d` plus
   `npm run dev`. `docker-compose.override.yml` bind-mounts source (`app`, `config`, `database`,
   `lang`, `resources`, `routes`, `tests`, bootstrap files, `.env.testing`, `.vite`) into `app`,
@@ -126,6 +131,47 @@ fail with `Vite manifest not found`.
   `is_platform_admin`; it lists every tenant's support conversations, replies with attachments,
   changes status, assigns agents and reactivates AI. Keep it inside Filament; its real-time
   refresh uses `window.Echo` configured from `config/filament.php`.
+- Product images are stored on TiendaLEVA's private local disk (`tenant-products/{tenant_id}/` for
+  tenant uploads, `seed-catalog/images|thumbs/` shared read-only for seed items), never hotlinked.
+  `products` keeps `image_path`, `image_thumb_path`, `image_source` (`tenant_upload` or
+  `seed_catalog`), `image_source_url` (origin attribution), `image_checksum`, `image_size_bytes`,
+  `image_updated_at`, plus `brand`, `presentation` and nullable `seed_catalog_item_id`.
+  `ProductImageService` validates JPG/PNG/WebP via `ImageProcessor`, generates a JPEG thumbnail,
+  deletes previous tenant-owned files on replace/remove, and never deletes shared seed files.
+  Product form uploads/replaces/removes images (`image`, `remove_image`); tenant members serve
+  them at `GET /app/products/{product}/image` (tenant scoped, `nosniff`), POS terminals at
+  `GET /api/pos/products/{product}/image` (`tenant.required` + `pos.device`). An active product
+  must have `price > 0` (`ProductRequest` after hook); POS sync also forces `is_active=false` when
+  price is zero.
+- The global seed catalog lives in `seed_catalog_items` (not tenant-owned, no `BelongsToTenant`):
+  barcode as text unique, name, brand, presentation, category, unit, image URL (attribution only),
+  source/source_url, completeness/scans, and image download state (`image_status`
+  pending/downloaded/failed/missing, `image_path`, `image_thumb_path`, `image_checksum`,
+  `image_error`, `image_size_bytes`, `image_fetched_at`). `SeedCatalogImporter` +
+  `seed-catalog:import` load CSV v2 versionado en
+  `database/data/seed-catalog/catalogo_abarrotes_mexico_semilla_v2.csv` (default
+  `config('catalog.seed.csv_path')`, sobrescribible con `SEED_CATALOG_CSV` o pasando otra ruta;
+  mismas columnas para suplementos futuros; atribución/licencia en el `README.md` de esa carpeta)
+  de forma idempotente por barcode. Image downloads run once in the
+  queue via `DownloadSeedCatalogImage` / `SeedCatalogImageService` (allowed hosts in
+  `catalog.seed.allowed_image_hosts`, response must be `image/*` and valid raster <= max bytes;
+  stores original + thumbnail, checksum, status/error, propagates image fields to products waiting
+  on `seed_catalog_item_id`). Failed items are retried from Filament `/admin/seed-catalog-items`
+  (stats widget + download pending/retry failed actions) or
+  `seed-catalog:download-images --retry-failed`; `seed-catalog:stats` reports counts and disk size.
+  Never hotlink `image_url`; License/attribution (`source`, `source_url`) stays on each seed item.
+- Tenant initial catalog: `/app/products/catalog` (`InitialCatalogController` +
+  `InitialCatalogService`) browses/searches the shared seed catalog by category, supports selecting
+  all/category/individual items with duplicate-by-barcode preview and plan `max_products` limit.
+  Import creates inactive `price=0` tenant products with a unique `SEM-{barcode}` SKU, mapped/created
+  tenant categories, optional default tax, brand/presentation/unit and the shared seed image link;
+  existing tenant barcodes are skipped without touching price/stock and plan limits are enforced
+  before creating anything. `/app/products/catalog/price-capture` is the quick table to capture
+  `price > 0` plus optional cost/tax/initial stock and activates products; it only updates products
+  with `price <= 0` (never overwrites priced products or stock that already has movements), and
+  initial stock only goes through `StockManager::recordInitial`. SKU/SAT key remains pending/for
+  later. Seed image/thumbnail files are shared storage; tenant isolation applies to product rows,
+  prices, own uploads and image routes.
 - Supplier documents (`SupplierDocument`, `SupplierDocumentLine`, `SupplierProductMapping`) are
   tenant-owned and orchestrated by `App\Services\Purchasing\SupplierDocumentManager` (private disk,
   `ProcessSupplierDocument` job under `TenantContext`, review status, confirm). Extractors implement
@@ -463,7 +509,7 @@ fail with `Vite manifest not found`.
   dashboard/history data. `PosSaleScreen.tsx` was removed in favor of these components. Local
   data is Dexie in `resources/js/pos/db.ts` keyed by
   UUID (catalog, stocks, `cashiers`, `outbox`, `receipts`, `meta`, `cash_events`, `credit_notes`,
-  `return_outbox`, `cash_movements`), incremental pull in `resources/js/pos/sync.ts` (cursor
+  `return_outbox`, `cash_movements`, `product_images`), incremental pull in `resources/js/pos/sync.ts` (cursor
   advances only when `has_more=false`; applies `cashiers` bulkPut and `cashiers` tombstones),
   tax/cart math in `pricing.ts` (must match `SaleSyncService` and `CreditNoteManager`), sale flow
   in `sales.ts` (`ensureNumberingRange` preclaims a folio range on sync, `reserveNextFolio`,
@@ -487,7 +533,12 @@ fail with `Vite manifest not found`.
   proportional adjustment share; held sales persist cart + adjustment expression/reason in
   `meta.held_sales`. Keep existing data-testids (`pos-product-${sku}`, `pos-pay-open`,
   `pos-payment-submit`, `pos-received-input`, `pos-change`, `pos-receipt`, `pos-queue-open`,
-  `pos-cash-*`, `pos-cashier-*`, `pos-return-*`, etc.) and add new ones with `pos-` prefix. E2E
+  `pos-cash-*`, `pos-cashier-*`, `pos-return-*`, etc.) and add new ones with `pos-` prefix. Product
+  thumbnails from the sync payload (`image_thumb_url`/`image_version`) are fetched by
+  `resources/js/pos/images.ts` with the device Bearer token, cached lazily in Dexie
+  `product_images` (IntersectionObserver; LRU cap 300 entries / 20 MB; reconciled after sync and
+  cleared on unpair/unauthorized) and rendered by `PosProductImage` in cart/products/search
+  (initials placeholder if missing/failing; works offline after first view). E2E
   `pos-terminal.spec.ts` pairs with `terminalPairingCode`/`terminalDeviceName` (second POS device
   created/reset by `tests/e2e/prepare.php`), writes screenshots to `test-results/pos-*.png` and
   covers dashboard empty/full, navigation without losing cart, products add, adjustment keypad,
@@ -538,7 +589,8 @@ fail with `Vite manifest not found`.
   logs in once per role (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`) plus `settings`,
   `locations`, `catalog`, `products`, `import`, `inventory`, `suppliers`, `purchases`,
   `documents`, `posDevices`, `support`, `team`, `teamAdmin`, `sales`, `salesCashier`, `returns`,
-  `returnsCashier`, `cashSessions`, `cashSessionsCashier`, `reports` and `reportSchedules`, and
+  `returnsCashier`, `cashSessions`, `cashSessionsCashier`, `reports`, `reportSchedules` and
+  `initialCatalog`, and
   stores `storageState` in `tests/e2e/.auth/` (gitignored). `prepare.php` sets up the `pos-e2e`
   tenant, users/PINs (owner/cashier PIN `1234`), base branch/warehouses, catalog, a low-stock
   product, POS device code, a one-use password reset token, a separate `e2e-settings` tenant +
@@ -575,9 +627,13 @@ fail with `Vite manifest not found`.
   two suppliers and a purchase payment (all cleared and recreated each run; publishes fixture
   date range/branch ids) for reports specs, and an `e2e-report-schedules` tenant + owner with two
   branches and no schedules/runs at start (schedules/runs cleared each run) for scheduled-report
-  specs.
+  specs, and an `e2e-initial-catalog` tenant + owner/PIN/device (products/categories/taxes
+  cleared each run; two real seed items with stored images ensured) for the initial-catalog spec.
+  `initial-catalog.spec.ts` loads two seed products from `/app/products/catalog`, captures prices,
+  activates them, pairs the POS device and verifies stored images in Productos and cart (desktop +
+  tablet screenshots) and again offline from the Dexie cache.
   Workspace/locations/catalog/
-  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/returns/cash-sessions/reports/report-schedules/POS
+  products/import/inventory/suppliers/purchases/supplier-documents/pos-devices/support/team/sales/returns/cash-sessions/reports/report-schedules/initial-catalog/POS
   specs
   send
   `X-Tenant` as a
@@ -691,6 +747,16 @@ fail with `Vite manifest not found`.
   in `TenantCatalogTest`. CSV catalog import (preview create/update/errors, confirm creating and
   updating products, initial stock via `StockManager`, warehouse requirement, malformed files,
   cross-tenant isolation) is covered in `TenantCatalogImportTest`.
+- Seed catalog/images and initial tenant catalog are covered by `SeedCatalogTest` (idempotent CSV
+  import with text barcodes, shared catalog browse/selection, duplicate skip without touching
+  price/stock, plan limit, price capture/activation + initial stock via `StockManager`, cross-tenant
+  isolation, `Http::fake` image success/failure/disallowed host/retry, POS sync image URL, tenant
+  image upload/replace/remove and zero-price activation rejection) and `SeedCatalogAdminTest`
+  (Filament stats widget + retry-failed action). The POS image cache/`PosProductImage` has no unit
+  harness; keep `tsc` + build green and update `tests/e2e/specs/initial-catalog.spec.ts` (catalog
+  load → price capture → active products → POS images cart/products online and offline, screenshots
+  in `test-results/catalogo-*.png` and `captura-precios-*.png`). Local seed commands:
+  `php artisan seed-catalog:import`, `seed-catalog:download-images`, `seed-catalog:stats`.
 - Product import lives at `/app/products/import` (`ProductImportController` +
   `App\Services\Catalog\CatalogImportService`): uploads go to the private local disk under
   `imports/{tenant_id}/{uuid}.csv`, preview/confirm validate tenant refs and only valid rows are

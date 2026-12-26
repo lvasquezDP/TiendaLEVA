@@ -45,6 +45,14 @@ export interface PosReturnOutboxEntry {
     payload: PosReturnPayload;
 }
 
+export interface PosProductImageRow {
+    product_uuid: string;
+    url: string;
+    blob: Blob;
+    size: number;
+    last_access_at: number;
+}
+
 export interface PosCashMovementLocal {
     uuid: string;
     session_uuid: string;
@@ -73,6 +81,7 @@ export class PosDatabase extends Dexie {
     credit_notes!: Table<PosCreditNoteLocal, string>;
     return_outbox!: Table<PosReturnOutboxEntry, string>;
     cash_movements!: Table<PosCashMovementLocal, string>;
+    product_images!: Table<PosProductImageRow, string>;
     meta!: Table<PosMetaRow, string>;
 
     constructor() {
@@ -109,6 +118,9 @@ export class PosDatabase extends Dexie {
         });
         this.version(6).stores({
             cash_movements: 'uuid, session_uuid, status, occurred_at, seq',
+        });
+        this.version(7).stores({
+            product_images: 'product_uuid, url, last_access_at',
         });
     }
 }
@@ -147,4 +159,5 @@ export async function nextQueueSeq(): Promise<number> {
 
 export async function clearDeviceSession(): Promise<void> {
     await removeMeta('token', 'device', 'numbering', 'numbering_state', 'cursor', 'last_sync_at');
+    await db.product_images.clear();
 }

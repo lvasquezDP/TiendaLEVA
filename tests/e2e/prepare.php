@@ -13,6 +13,7 @@
 
 use App\Models\CashSession;
 use App\Models\Plan;
+use App\Models\SeedCatalogItem;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Billing\SubscriptionManager;
@@ -244,6 +245,179 @@ $catalogTenant->memberships()->updateOrCreate(
 
 $catalogTenant->categories()->get()->each->delete();
 $catalogTenant->taxes()->get()->each->delete();
+
+// Catálogo semilla + tienda dedicada al flujo de carga inicial y captura de precios.
+$seedImageBytes = function (string $label): string {
+    $image = imagecreatetruecolor(160, 160);
+    $background = imagecolorallocate($image, 240, 244, 248);
+    $accent = imagecolorallocate($image, 22, 163, 74);
+    imagefill($image, 0, 0, $background);
+    imagefilledrectangle($image, 0, 0, 160, 36, $accent);
+    $textColor = imagecolorallocate($image, 20, 20, 20);
+    imagestring($image, 2, 12, 70, $label, $textColor);
+    ob_start();
+    imagejpeg($image, null, 82);
+    $bytes = (string) ob_get_clean();
+    imagedestroy($image);
+
+    return $bytes;
+};
+
+$initialCatalogSeed = [
+    [
+        'barcode' => '7503000438543',
+        'name' => 'jugo uva',
+        'brand' => '19 hermanos',
+        'presentation' => '1 litro',
+        'category' => 'Bebidas',
+        'unit' => 'pieza',
+        'image_url' => 'https://images.openfoodfacts.org/images/products/750/300/043/8543/front_es.7.400.jpg',
+        'source' => 'open_food_facts',
+        'source_url' => 'https://mx.openfoodfacts.org/producto/7503000438543',
+        'completeness' => 0.79,
+        'scans' => 1,
+        'label' => 'JUGO UVA',
+    ],
+    [
+        'barcode' => '7503008669055',
+        'name' => 'Alimento Líquido de Coco',
+        'brand' => 'A de Coco',
+        'presentation' => '1 l',
+        'category' => 'Bebidas',
+        'unit' => 'pieza',
+        'image_url' => 'https://images.openfoodfacts.org/images/products/750/300/866/9055/front_en.24.400.jpg',
+        'source' => 'open_food_facts',
+        'source_url' => 'https://world-en.openfoodfacts.org/product/7503008669055',
+        'completeness' => 1.00,
+        'scans' => 6,
+        'label' => 'COCO 1L',
+    ],
+];
+
+foreach ($initialCatalogSeed as $seedDefinition) {
+    $item = SeedCatalogItem::query()->where('barcode', $seedDefinition['barcode'])->first();
+
+    $metadata = [
+        'name' => $seedDefinition['name'],
+        'brand' => $seedDefinition['brand'],
+        'presentation' => $seedDefinition['presentation'],
+        'category' => $seedDefinition['category'],
+        'unit' => $seedDefinition['unit'],
+        'image_url' => $seedDefinition['image_url'],
+        'source' => $seedDefinition['source'],
+        'source_url' => $seedDefinition['source_url'],
+        'completeness' => $seedDefinition['completeness'],
+        'scans' => $seedDefinition['scans'],
+    ];
+
+    if (! $item instanceof SeedCatalogItem) {
+        $item = SeedCatalogItem::query()->create($metadata + [
+            'barcode' => $seedDefinition['barcode'],
+            'image_status' => SeedCatalogItem::IMAGE_PENDING,
+        ]);
+    } elseif (! $item->source) {
+        $item->fill($metadata)->save();
+    }
+
+    $disk = Storage::disk('local');
+    $hasDownloadedImage = $item->image_status === SeedCatalogItem::IMAGE_DOWNLOADED
+        && is_string($item->image_path)
+        && $disk->exists($item->image_path)
+        && is_string($item->image_thumb_path)
+        && $disk->exists($item->image_thumb_path);
+
+    if (! $hasDownloadedImage) {
+        $imagePath = "seed-catalog/images/{$seedDefinition['barcode']}.jpg";
+        $thumbPath = "seed-catalog/thumbs/{$seedDefinition['barcode']}.jpg";
+        $imageBytes = $seedImageBytes($seedDefinition['label']);
+        $thumbBytes = $seedImageBytes($seedDefinition['label']);
+        $disk->put($imagePath, $imageBytes);
+        $disk->put($thumbPath, $thumbBytes);
+        $item->update([
+            'image_path' => $imagePath,
+            'image_thumb_path' => $thumbPath,
+            'image_checksum' => hash('sha256', $imageBytes),
+            'image_status' => SeedCatalogItem::IMAGE_DOWNLOADED,
+            'image_error' => null,
+            'image_size_bytes' => strlen($imageBytes) + strlen($thumbBytes),
+            'image_fetched_at' => now(),
+        ]);
+    }
+}
+
+$initialCatalogUser = User::query()->updateOrCreate(
+    ['email' => 'e2e-initial-catalog@tiendaleva.test'],
+    [
+        'name' => 'Dueño Catálogo Semilla E2E',
+        'password' => Hash::make($password),
+        'email_verified_at' => now(),
+        'is_platform_admin' => false,
+    ],
+);
+
+$initialCatalogTenant = Tenant::query()->updateOrCreate(
+    ['slug' => 'e2e-initial-catalog'],
+    [
+        'name' => 'Tienda Catálogo Semilla E2E',
+        'domain' => 'e2e-initial-catalog.localhost',
+        'status' => 'active',
+        'timezone' => 'America/Mexico_City',
+        'currency' => 'MXN',
+        'trial_ends_at' => now()->addDays(14),
+    ],
+);
+
+app(TenantProvisioner::class)->provision($initialCatalogTenant);
+app(SubscriptionManager::class)->startTrial($initialCatalogTenant, $plan);
+$initialCatalogMembership = $initialCatalogTenant->memberships()->updateOrCreate(
+    ['user_id' => $initialCatalogUser->id],
+    ['role' => 'owner'],
+);
+$initialCatalogPinSalt = Str::random(32);
+$initialCatalogMembership->update([
+    'uuid' => $initialCatalogMembership->uuid ?: (string) Str::uuid(),
+    'pos_pin_salt' => $initialCatalogPinSalt,
+    'pos_pin_hash' => hash('sha256', $initialCatalogPinSalt.':1234'),
+    'pos_pin_set_at' => now(),
+]);
+
+$initialCatalogTenant->products()->get()->each->delete();
+$initialCatalogTenant->categories()->get()->each->delete();
+$initialCatalogTenant->taxes()->get()->each->delete();
+
+$initialCatalogTax = $initialCatalogTenant->taxes()->create([
+    'name' => 'IVA 16% Catálogo E2E',
+    'rate' => 16,
+    'is_included' => false,
+    'is_active' => true,
+]);
+
+$initialCatalogBranch = $initialCatalogTenant->branches()->orderBy('id')->firstOrFail();
+$initialCatalogWarehouse = $initialCatalogTenant->warehouses()->orderBy('id')->firstOrFail();
+$initialCatalogDeviceName = 'Caja Catálogo Semilla E2E';
+$initialCatalogDeviceManager = app(PosDeviceManager::class);
+$existingInitialCatalogDevice = $initialCatalogTenant->posDevices()->where('name', $initialCatalogDeviceName)->first();
+$initialCatalogDevicePairing = $existingInitialCatalogDevice !== null
+    ? ['device' => $existingInitialCatalogDevice, 'code' => $initialCatalogDeviceManager->refreshPairingCode($existingInitialCatalogDevice)]
+    : $initialCatalogDeviceManager->create($initialCatalogTenant, $initialCatalogBranch, $initialCatalogWarehouse, $initialCatalogDeviceName);
+$initialCatalogDevice = $initialCatalogDevicePairing['device'];
+$initialCatalogPairingCode = $initialCatalogDevicePairing['code'];
+
+$initialCatalogCashSessionManager = app(CashSessionManager::class);
+CashSession::query()
+    ->where('tenant_id', $initialCatalogTenant->id)
+    ->where('pos_device_id', $initialCatalogDevice->id)
+    ->where('status', 'open')
+    ->get()
+    ->each(function (CashSession $session) use ($initialCatalogCashSessionManager, $initialCatalogDevice): void {
+        $initialCatalogCashSessionManager->push($initialCatalogDevice, [[
+            'uuid' => $session->uuid,
+            'type' => 'closed',
+            'counted_amount' => 0,
+            'notes' => 'Cierre automático E2E',
+            'closed_at' => now()->toIso8601String(),
+        ]]);
+    });
 
 $productsUser = User::query()->updateOrCreate(
     ['email' => 'e2e-products@tiendaleva.test'],
@@ -2288,4 +2462,25 @@ echo json_encode([
     'reportSchedulesBranch2Id' => $reportSchedulesBranch2->id,
     'reportSchedulesBranch2Name' => $reportSchedulesBranch2->name,
     'reportSchedulesOwnerEmail' => $reportSchedulesUser->email,
+    'initialCatalogUser' => [
+        'email' => $initialCatalogUser->email,
+        'name' => $initialCatalogUser->name,
+        'password' => $password,
+    ],
+    'initialCatalogTenantId' => $initialCatalogTenant->id,
+    'initialCatalogTenantSlug' => $initialCatalogTenant->slug,
+    'initialCatalogTenantName' => $initialCatalogTenant->name,
+    'initialCatalogTaxId' => $initialCatalogTax->id,
+    'initialCatalogTaxName' => $initialCatalogTax->name,
+    'initialCatalogProduct1Barcode' => '7503000438543',
+    'initialCatalogProduct1Name' => 'jugo uva',
+    'initialCatalogProduct1Sku' => 'SEM-7503000438543',
+    'initialCatalogProduct2Barcode' => '7503008669055',
+    'initialCatalogProduct2Name' => 'Alimento Líquido de Coco',
+    'initialCatalogProduct2Sku' => 'SEM-7503008669055',
+    'initialCatalogDeviceId' => $initialCatalogDevice->id,
+    'initialCatalogDeviceName' => $initialCatalogDeviceName,
+    'initialCatalogPairingCode' => $initialCatalogPairingCode,
+    'initialCatalogOwnerName' => $initialCatalogUser->name,
+    'initialCatalogOwnerPin' => '1234',
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL;

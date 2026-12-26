@@ -9,8 +9,9 @@
 > `POST /api/pos/sync/cash-movements`, atribución de cajero en ventas/cajas, devoluciones/notas de
 > crédito con `POST /api/pos/sync/returns` y endurecimiento offline de la terminal). La PWA POS en
 > `/pos` (caja offline, cajero/PIN, devoluciones, descuentos, propina, ajuste a la cuenta con
-> teclado tipo calculadora, movimientos manuales, vistas Panel/Vender/Productos/Ventas y
-> cola/reintentos offline) y el backoffice de ventas/cajas/equipo/devoluciones ya existen.
+> teclado tipo calculadora, movimientos manuales, vistas Panel/Vender/Productos/Ventas,
+> imágenes de producto en caché local y cola/reintentos offline) y el backoffice de
+> ventas/cajas/equipo/devoluciones ya existen.
 
 ## 1. Principios
 
@@ -194,7 +195,8 @@ el POS elimine el producto y su stock asociado. Los movimientos de stock son app
 
 Requiere `Authorization: Bearer <token>` de una terminal emparejada (`tenant.required` +
 `pos.device`). Responde `401` si el token falta, es inválido, está revocado o pertenece a otra
-tienda.
+tienda. Desde la Tanda 2026-12-26 el payload de productos incluye `image_thumb_url` e
+`image_version` para la caché local de miniaturas (sección 5.8).
 
 Parámetros:
 
@@ -231,8 +233,11 @@ esos recursos):
 Campos serializados por recurso (todos usan `uuid` para referencias; los relacionados se exponen
 como `*_uuid`):
 
-- `products`: `uuid`, `category_uuid`, `tax_uuid`, `name`, `sku`, `barcode`, `description`, `unit`,
-  `price`, `cost`, `track_stock`, `is_active`, `updated_at`.
+- `products`: `uuid`, `category_uuid`, `tax_uuid`, `name`, `brand`, `presentation`, `sku`,
+  `barcode`, `description`, `unit`, `price`, `cost`, `track_stock`, `is_active`,
+  `image_thumb_url`, `image_version`, `updated_at`. `image_thumb_url` es una URL absoluta servida
+  por TiendaLEVA (`/api/pos/products/{uuid}/image?v=...`) o `null` si el producto no tiene imagen;
+  `is_active` viaja como `false` si el precio es cero aunque la fila esté marcada activa por error.
 - `categories`: `uuid`, `name`, `description`, `is_active`, `updated_at`.
 - `taxes`: `uuid`, `name`, `rate`, `is_included`, `is_active`, `updated_at`.
 - `branches`: `uuid`, `name`, `address`, `phone`, `is_active`, `updated_at`.
@@ -777,6 +782,27 @@ Reglas:
 - El POS guarda los movimientos en Dexie (`cash_movements`) con estado `pending`/`accepted`/
   `rejected`, los ordena con la cola por `seq` y los reintenta igual que ventas/caja/notas. El
   esperado local suma movimientos no rechazados y el cierre calcula la diferencia con ese esperado.
+
+### 5.8 Imágenes de producto en la terminal POS (Tanda 2026-12-26)
+
+Las imágenes nunca se muestran por hotlink externo: el servidor las guarda en disco local (propias
+de la tienda en `tenant-products/{tenant_id}/` o compartidas del catálogo semilla en
+`seed-catalog/`) y el POS las descarga con su propio Bearer token.
+
+- `GET /api/pos/products/{product}/image` (requiere `tenant.required` + `pos.device`, donde
+  `{product}` es el UUID del producto del tenant autenticado) devuelve la miniatura JPEG/PNG/WebP
+  con `Content-Type` de imagen, `Cache-Control: private, max-age=86400` y
+  `X-Content-Type-Options: nosniff`. Responde `404` si el producto no existe en ese tenant o no
+  tiene imagen; un token de otra tienda nunca puede leerla. El endpoint no acepta IDs numéricos.
+- El POS sigue el `image_thumb_url` recibido en el pull y lo solicita con `Authorization: Bearer`;
+  guarda el `Blob` en Dexie `product_images` (clave `product_uuid`, `url`, `size`,
+  `last_access_at`). La carga es perezosa al hacerse visible la tarjeta (IntersectionObserver), se
+  reutiliza la URL de objeto en memoria y la caché se limita a 300 miniaturas / 20 MB eliminando
+  primero las menos usadas. En cada sincronización se reconcilian URLs cambiadas/eliminadas y al
+  desemparejar o recibir `401` se limpia toda la caché de imágenes.
+- Sin red, las miniaturas ya cacheadas se muestran desde Dexie en carrito, catálogo y resultados de
+  búsqueda; si faltan o fallan se usa el placeholder de iniciales. Precios, stock, ventas y cola
+  offline no dependen de Open Food Facts ni de la descarga de imágenes.
 
 ## 6. Seguridad y operación
 

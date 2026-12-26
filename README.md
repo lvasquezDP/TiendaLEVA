@@ -31,6 +31,21 @@ soporte en tiempo real con IA de primera línea y escalamiento humano hechos.**
 - Importación de catálogo por CSV en `/app/products/import` (plantilla descargable, vista previa
   con validación/errores, upsert por SKU sin tocar stock existente y stock inicial para productos
   nuevos).
+- Imágenes de producto guardadas en TiendaLEVA (nunca hotlink): el formulario de producto permite
+  subir/reemplazar/quitar JPG/PNG/WebP con validación de tamaño, miniatura generada y archivos
+  separados por tienda; las imágenes del catálogo semilla viven compartidas y son de solo lectura.
+  El POS recibe la URL de la miniatura autenticada y la cachea en Dexie para usarla offline.
+- Catálogo semilla compartido de abarrotes (`seed_catalog_items`, 2,000 productos del CSV v2,
+  cargado por `seed-catalog:import` / `SeedCatalogSeeder`, idempotente por código de barras como
+  texto, con fuente/atribución y descarga única en cola de imágenes a disco compartido). Se
+  administra en `/admin/seed-catalog-items` (conteos, tamaño en disco y reintento de descargas
+  fallidas).
+- Carga inicial desde `/app/products/catalog`: explorar/buscar por categoría, seleccionar todo,
+  categoría o productos sueltos, vista previa de duplicados por código de barras y límite del
+  paquete; crea productos inactivos sin precio con categoría mapeada/creada, impuesto por defecto e
+  imagen compartida. La captura rápida `/app/products/catalog/price-capture` permite poner precio
+  (y costo, impuesto o stock inicial opcional vía `StockManager`) y activar productos; nunca deja
+  un producto activo con precio cero ni sobrescribe códigos/precios/stock existentes.
 - Inventario: ajustes manuales, transferencias, stock bajo y movimientos.
 - Proveedores y compras: borradores editables, deduplicación por documento, recepción con entrada de
   stock y totales con impuestos.
@@ -112,11 +127,13 @@ soporte en tiempo real con IA de primera línea y escalamiento humano hechos.**
   subdominio con emparejamiento por código, catálogo/stock local en IndexedDB (Dexie) alimentado por
   pull incremental, vistas navegables por riel de iconos: **Panel** (métricas locales de hoy y
   estado de caja/cajero/sync/cola/stock bajo sin costos ni utilidad), **Vender** (vista inicial al
-  desbloquear, carrito tipo tarjetas con placeholder de iniciales, stepper, eliminar, descuentos
+  desbloquear, carrito tipo tarjetas con imagen guardada del producto o placeholder de iniciales,
+  stepper, eliminar, descuentos
   por línea, ventas en espera, buscador/F2, selector Tipo integrado a `PaymentModal`, resumen con
   Subtotal/Impuestos/Ajuste/Total, teclado de calculadora para el ajuste a la cuenta con motivo
   opcional y botón Cobrar/F4), **Productos** (catálogo local de solo lectura con búsqueda por
-  nombre/SKU/código, filtro por categoría, stock bajo/agotado y agregar al carrito) y **Ventas**
+  nombre/SKU/código, filtro por categoría, imagen/miniatura local (placeholder de iniciales si falta
+  o falla, caché Dexie acotada), stock bajo/agotado y agregar al carrito) y **Ventas**
   (historial local de 30 días con filtros, detalle, reimpresión y devolución con `ReturnModal`);
   además caja offline con apertura/cierre/arqueo y movimientos manuales, desbloqueo por cajero/PIN,
   devoluciones offline con cola propia, folios por rango de terminal, cola local idempotente de
@@ -252,6 +269,12 @@ docker compose exec app php artisan migrate:fresh --seed
 docker compose exec app vendor/bin/pint --test
 docker compose exec -u root app vendor/bin/pint
 docker compose exec app php artisan tinker
+docker compose exec app php artisan seed-catalog:import --download
+docker compose exec app php artisan seed-catalog:download-images --retry-failed
+docker compose exec app php artisan seed-catalog:stats
+# El CSV v2 y su atribución viven versionados en database/data/seed-catalog/
+# (se puede pasar otra ruta: php artisan seed-catalog:import /ruta/archivo.csv --download)
+# Las imágenes/miniaturas descargadas (no versionadas) van a storage/app/private/seed-catalog/
 ```
 
 Pint necesita escribir los archivos montados (propiedad del usuario del host), así que para

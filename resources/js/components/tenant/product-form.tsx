@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Link, useForm } from '@inertiajs/react';
-import { FormEventHandler } from 'react';
+import { FormEventHandler, useEffect, useState } from 'react';
 
 export interface CategoryOption {
     id: number;
@@ -24,6 +24,8 @@ export interface WarehouseOption {
 export interface ProductData {
     id: number;
     name: string;
+    brand?: string | null;
+    presentation?: string | null;
     sku: string;
     barcode: string | null;
     category_id: number | null;
@@ -34,6 +36,9 @@ export interface ProductData {
     cost: string;
     track_stock: boolean;
     is_active: boolean;
+    image_url?: string | null;
+    image_source?: string | null;
+    image_source_url?: string | null;
 }
 
 interface ProductFormProps {
@@ -44,11 +49,14 @@ interface ProductFormProps {
     warehouses: WarehouseOption[];
     defaultWarehouseId: number | null;
     units: Record<string, string>;
+    imageMaxKb: number;
 }
 
 interface ProductFormData {
-    [key: string]: string | boolean;
+    [key: string]: string | boolean | File | null;
     name: string;
+    brand: string;
+    presentation: string;
     sku: string;
     barcode: string;
     category_id: string;
@@ -62,22 +70,18 @@ interface ProductFormData {
     warehouse_id: string;
     initial_stock: string;
     min_stock: string;
+    image: File | null;
+    remove_image: boolean;
 }
 
 const selectClassName =
     'border-input bg-background ring-offset-background focus-visible:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50';
 
-export default function ProductForm({
-    mode,
-    product,
-    categories,
-    taxes,
-    warehouses,
-    defaultWarehouseId,
-    units,
-}: ProductFormProps) {
+export default function ProductForm({ mode, product, categories, taxes, warehouses, defaultWarehouseId, units, imageMaxKb }: ProductFormProps) {
     const { data, setData, post, put, processing, errors } = useForm<ProductFormData>({
         name: product?.name ?? '',
+        brand: product?.brand ?? '',
+        presentation: product?.presentation ?? '',
         sku: product?.sku ?? '',
         barcode: product?.barcode ?? '',
         category_id: product?.category_id ? String(product.category_id) : '',
@@ -91,17 +95,39 @@ export default function ProductForm({
         warehouse_id: defaultWarehouseId ? String(defaultWarehouseId) : '',
         initial_stock: '0',
         min_stock: '0',
+        image: null,
+        remove_image: false,
     });
+    const [imagePreview, setImagePreview] = useState<string | null>(product?.image_url ?? null);
+
+    useEffect(() => {
+        if (!data.image) {
+            return;
+        }
+
+        const objectUrl = URL.createObjectURL(data.image);
+        setImagePreview(objectUrl);
+
+        return () => URL.revokeObjectURL(objectUrl);
+    }, [data.image]);
+
+    useEffect(() => {
+        if (data.image) {
+            return;
+        }
+
+        setImagePreview(data.remove_image ? null : (product?.image_url ?? null));
+    }, [data.remove_image, data.image, product?.image_url]);
 
     const submit: FormEventHandler = (event) => {
         event.preventDefault();
 
         if (mode === 'edit' && product) {
-            put(route('tenant.products.update', product.id));
+            put(route('tenant.products.update', product.id), { forceFormData: true });
             return;
         }
 
-        post(route('tenant.products.store'));
+        post(route('tenant.products.store'), { forceFormData: true });
     };
 
     return (
@@ -118,6 +144,88 @@ export default function ProductForm({
                     placeholder="Ej. Coca-Cola 600 ml"
                 />
                 <InputError message={errors.name} />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-2">
+                    <Label htmlFor="brand">Marca</Label>
+                    <Input
+                        id="brand"
+                        value={data.brand}
+                        onChange={(event) => setData('brand', event.target.value)}
+                        disabled={processing}
+                        maxLength={255}
+                        placeholder="Ej. Coca-Cola"
+                    />
+                    <InputError message={errors.brand} />
+                </div>
+
+                <div className="grid gap-2">
+                    <Label htmlFor="presentation">Presentación</Label>
+                    <Input
+                        id="presentation"
+                        value={data.presentation}
+                        onChange={(event) => setData('presentation', event.target.value)}
+                        disabled={processing}
+                        maxLength={255}
+                        placeholder="Ej. 600 ml"
+                    />
+                    <InputError message={errors.presentation} />
+                </div>
+            </div>
+
+            <div className="grid gap-2">
+                <Label>Imagen del producto</Label>
+                <div className="flex flex-wrap items-start gap-4 rounded-lg border p-4">
+                    <div className="bg-muted flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border">
+                        {imagePreview ? (
+                            <img src={imagePreview} alt="Vista previa del producto" className="h-full w-full bg-white object-contain" />
+                        ) : (
+                            <span className="text-muted-foreground text-xs">Sin imagen</span>
+                        )}
+                    </div>
+                    <div className="grid min-w-0 flex-1 gap-2">
+                        <input
+                            id="image"
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            data-testid="product-image-input"
+                            onChange={(event) => {
+                                const file = event.target.files?.[0] ?? null;
+                                setData((current) => ({ ...current, image: file, remove_image: false }));
+                            }}
+                            disabled={processing}
+                            className="file:bg-background text-sm file:mr-3 file:rounded-md file:border file:px-3 file:py-1.5 file:text-sm"
+                        />
+                        <p className="text-muted-foreground text-xs">
+                            JPG, PNG o WebP hasta {Math.ceil(imageMaxKb / 1024)} MB. Se guarda en el sistema y se genera una miniatura.
+                            {imagePreview && ' Si eliges otra, reemplaza la actual.'}
+                        </p>
+                        {mode === 'edit' && product?.image_url && !data.image && (
+                            <label className="flex items-center gap-2 text-xs">
+                                <input
+                                    type="checkbox"
+                                    data-testid="product-image-remove"
+                                    checked={data.remove_image}
+                                    onChange={(event) => setData('remove_image', event.target.checked)}
+                                    disabled={processing}
+                                    className="size-4 rounded"
+                                />
+                                Quitar imagen actual
+                            </label>
+                        )}
+                        {mode === 'edit' && product?.image_source === 'seed_catalog' && product.image_source_url && (
+                            <p className="text-muted-foreground text-xs">
+                                Imagen del catálogo semilla ·{' '}
+                                <a href={product.image_source_url} target="_blank" rel="noreferrer" className="underline">
+                                    atribución de origen
+                                </a>
+                            </p>
+                        )}
+                        <InputError message={errors.image} />
+                        <InputError message={errors.remove_image} />
+                    </div>
+                </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -296,9 +404,7 @@ export default function ProductForm({
             {mode === 'create' && data.track_stock && (
                 <div className="rounded-lg border p-4">
                     <p className="text-sm font-medium">Stock inicial</p>
-                    <p className="text-muted-foreground mt-1 text-xs">
-                        Se registrará como movimiento inicial en el almacén seleccionado.
-                    </p>
+                    <p className="text-muted-foreground mt-1 text-xs">Se registrará como movimiento inicial en el almacén seleccionado.</p>
 
                     <div className="mt-4 grid gap-4 sm:grid-cols-3">
                         <div className="grid gap-2">

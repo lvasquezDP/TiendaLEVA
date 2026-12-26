@@ -119,6 +119,10 @@ export default function PosTerminal({
 
     const activeCurrency = device.tenant.currency ?? currency ?? 'MXN';
     const timeZone = device.tenant.timezone ?? null;
+    const productByUuid = useMemo(
+        () => Object.fromEntries(products.map((product) => [product.uuid, product])) as Record<string, PosProduct>,
+        [products],
+    );
     const money = useMemo(
         () => new Intl.NumberFormat('es', { style: 'currency', currency: activeCurrency, minimumFractionDigits: 2 }),
         [activeCurrency],
@@ -998,6 +1002,7 @@ export default function PosTerminal({
                             currency={activeCurrency}
                             loading={loading}
                             stockByProduct={stockByProduct}
+                            productByUuid={productByUuid}
                             cart={cart}
                             calculatedLines={calculatedLines}
                             totals={totals}

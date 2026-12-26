@@ -1,7 +1,8 @@
 import { PackagePlus, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { formatMoney, formatQuantity, productInitials } from '../pricing';
+import { formatMoney, formatQuantity, unitLabel } from '../pricing';
 import type { PosCategory, PosProduct } from '../types';
+import PosProductImage from './PosProductImage';
 
 export interface PosStockInfo {
     quantity: string;
@@ -142,9 +143,7 @@ export default function PosProductsView({ currency, products, categories, stockB
                                     className="group flex flex-col justify-between gap-3 rounded-2xl border border-neutral-800 bg-neutral-900 p-4 text-left transition-colors hover:border-emerald-500/70 focus:border-emerald-500 focus:outline-none"
                                 >
                                     <div className="flex items-start gap-3">
-                                        <div className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-neutral-800 text-lg font-bold text-emerald-300">
-                                            {productInitials(product.name)}
-                                        </div>
+                                        <PosProductImage product={product} testId={`pos-product-image-${product.sku}`} />
                                         <div className="min-w-0">
                                             <h2 className="line-clamp-2 font-semibold text-neutral-100">{product.name}</h2>
                                             <p className="mt-1 font-mono text-[11px] text-neutral-500">
@@ -153,7 +152,7 @@ export default function PosProductsView({ currency, products, categories, stockB
                                             </p>
                                             <p className="mt-1 text-xs text-neutral-400">
                                                 {product.category_uuid ? (categoryNames.get(product.category_uuid) ?? 'Categoría') : 'Sin categoría'}{' '}
-                                                · {product.unit}
+                                                · {unitLabel(product.unit)}
                                             </p>
                                         </div>
                                     </div>

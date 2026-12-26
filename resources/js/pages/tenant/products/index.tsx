@@ -6,15 +6,19 @@ import TenantLayout from '@/layouts/tenant-layout';
 import { useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { ImageOff, PackagePlus, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { FormEventHandler, useState } from 'react';
 
 interface ProductRow {
     id: number;
     name: string;
+    brand: string | null;
+    presentation: string | null;
     sku: string;
     barcode: string | null;
     category: string | null;
+    price_pending: boolean;
+    image_url: string | null;
     tax: {
         name: string;
         rate: string;
@@ -32,6 +36,36 @@ interface ProductsIndexProps {
     filters: {
         search: string;
     };
+    pendingPriceCount: number;
+}
+
+function ProductRowThumb({ product }: { product: ProductRow }) {
+    const [failed, setFailed] = useState(false);
+    const initials = product.name
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((word) => word[0])
+        .join('')
+        .toUpperCase();
+
+    if (!product.image_url || failed) {
+        return (
+            <div className="bg-muted text-muted-foreground flex size-11 shrink-0 items-center justify-center rounded-lg text-xs font-semibold">
+                {product.image_url ? <ImageOff className="size-4" /> : initials || '?'}
+            </div>
+        );
+    }
+
+    return (
+        <img
+            src={product.image_url}
+            alt={product.name}
+            loading="lazy"
+            onError={() => setFailed(true)}
+            className="size-11 shrink-0 rounded-lg border bg-white object-contain p-0.5"
+        />
+    );
 }
 
 interface TenantSharedData {
@@ -52,7 +86,7 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-export default function ProductsIndex({ products, filters }: ProductsIndexProps) {
+export default function ProductsIndex({ products, filters, pendingPriceCount }: ProductsIndexProps) {
     const { tenant } = usePage<TenantSharedData>().props;
     const { can } = useTenantPermissions();
     const canManage = can('catalog.manage');
@@ -94,6 +128,19 @@ export default function ProductsIndex({ products, filters }: ProductsIndexProps)
                                     Importar CSV
                                 </Link>
                             </Button>
+                            <Button asChild variant="outline">
+                                <Link href={route('tenant.products.catalog.index')} data-testid="products-initial-catalog-link">
+                                    <PackagePlus className="size-4" />
+                                    Cargar catálogo inicial
+                                </Link>
+                            </Button>
+                            {pendingPriceCount > 0 && (
+                                <Button asChild variant="secondary">
+                                    <Link href={route('tenant.products.catalog.price-capture')} data-testid="products-price-capture-link">
+                                        Capturar precios ({pendingPriceCount.toLocaleString('es')})
+                                    </Link>
+                                </Button>
+                            )}
                             <Button asChild>
                                 <Link href={route('tenant.products.create')}>
                                     <Plus className="size-4" />
@@ -147,11 +194,21 @@ export default function ProductsIndex({ products, filters }: ProductsIndexProps)
                                     {products.data.map((product) => (
                                         <tr key={product.id} className="hover:bg-muted/40 border-b last:border-0">
                                             <td className="px-3 py-3">
-                                                <p className="font-medium">{product.name}</p>
-                                                <p className="text-muted-foreground text-xs">
-                                                    {product.sku}
-                                                    {product.barcode ? ` · ${product.barcode}` : ''}
-                                                </p>
+                                                <div className="flex items-start gap-3">
+                                                    <ProductRowThumb product={product} />
+                                                    <div className="min-w-0">
+                                                        <p className="font-medium">{product.name}</p>
+                                                        <p className="text-muted-foreground text-xs">
+                                                            {product.sku}
+                                                            {product.barcode ? ` · ${product.barcode}` : ''}
+                                                        </p>
+                                                        {(product.brand || product.presentation) && (
+                                                            <p className="text-muted-foreground text-xs">
+                                                                {[product.brand, product.presentation].filter(Boolean).join(' · ')}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                </div>
                                             </td>
                                             <td className="px-3 py-3">{product.category ?? '—'}</td>
                                             <td className="px-3 py-3 text-right">{money.format(Number(product.price))}</td>
@@ -162,9 +219,15 @@ export default function ProductsIndex({ products, filters }: ProductsIndexProps)
                                                     : '—'}
                                             </td>
                                             <td className="px-3 py-3">
-                                                <Badge variant={product.is_active ? 'default' : 'secondary'}>
-                                                    {product.is_active ? 'Activo' : 'Inactivo'}
-                                                </Badge>
+                                                {product.price_pending ? (
+                                                    <Badge variant="outline" className="border-amber-500/50 text-amber-600 dark:text-amber-300">
+                                                        Sin precio
+                                                    </Badge>
+                                                ) : (
+                                                    <Badge variant={product.is_active ? 'default' : 'secondary'}>
+                                                        {product.is_active ? 'Activo' : 'Inactivo'}
+                                                    </Badge>
+                                                )}
                                             </td>
                                             <td className="px-3 py-3">
                                                 {canManage && (

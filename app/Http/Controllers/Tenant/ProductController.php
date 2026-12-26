@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\Stock;
 use App\Models\Tenant;
 use App\Services\Billing\PlanAccess;
+use App\Services\Catalog\ProductImageService;
 use App\Services\Inventory\StockManager;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,6 +31,8 @@ class ProductController extends TenantController
             ->through(fn (Product $product): array => [
                 'id' => $product->id,
                 'name' => $product->name,
+                'brand' => $product->brand,
+                'presentation' => $product->presentation,
                 'sku' => $product->sku,
                 'barcode' => $product->barcode,
                 'category' => $product->category?->name,
@@ -42,12 +45,17 @@ class ProductController extends TenantController
                 'unit' => $product->unit,
                 'track_stock' => $product->track_stock,
                 'is_active' => $product->is_active,
+                'price_pending' => $product->isPricePending(),
+                'image_url' => $product->hasImage()
+                    ? route('tenant.products.image', ['product' => $product->id, 'v' => $product->imageVersion()])
+                    : null,
                 'stock_quantity' => (float) ($product->stock_quantity ?? 0),
             ]);
 
         return Inertia::render('tenant/products/index', [
             'products' => $products,
             'filters' => ['search' => $search],
+            'pendingPriceCount' => Product::query()->where('price', '<=', 0)->count(),
         ]);
     }
 
@@ -56,18 +64,25 @@ class ProductController extends TenantController
         return Inertia::render('tenant/products/create', $this->formOptions($this->tenant()));
     }
 
-    public function store(ProductRequest $request, StockManager $stockManager, PlanAccess $planAccess): RedirectResponse
-    {
+    public function store(
+        ProductRequest $request,
+        StockManager $stockManager,
+        PlanAccess $planAccess,
+        ProductImageService $productImages,
+    ): RedirectResponse {
         $validated = $request->validated();
         $tenant = $this->tenant();
 
-        DB::transaction(function () use ($validated, $tenant, $request, $stockManager, $planAccess): void {
+        DB::transaction(function () use ($validated, $tenant, $request, $stockManager, $planAccess, $productImages): void {
             $planAccess->ensureWithinLimit($tenant, 'max_products', $tenant->products()->count());
 
+            /** @var Product $product */
             $product = $tenant->products()->create([
                 'category_id' => $validated['category_id'] ?? null,
                 'tax_id' => $validated['tax_id'] ?? null,
                 'name' => $validated['name'],
+                'brand' => $validated['brand'] ?? null,
+                'presentation' => $validated['presentation'] ?? null,
                 'sku' => $validated['sku'],
                 'barcode' => $validated['barcode'] ?? null,
                 'description' => $validated['description'] ?? null,
@@ -77,6 +92,10 @@ class ProductController extends TenantController
                 'track_stock' => (bool) ($validated['track_stock'] ?? true),
                 'is_active' => (bool) ($validated['is_active'] ?? true),
             ]);
+
+            if ($request->hasFile('image')) {
+                $productImages->attachUpload($product, $request->file('image'));
+            }
 
             if (! $product->track_stock) {
                 return;
@@ -112,6 +131,8 @@ class ProductController extends TenantController
             'product' => [
                 'id' => $product->id,
                 'name' => $product->name,
+                'brand' => $product->brand,
+                'presentation' => $product->presentation,
                 'sku' => $product->sku,
                 'barcode' => $product->barcode,
                 'category_id' => $product->category_id,
@@ -122,6 +143,11 @@ class ProductController extends TenantController
                 'cost' => $product->cost,
                 'track_stock' => $product->track_stock,
                 'is_active' => $product->is_active,
+                'image_url' => $product->hasImage()
+                    ? route('tenant.products.image', ['product' => $product->id, 'v' => $product->imageVersion()])
+                    : null,
+                'image_source' => $product->image_source,
+                'image_source_url' => $product->image_source_url,
             ],
             'stocks' => $product->stocks
                 ->map(fn (Stock $stock): array => [
@@ -134,7 +160,7 @@ class ProductController extends TenantController
         ]));
     }
 
-    public function update(ProductRequest $request, Product $product): RedirectResponse
+    public function update(ProductRequest $request, Product $product, ProductImageService $productImages): RedirectResponse
     {
         $validated = $request->validated();
 
@@ -142,6 +168,8 @@ class ProductController extends TenantController
             'category_id' => $validated['category_id'] ?? null,
             'tax_id' => $validated['tax_id'] ?? null,
             'name' => $validated['name'],
+            'brand' => $validated['brand'] ?? null,
+            'presentation' => $validated['presentation'] ?? null,
             'sku' => $validated['sku'],
             'barcode' => $validated['barcode'] ?? null,
             'description' => $validated['description'] ?? null,
@@ -151,6 +179,12 @@ class ProductController extends TenantController
             'track_stock' => (bool) ($validated['track_stock'] ?? true),
             'is_active' => (bool) ($validated['is_active'] ?? true),
         ]);
+
+        if ($request->hasFile('image')) {
+            $productImages->attachUpload($product, $request->file('image'));
+        } elseif ($request->boolean('remove_image')) {
+            $productImages->remove($product);
+        }
 
         return to_route('tenant.products.index')->with('success', 'Producto actualizado.');
     }
@@ -181,6 +215,7 @@ class ProductController extends TenantController
             'defaultWarehouseId' => $tenant->warehouses()->where('is_default', true)->value('id')
                 ?? $tenant->warehouses()->orderBy('name')->value('id'),
             'units' => config('catalog.units', []),
+            'imageMaxKb' => (int) config('catalog.product_images.max_upload_kb', 5120),
         ];
     }
 }

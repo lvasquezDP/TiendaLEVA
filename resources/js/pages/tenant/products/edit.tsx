@@ -1,9 +1,4 @@
-import ProductForm, {
-    type CategoryOption,
-    type ProductData,
-    type TaxOption,
-    type WarehouseOption,
-} from '@/components/tenant/product-form';
+import ProductForm, { type CategoryOption, type ProductData, type TaxOption, type WarehouseOption } from '@/components/tenant/product-form';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import TenantLayout from '@/layouts/tenant-layout';
@@ -26,6 +21,7 @@ interface EditProductProps {
     warehouses: WarehouseOption[];
     defaultWarehouseId: number | null;
     units: Record<string, string>;
+    imageMaxKb: number;
 }
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -43,7 +39,7 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-export default function EditProduct({ product, stocks, categories, taxes, warehouses, defaultWarehouseId, units }: EditProductProps) {
+export default function EditProduct({ product, stocks, categories, taxes, warehouses, defaultWarehouseId, units, imageMaxKb }: EditProductProps) {
     return (
         <TenantLayout breadcrumbs={breadcrumbs}>
             <Head title={`Editar ${product.name}`} />
@@ -67,6 +63,7 @@ export default function EditProduct({ product, stocks, categories, taxes, wareho
                             warehouses={warehouses}
                             defaultWarehouseId={defaultWarehouseId}
                             units={units}
+                            imageMaxKb={imageMaxKb}
                         />
                     </CardContent>
                 </Card>

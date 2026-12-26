@@ -1,5 +1,6 @@
 import { pullChanges } from './api';
 import { db, getMeta, setMeta } from './db';
+import { reconcileProductImageCache } from './images';
 import type { SyncPullResponse } from './types';
 
 const MAX_PAGES = 500;
@@ -16,64 +17,71 @@ function countRecords(response: SyncPullResponse): number {
 }
 
 async function applyPage(response: SyncPullResponse): Promise<void> {
-    await db.transaction('rw', [db.products, db.categories, db.taxes, db.branches, db.warehouses, db.stocks, db.cashiers], async () => {
-        if (response.changes.products?.length) {
-            await db.products.bulkPut(response.changes.products);
-        }
-
-        if (response.changes.categories?.length) {
-            await db.categories.bulkPut(response.changes.categories);
-        }
-
-        if (response.changes.taxes?.length) {
-            await db.taxes.bulkPut(response.changes.taxes);
-        }
-
-        if (response.changes.branches?.length) {
-            await db.branches.bulkPut(response.changes.branches);
-        }
-
-        if (response.changes.warehouses?.length) {
-            await db.warehouses.bulkPut(response.changes.warehouses);
-        }
-
-        if (response.changes.stocks?.length) {
-            await db.stocks.bulkPut(response.changes.stocks);
-        }
-
-        if (response.changes.cashiers?.length) {
-            await db.cashiers.bulkPut(response.changes.cashiers);
-        }
-
-        for (const tombstone of response.deleted) {
-            switch (tombstone.resource) {
-                case 'products':
-                    await db.products.delete(tombstone.uuid);
-                    await db.stocks.where('product_uuid').equals(tombstone.uuid).delete();
-                    break;
-                case 'categories':
-                    await db.categories.delete(tombstone.uuid);
-                    break;
-                case 'taxes':
-                    await db.taxes.delete(tombstone.uuid);
-                    break;
-                case 'branches':
-                    await db.branches.delete(tombstone.uuid);
-                    break;
-                case 'warehouses':
-                    await db.warehouses.delete(tombstone.uuid);
-                    break;
-                case 'stocks':
-                    await db.stocks.delete(tombstone.uuid);
-                    break;
-                case 'cashiers':
-                    await db.cashiers.delete(tombstone.uuid);
-                    break;
-                default:
-                    break;
+    await db.transaction(
+        'rw',
+        [db.products, db.categories, db.taxes, db.branches, db.warehouses, db.stocks, db.cashiers, db.product_images],
+        async () => {
+            if (response.changes.products?.length) {
+                await db.products.bulkPut(response.changes.products);
             }
-        }
-    });
+
+            if (response.changes.categories?.length) {
+                await db.categories.bulkPut(response.changes.categories);
+            }
+
+            if (response.changes.taxes?.length) {
+                await db.taxes.bulkPut(response.changes.taxes);
+            }
+
+            if (response.changes.branches?.length) {
+                await db.branches.bulkPut(response.changes.branches);
+            }
+
+            if (response.changes.warehouses?.length) {
+                await db.warehouses.bulkPut(response.changes.warehouses);
+            }
+
+            if (response.changes.stocks?.length) {
+                await db.stocks.bulkPut(response.changes.stocks);
+            }
+
+            if (response.changes.cashiers?.length) {
+                await db.cashiers.bulkPut(response.changes.cashiers);
+            }
+
+            for (const tombstone of response.deleted) {
+                switch (tombstone.resource) {
+                    case 'products':
+                        await db.products.delete(tombstone.uuid);
+                        await db.stocks.where('product_uuid').equals(tombstone.uuid).delete();
+                        await db.product_images.delete(tombstone.uuid);
+                        break;
+                    case 'categories':
+                        await db.categories.delete(tombstone.uuid);
+                        break;
+                    case 'taxes':
+                        await db.taxes.delete(tombstone.uuid);
+                        break;
+                    case 'branches':
+                        await db.branches.delete(tombstone.uuid);
+                        break;
+                    case 'warehouses':
+                        await db.warehouses.delete(tombstone.uuid);
+                        break;
+                    case 'stocks':
+                        await db.stocks.delete(tombstone.uuid);
+                        break;
+                    case 'cashiers':
+                        await db.cashiers.delete(tombstone.uuid);
+                        break;
+                    default:
+                        break;
+                }
+            }
+        },
+    );
+
+    await reconcileProductImageCache(await db.products.toArray());
 }
 
 /**

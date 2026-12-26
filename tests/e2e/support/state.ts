@@ -364,6 +364,27 @@ export interface E2eState {
     reportSchedulesBranch2Id: number;
     reportSchedulesBranch2Name: string;
     reportSchedulesOwnerEmail: string;
+    initialCatalogUser: {
+        email: string;
+        name: string;
+        password: string;
+    };
+    initialCatalogTenantId: number;
+    initialCatalogTenantSlug: string;
+    initialCatalogTenantName: string;
+    initialCatalogTaxId: number;
+    initialCatalogTaxName: string;
+    initialCatalogProduct1Barcode: string;
+    initialCatalogProduct1Name: string;
+    initialCatalogProduct1Sku: string;
+    initialCatalogProduct2Barcode: string;
+    initialCatalogProduct2Name: string;
+    initialCatalogProduct2Sku: string;
+    initialCatalogDeviceId: number;
+    initialCatalogDeviceName: string;
+    initialCatalogPairingCode: string;
+    initialCatalogOwnerName: string;
+    initialCatalogOwnerPin: string;
 }
 
 function readStateText(file: string): string {

@@ -158,6 +158,8 @@ export interface PosProduct {
     category_uuid: string | null;
     tax_uuid: string | null;
     name: string;
+    brand?: string | null;
+    presentation?: string | null;
     sku: string;
     barcode: string | null;
     description: string | null;
@@ -166,6 +168,8 @@ export interface PosProduct {
     cost: string;
     track_stock: boolean;
     is_active: boolean;
+    image_thumb_url?: string | null;
+    image_version?: string | null;
     updated_at: string;
 }
 

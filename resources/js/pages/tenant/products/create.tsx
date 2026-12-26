@@ -10,6 +10,7 @@ interface CreateProductProps {
     warehouses: WarehouseOption[];
     defaultWarehouseId: number | null;
     units: Record<string, string>;
+    imageMaxKb: number;
 }
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -27,7 +28,7 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-export default function CreateProduct({ categories, taxes, warehouses, defaultWarehouseId, units }: CreateProductProps) {
+export default function CreateProduct({ categories, taxes, warehouses, defaultWarehouseId, units, imageMaxKb }: CreateProductProps) {
     return (
         <TenantLayout breadcrumbs={breadcrumbs}>
             <Head title="Nuevo producto" />
@@ -50,6 +51,7 @@ export default function CreateProduct({ categories, taxes, warehouses, defaultWa
                             warehouses={warehouses}
                             defaultWarehouseId={defaultWarehouseId}
                             units={units}
+                            imageMaxKb={imageMaxKb}
                         />
                     </CardContent>
                 </Card>

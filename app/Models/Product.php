@@ -21,10 +21,20 @@ class Product extends Model
         'tenant_id',
         'category_id',
         'tax_id',
+        'seed_catalog_item_id',
         'name',
+        'brand',
+        'presentation',
         'sku',
         'barcode',
         'description',
+        'image_path',
+        'image_thumb_path',
+        'image_source',
+        'image_source_url',
+        'image_checksum',
+        'image_size_bytes',
+        'image_updated_at',
         'unit',
         'price',
         'cost',
@@ -42,7 +52,37 @@ class Product extends Model
             'cost' => 'decimal:2',
             'track_stock' => 'boolean',
             'is_active' => 'boolean',
+            'image_size_bytes' => 'integer',
+            'image_updated_at' => 'datetime',
         ];
+    }
+
+    public function seedCatalogItem(): BelongsTo
+    {
+        return $this->belongsTo(SeedCatalogItem::class);
+    }
+
+    public function hasImage(): bool
+    {
+        return filled($this->image_thumb_path) || filled($this->image_path);
+    }
+
+    public function imageVersion(): string
+    {
+        if (! $this->hasImage()) {
+            return '';
+        }
+
+        if (filled($this->image_checksum)) {
+            return substr((string) $this->image_checksum, 0, 12);
+        }
+
+        return substr(hash('sha256', (string) $this->image_thumb_path), 0, 12);
+    }
+
+    public function isPricePending(): bool
+    {
+        return (float) $this->price <= 0;
     }
 
     public function category(): BelongsTo

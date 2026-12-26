@@ -223,6 +223,8 @@ class PosSyncService
                 'category_uuid' => $row->category?->uuid,
                 'tax_uuid' => $row->tax?->uuid,
                 'name' => $row->name,
+                'brand' => $row->brand,
+                'presentation' => $row->presentation,
                 'sku' => $row->sku,
                 'barcode' => $row->barcode,
                 'description' => $row->description,
@@ -230,7 +232,11 @@ class PosSyncService
                 'price' => (string) $row->price,
                 'cost' => (string) $row->cost,
                 'track_stock' => (bool) $row->track_stock,
-                'is_active' => (bool) $row->is_active,
+                'is_active' => (bool) $row->is_active && (float) $row->price > 0,
+                'image_thumb_url' => $row->hasImage()
+                    ? route('api.pos.products.image', ['product' => $row->uuid, 'v' => $row->imageVersion()])
+                    : null,
+                'image_version' => $row->hasImage() ? $row->imageVersion() : null,
                 'updated_at' => $this->formatTimestamp($row->updated_at),
             ],
             'categories' => [

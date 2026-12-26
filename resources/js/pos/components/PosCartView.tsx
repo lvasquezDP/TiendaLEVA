@@ -3,6 +3,7 @@ import { KeyboardEventHandler, RefObject, useEffect, useMemo, useState } from 'r
 import { formatQuantity, productInitials, type CalculatedLine, type CartLine, type CartTotals } from '../pricing';
 import type { PosCashier, PosProduct } from '../types';
 import type { PaymentMethod } from './PaymentModal';
+import PosProductImage from './PosProductImage';
 import type { PosStockInfo } from './PosProductsView';
 
 export interface HeldSale {
@@ -17,6 +18,7 @@ interface PosCartViewProps {
     currency: string;
     loading: boolean;
     stockByProduct: Record<string, PosStockInfo>;
+    productByUuid: Record<string, PosProduct>;
     cart: CartLine[];
     calculatedLines: CalculatedLine[];
     totals: CartTotals;
@@ -107,6 +109,7 @@ export default function PosCartView({
     currency,
     loading,
     stockByProduct,
+    productByUuid,
     cart,
     calculatedLines,
     totals,
@@ -215,9 +218,17 @@ export default function PosCartView({
                                         className="rounded-2xl border border-neutral-800 bg-neutral-900/80 p-3 sm:p-4"
                                     >
                                         <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
-                                            <div className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-neutral-800 text-lg font-bold text-emerald-300">
-                                                {productInitials(line.name)}
-                                            </div>
+                                            {productByUuid[line.product_uuid] ? (
+                                                <PosProductImage
+                                                    product={productByUuid[line.product_uuid]}
+                                                    testId={`pos-cart-image-${line.sku}`}
+                                                    eager
+                                                />
+                                            ) : (
+                                                <div className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-neutral-800 text-lg font-bold text-emerald-300">
+                                                    {productInitials(line.name)}
+                                                </div>
+                                            )}
                                             <div className="min-w-0 flex-1">
                                                 <p className="truncate font-semibold text-neutral-100">{line.name}</p>
                                                 <p className="text-xs text-neutral-400">
@@ -396,13 +407,21 @@ export default function PosCartView({
                                                         onClick={() => onAddProduct(product)}
                                                         className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:bg-neutral-800"
                                                     >
-                                                        <span className="min-w-0">
-                                                            <span className="block truncate text-sm font-medium text-neutral-100">
-                                                                {product.name}
-                                                            </span>
-                                                            <span className="block font-mono text-[11px] text-neutral-500">
-                                                                {product.sku}
-                                                                {product.barcode ? ` · ${product.barcode}` : ''}
+                                                        <span className="flex min-w-0 items-center gap-2.5">
+                                                            <PosProductImage
+                                                                product={product}
+                                                                eager
+                                                                testId={`pos-search-image-${product.sku}`}
+                                                                className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-neutral-800 text-xs font-bold text-emerald-300"
+                                                            />
+                                                            <span className="min-w-0">
+                                                                <span className="block truncate text-sm font-medium text-neutral-100">
+                                                                    {product.name}
+                                                                </span>
+                                                                <span className="block font-mono text-[11px] text-neutral-500">
+                                                                    {product.sku}
+                                                                    {product.barcode ? ` · ${product.barcode}` : ''}
+                                                                </span>
                                                             </span>
                                                         </span>
                                                         <span className="shrink-0 text-right">

@@ -3,10 +3,12 @@
 use App\Http\Controllers\Tenant\CashSessionController;
 use App\Http\Controllers\Tenant\CategoryController;
 use App\Http\Controllers\Tenant\CreditNoteController;
+use App\Http\Controllers\Tenant\InitialCatalogController;
 use App\Http\Controllers\Tenant\InventoryController;
 use App\Http\Controllers\Tenant\LocationController;
 use App\Http\Controllers\Tenant\PosDeviceController;
 use App\Http\Controllers\Tenant\ProductController;
+use App\Http\Controllers\Tenant\ProductImageController;
 use App\Http\Controllers\Tenant\ProductImportController;
 use App\Http\Controllers\Tenant\PurchaseController;
 use App\Http\Controllers\Tenant\PurchasePaymentController;
@@ -45,11 +47,23 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
             Route::post('products/import/{file}/confirm', [ProductImportController::class, 'confirm'])
                 ->where('file', '[A-Za-z0-9\-]+\.csv')
                 ->name('products.import.confirm');
+
+            Route::get('products/catalog', [InitialCatalogController::class, 'index'])->name('products.catalog.index');
+            Route::post('products/catalog', [InitialCatalogController::class, 'import'])->name('products.catalog.import');
+            Route::get('products/catalog/price-capture', [InitialCatalogController::class, 'priceCapture'])
+                ->name('products.catalog.price-capture');
+            Route::post('products/catalog/price-capture', [InitialCatalogController::class, 'savePrices'])
+                ->name('products.catalog.price-capture.save');
+            Route::get('products/catalog/items/{seedItem}/image', [InitialCatalogController::class, 'image'])
+                ->name('products.catalog.image');
         });
 
         Route::get('products', [ProductController::class, 'index'])
             ->middleware('tenant.can:catalog.view')
             ->name('products.index');
+        Route::get('products/{product}/image', [ProductImageController::class, 'show'])
+            ->middleware('tenant.can:catalog.view')
+            ->name('products.image');
         Route::middleware('tenant.can:catalog.manage')->group(function () {
             Route::get('products/create', [ProductController::class, 'create'])->name('products.create');
             Route::post('products', [ProductController::class, 'store'])->name('products.store');

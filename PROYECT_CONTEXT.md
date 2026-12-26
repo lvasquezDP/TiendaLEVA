@@ -1,8 +1,9 @@
 # PROYECT_CONTEXT.md — TiendaLEVA
 
 > Documento vivo del proyecto. Sirve para saber qué existe, qué falta y qué decisiones están tomadas.
-> Última actualización: **2026-12-26** (ajuste a la cuenta de punta a punta y terminal POS con
-> vistas Panel/Vender/Productos/Ventas).
+> Última actualización: **2026-12-26** (ajuste a la cuenta de punta a punta, terminal POS con
+> vistas Panel/Vender/Productos/Ventas, imágenes de producto guardadas en el sistema y catálogo
+> semilla compartido con carga inicial/captura de precios).
 >
 > Leyenda:
 > - `[x]` hecho y probado.
@@ -263,7 +264,29 @@ facturas con credenciales externas. El POS online/offline avanzó en las Tandas 
       upsert por SKU que no toca el stock existente y stock inicial/mínimo solo para productos
       nuevos vía `StockManager::recordInitial` (hasta 1000 filas, 2 MB; categorías/impuestos por
       nombre exacto; unicidad de SKU/código de barras en archivo y contra el catálogo).
-- [ ] Catálogo maestro compartido opcional + enriquecimiento por EAN (Open Food Facts u otra fuente).
+- [x] Imágenes de producto guardadas en TiendaLEVA (Tanda 2026-12-26): columnas `image_path`,
+      `image_thumb_path`, `image_source`, `image_source_url`, `image_checksum`,
+      `image_size_bytes`, `image_updated_at`, `brand`, `presentation` y `seed_catalog_item_id`;
+      subida/reemplazo/eliminación en el formulario con validación JPG/PNG/WebP y miniatura JPEG
+      (`ProductImageService` + `ImageProcessor`), archivos propios por tienda en
+      `tenant-products/{tenant_id}/`, rutas autenticadas `/app/products/{product}/image` y
+      `/api/pos/products/{product}/image`, y prohibición de activos con precio cero.
+- [x] Catálogo semilla compartido (`seed_catalog_items`, global, ODbL/CC BY-SA con `source` y
+      `source_url`): CSV v2 y atribución versionados en `database/data/seed-catalog/`, importador
+      idempotente por código de barras (`seed-catalog:import`/`SeedCatalogSeeder`), descarga única
+      en cola de imágenes (no versionadas, van a `storage/app/private/seed-catalog/`) con validación
+      de tipo/tamaño, miniatura, checksum y estado (`DownloadSeedCatalogImage` +
+      `SeedCatalogImageService`), reintento de fallidas y panel Filament
+      `/admin/seed-catalog-items` con conteos/tamaño/acciones. El POS cachea miniaturas en Dexie
+      `product_images` (LRU 300/20 MB) y las muestra en carrito/productos/búsqueda offline.
+- [x] Carga inicial de tienda desde `/app/products/catalog` (explorar/buscar por categoría,
+      seleccionar todo/categoría/sueltos, duplicados por código de barras y límite del paquete) y
+      captura rápida `/app/products/catalog/price-capture` (precio > 0 obligatorio para activar,
+      costo/impuesto/stock inicial opcional vía `StockManager`, sin sobrescribir existentes).
+      Pruebas `SeedCatalogTest`/`SeedCatalogAdminTest` y Playwright `initial-catalog.spec.ts`.
+- [~] Catálogo maestro compartido y enriquecimiento por EAN (Open Food Facts u otra fuente):
+      catálogo semilla base e imágenes descargadas hechos; el suplemento de limpieza de 54 productos
+      y el enriquecimiento por escaneo quedan pendientes.
 - [ ] Variantes de producto (talla/color). Decisión actual: un SKU por producto.
 - [~] Eliminación de producto: bloqueada si tiene movimientos de inventario (se desactiva en su
       lugar); sin historial es física y arrastra su fila de stock. Evaluar soft delete con ventas.
@@ -663,7 +686,9 @@ con IA y escalamiento humano hechos).**
       (deshabilitados por defecto) hechos; faltan credenciales/pruebas reales de proveedores
       externos y descarga automática de XML desde QR.
 - [ ] Importación y limpieza del catálogo anterior.
-- [ ] Catálogo maestro opcional y enriquecimiento por código de barras.
+- [~] Catálogo maestro/seed opcional e imágenes: catálogo semilla v2 (2,000), descarga de imágenes y
+      carga inicial/captura rápida hechos; falta cargar suplementos futuros (p. ej. limpieza de 54)
+      y enriquecimiento por código de barras/escaneo. Clave SAT queda pendiente para después.
 - [~] Sincronización POS offline: Tandas 2A-2C (UUIDs, tombstones, contrato, auth, `pull`
       incremental, `push` idempotente de ventas, rangos de numeración), backoffice de ventas (3A),
       PWA `/pos` (3B/3C/4A/4B/3F/3G/4C), caja por terminal con sync/offline (3D/4A), devoluciones,
@@ -679,7 +704,10 @@ con IA y escalamiento humano hechos).**
 - [ ] Despliegue, backups, monitoreo y beta.
 - [~] CI: arreglado (SQLite, testsuite Unit vacía y rutas Inertia case-sensitive); validar en GitHub
       tras el push.
-- [~] Tests: 252 tests / 4291 assertions en la suite PHP al cierre de esta actualización (incluye
+- [~] Tests: 269 tests / 4668 assertions en la suite PHP al cierre de esta actualización (incluye
+      `SeedCatalogTest` con importación idempotente, duplicados/límite, aislamiento, `Http::fake`
+      de descarga/reintento de imágenes y sync POS de miniaturas, `SeedCatalogAdminTest` de Filament,
+      además de
       `SupplierTicketOcrTest` con 4 layouts de ticket, preprocesador de imagen, reintento PSM,
       coincidencia de proveedor por nombre y confirmación/recepción; además de
       `BillingCheckoutTest`, `BillingWebhookTest` con formas legadas y Stripe API 2026,

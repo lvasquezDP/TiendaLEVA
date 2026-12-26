@@ -6,6 +6,7 @@ use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class ProductRequest extends FormRequest
 {
@@ -24,6 +25,15 @@ class ProductRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'max:255'],
+            'brand' => ['nullable', 'string', 'max:255'],
+            'presentation' => ['nullable', 'string', 'max:255'],
+            'image' => [
+                'nullable',
+                'file',
+                'mimes:jpg,jpeg,png,webp',
+                'max:'.(int) config('catalog.product_images.max_upload_kb', 5120),
+            ],
+            'remove_image' => ['boolean'],
             'sku' => [
                 'required',
                 'string',
@@ -63,6 +73,23 @@ class ProductRequest extends FormRequest
     }
 
     /**
+     * @return array<int, callable>
+     */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                $price = $this->input('price');
+                $active = filter_var($this->input('is_active', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+
+                if (($active ?? true) && is_numeric($price) && (float) $price <= 0) {
+                    $validator->errors()->add('price', 'Un producto activo debe tener un precio mayor que cero.');
+                }
+            },
+        ];
+    }
+
+    /**
      * @return array<string, string>
      */
     public function messages(): array
@@ -70,6 +97,12 @@ class ProductRequest extends FormRequest
         return [
             'name.required' => 'El nombre del producto es obligatorio.',
             'name.max' => 'El nombre no puede superar los 255 caracteres.',
+            'brand.max' => 'La marca no puede superar los 255 caracteres.',
+            'presentation.max' => 'La presentación no puede superar los 255 caracteres.',
+            'image.file' => 'La imagen no es válida.',
+            'image.mimes' => 'La imagen debe ser JPG, PNG o WebP.',
+            'image.max' => 'La imagen no puede superar '.(int) ceil((int) config('catalog.product_images.max_upload_kb', 5120) / 1024).' MB.',
+            'remove_image.boolean' => 'La opción de quitar imagen no es válida.',
             'sku.required' => 'El SKU es obligatorio.',
             'sku.max' => 'El SKU no puede superar los 80 caracteres.',
             'sku.unique' => 'Ese SKU ya existe en esta tienda.',
