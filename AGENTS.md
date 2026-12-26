@@ -32,8 +32,13 @@ into credit notes and reports/backoffice) and the terminal POS views Panel/Vende
 sales/returns/queue) are done.
 Product images (stored in TiendaLEVA, never hotlinked), the shared seed grocery catalog with
 one-time queued image downloads, and the tenant initial-catalog wizard + quick price capture are
-also done. Remaining: production billing credentials, cloud/AI OCR provider credentials/real
-validation (optional), and CFDI/PAC fiscal invoicing (deferred).
+also done. The **Paquete 1 single-store experience** (2026-12-26) is done: `/app` is the landing for
+auth/onboarding/settings, subscriptions live at `/app/suscripcion`, the `/app/locations` module is
+feature-gated and hidden in single-store UI, `/dashboard` is gated to platform admins or owners of a
+store whose plan includes `multi_store`, and `tenants.limit_overrides` allows per-store gifts.
+Remaining: production billing credentials, cloud/AI OCR provider credentials/real validation
+(optional), CFDI/PAC fiscal invoicing (deferred), and the multi-store panel/admin second-store flow
+(next tanda).
 `README.md` is the architecture/roadmap reference; keep it in sync when changing design.
 
 ## Commands
@@ -290,12 +295,42 @@ fail with `Vite manifest not found`.
 - Packages (`plans` table, labeled paquetes in `/admin/plans`) carry monthly price with **IVA
   incluido**, `stripe_price_id`, numeric limits (`max_employees`, `max_pos_devices`, `max_warehouses`,
   `max_branches`, `max_products`, `max_suppliers`; null unlimited, 0 not allowed) and `features`
-  JSON (`supplier_documents`, `advanced_reports`, `scheduled_reports`, `support_chat`; null legacy
-  = all enabled, [] = none). Downgrades never delete data; only new creations are blocked.
+  JSON (`supplier_documents`, `advanced_reports`, `scheduled_reports`, `support_chat`, plus
+  `multi_store` = «Panel central multi-tienda» and `locations` = «Sucursales y almacenes»). A
+  legacy `features = null` enables only `Plan::LEGACY_FEATURES` (the original four), never
+  `multi_store`/`locations`; `[]` = none. Downgrades never delete data; only new creations are
+  blocked.
+- Seeded package matrices: `basico` (Paquete 1) = 1 employee, 1 POS terminal, 1 warehouse, 1 branch,
+  5,000 products, suppliers unlimited, features `supplier_documents` + `support_chat` only;
+  `paquete-2` = 4 employees, 3 terminals, 2 warehouses, 2 branches, products/suppliers unlimited,
+  all features (price 0 placeholder, editable in `/admin/plans`). Migration
+  `2026_12_26_000005_apply_package_one_matrix_to_basico_plan` updates the existing `basico` plan
+  without touching active subscriptions.
+- Per-store limit overrides live in `tenants.limit_overrides` (JSON keyed by limit name with
+  `value` int|null, `reason`, `updated_by_id`, `updated_by_name`, `updated_at`). `PlanAccess`
+  resolves override > plan limit everywhere (`limit`, `ensureWithinLimit`, `usageSummary`); a null
+  value means unlimited, removing the key returns to the plan value, and lowering an override never
+  deletes data. `/admin/tenants/{id}/edit` has the «Límites personalizados» section (per limit:
+  toggle, value, required reason, audit line, toggle off resets to the plan).
 - Enforce limits centrally via `PlanAccess::ensureWithinLimit` (TeamManager, PosDeviceManager,
   location/product/supplier controllers, CatalogImportService new rows, SupplierDocumentManager
-  product creation). Feature-gated routes use `tenant.feature:<feature>` (platform admin bypasses).
-  Frontend uses shared `tenantFeatures`/`useTenantFeatures()` and report `advancedEnabled`.
+  product creation). Feature-gated routes use `tenant.feature:<feature>` (platform admin bypasses):
+  supplier documents, advanced exports, scheduled reports, support chat, and
+  `/app/locations` + branches/warehouses routes (`locations`). Frontend uses shared
+  `tenantFeatures`/`useTenantFeatures()` and report `advancedEnabled`; Paquete 1 hides locations and
+  branch/warehouse selectors/cards when `locations` is false.
+- `/dashboard` (central multi-store panel) is allowed only for platform admins or users who are
+  `owner` of at least one tenant whose subscription plan has `multi_store`; otherwise owners,
+  invited admins/cashiers and members are redirected to their store `/app` (or
+  `/app/suscripcion` when suspended). Users with no store keep the empty `/dashboard` to avoid
+  loops. Login, registration, email verification, password confirmation, settings-save from central
+  and post-auth flows land in the store `/app`; when the session cookie cannot span hosts (local
+  host-only cookies or a custom tenant domain), a short-lived signed GET `/auth/handoff/{user}`
+  (relative signature, `/app` allowlist, throttle) starts the tenant session and redirects to the
+  target path. `SESSION_DOMAIN` falls back to `.central_domain` except localhost/127.0.0.1, where it
+  stays host-only; `ResolveTenant` clears the context per request and only resolves a suspended
+  tenant for `/app/suscripcion` (so a suspended owner can still see/cancel/reactivate state, while
+  other `/app` paths stay 404).
 - `/admin/tenants` row actions remain the manual activation surface (extend trial, activate with a
   plan, suspend); covered by Livewire tests.
 - `tenants.status` is operational (suspension blocks tenant resolution); `subscriptions.status` is
@@ -312,10 +347,20 @@ fail with `Vite manifest not found`.
   may return only `init_point` (the `sandbox_init_point` preference falls back to it); real MP
   subscription tests need two test accounts (test seller app with production credentials + test
   buyer) and the webhook configured in that test-seller app.
-  Checkout/portal/cancel are owner-only (platform admin allowed) via `TenantPolicy::manageBilling`
-  on `/dashboard` (`BillingController`). Expired trials/failed payments enter `past_due` for 5 days
-  then suspend; cancel-at-period-end cancels at period end. `billing:process-subscriptions` runs
-  every 10 minutes via the scheduler. Prices are displayed with IVA incluido; CFDI is deferred.
+- Contractual billing storefront lives at `/app/suscripcion` (`SubscriptionController`, page
+  `pages/tenant/subscription.tsx`), owner-only via `TenantPolicy::manageBilling` (platform admin
+  allowed; admin/cashier/warehouse 403). It shows current plan, included functions, usage vs limits
+  (employees/terminals/products; branch+warehouse hidden when `locations` is false), billing state
+  and period, checkout/portal buttons only when a gateway is configured, and manual cancel at
+  period end. `/dashboard` remains the central panel for multi-store owners. Checkout/portal/cancel
+  routes are `BillingController` (`/billing/{tenant}/*`); `BILLING_GATEWAY=manual` supports
+  owner-initiated cancel-at-period-end (sets `cancel_at_period_end=true`, scheduler suspends at
+  period end; `/admin` activate reactivates). Stripe `success_url`/`cancel_url`/`return_url` and
+  MercadoPago fallback `back_url` return to tenant `/app/suscripcion` for Paquete 1 (dashboard for
+  `multi_store` plans); `MERCADOPAGO_BACK_URL` in `.env.example` points to `/app/suscripcion`.
+  Expired trials/failed payments enter `past_due` for 5 days then suspend; cancel-at-period-end
+  cancels at period end. `billing:process-subscriptions` runs every 10 minutes via the scheduler.
+  Prices are displayed with IVA incluido; CFDI is deferred.
 - Emails are queued through `App\Services\Billing\BillingNotifier` and the mailables in `app/Mail`
   (welcome, trial extended/ending, activated, payment received, payment failed/grace, cancelled,
   suspended). Keep the queue worker running (`composer dev` includes it); trial reminders run via
@@ -395,7 +440,9 @@ fail with `Vite manifest not found`.
 - Pages live in `resources/js/pages/**/*.tsx` and must default-export; `resources/js/app.tsx` resolves
   them by path.
 - Central account pages use `AppLayout`; tenant workspace pages use `TenantLayout` +
-  `TenantSidebar`. Tenant routes are under `/app`; the central dashboard is `/dashboard`.
+  `TenantSidebar`. Tenant routes are under `/app`; `/dashboard` is gated to platform admins or
+  owners of a `multi_store` plan. Auth/onboarding/settings land in `/app`, and `/app/suscripcion`
+  is the owner subscription page (`pages/tenant/subscription.tsx`).
 - Tenant catalog pages live under `resources/js/pages/tenant/` (`products`, `categories`, `taxes`);
   the shared product form is `components/tenant/product-form.tsx`. Stock is read-only on product
   edit.
@@ -743,6 +790,14 @@ fail with `Vite manifest not found`.
 - Mail templates are rendered in `BillingMailTest`; keep that test when editing Blade mail views.
 - Tenant workspace access, provisioning and branch isolation are covered in
   `TenantWorkspaceTest`, `TenantProvisionerTest` and `BranchIsolationTest`.
+- Package 1 single-store experience is covered in `PackageExperienceTest`: seeder matrix and legacy
+  features, `limit_overrides` above/below/unlimited/reset with tenant isolation, Filament
+  «Límites personalizados» audit + reset, `/dashboard` gating (owner/cashier/multi-store/platform
+  admin/no-store/suspended), login/verification handoff to tenant `/app` and suspended
+  subscription landing, server-side blocking of `/app/locations` and advanced/scheduled reports,
+  owner-only `/app/suscripcion` usage, manual cancel at period end + scheduler suspension, Stripe
+  portal callback to `/app/suscripcion`, and the 2,000-item initial catalog import under the 5,000
+  product limit. New auth/settings tests follow the signed handoff via `TestCase::assertTenantHandoff`.
 - Catalog behavior (initial stock, tenant scoping, SKU/barcode uniqueness, search, CRUD) is covered
   in `TenantCatalogTest`. CSV catalog import (preview create/update/errors, confirm creating and
   updating products, initial stock via `StockManager`, warehouse requirement, malformed files,

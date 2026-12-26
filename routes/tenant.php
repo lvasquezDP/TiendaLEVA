@@ -15,6 +15,7 @@ use App\Http\Controllers\Tenant\PurchasePaymentController;
 use App\Http\Controllers\Tenant\ReportController;
 use App\Http\Controllers\Tenant\ReportScheduleController;
 use App\Http\Controllers\Tenant\SaleController;
+use App\Http\Controllers\Tenant\SubscriptionController;
 use App\Http\Controllers\Tenant\SupplierController;
 use App\Http\Controllers\Tenant\SupplierDocumentController;
 use App\Http\Controllers\Tenant\SupportController;
@@ -28,8 +29,9 @@ Route::middleware(['auth', 'tenant.required', 'tenant.member'])
     ->name('tenant.')
     ->group(function () {
         Route::get('/', [WorkspaceController::class, 'dashboard'])->name('dashboard');
+        Route::get('suscripcion', [SubscriptionController::class, 'index'])->name('subscription.index');
 
-        Route::middleware('tenant.can:locations.manage')->group(function () {
+        Route::middleware(['tenant.can:locations.manage', 'tenant.feature:locations'])->group(function () {
             Route::get('locations', [LocationController::class, 'index'])->name('locations.index');
             Route::post('branches', [LocationController::class, 'storeBranch'])->name('branches.store');
             Route::put('branches/{branch}', [LocationController::class, 'updateBranch'])->name('branches.update');

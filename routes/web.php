@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Auth\AuthHandoffController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\BillingWebhookController;
 use App\Http\Controllers\DashboardController;
@@ -14,6 +15,10 @@ Route::get('/', function () {
 
 Route::post('webhooks/billing/{provider}', [BillingWebhookController::class, 'handle'])
     ->name('billing.webhook');
+
+Route::get('auth/handoff/{user}', AuthHandoffController::class)
+    ->middleware('throttle:30,1')
+    ->name('auth.handoff');
 
 Route::middleware(['auth'])->group(function () {
     Route::get('support/attachments/{supportAttachment}', [SupportAttachmentController::class, 'download'])

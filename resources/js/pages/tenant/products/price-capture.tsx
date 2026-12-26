@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { ArrowLeft, CheckCircle2, ImageOff, Save, Search } from 'lucide-react';
@@ -103,6 +104,9 @@ function ProductThumb({ product }: { product: PendingProduct }) {
 
 export default function PriceCapture({ products, filters, pendingCount, taxes, warehouses, defaultWarehouseId }: PriceCaptureProps) {
     const { errors: pageErrors } = usePage<SharedErrors>().props;
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
+    const showWarehousePicker = showLocations && warehouses.length > 1;
     const [search, setSearch] = useState(filters.search ?? '');
     const [values, setValues] = useState<Record<number, RowValue>>({});
     const [warehouseId, setWarehouseId] = useState(defaultWarehouseId ? String(defaultWarehouseId) : '');
@@ -272,7 +276,7 @@ export default function PriceCapture({ products, filters, pendingCount, taxes, w
                                             <Link href={route('tenant.products.catalog.price-capture')}>Limpiar</Link>
                                         </Button>
                                     )}
-                                    {warehouses.length > 0 && (
+                                    {showWarehousePicker && (
                                         <div className="grid gap-1">
                                             <Label htmlFor="warehouse_id" className="text-xs">
                                                 Almacén para stock inicial

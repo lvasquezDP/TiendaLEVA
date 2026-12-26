@@ -8,6 +8,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Billing\SubscriptionManager;
 use App\Services\Tenancy\TenantProvisioner;
+use App\Support\TenantUrl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
@@ -118,6 +119,7 @@ class BillingCheckoutTest extends TestCase
         $this->plan->update([
             'max_products' => 2,
             'max_pos_devices' => 1,
+            'features' => array_keys(Plan::FEATURES),
         ]);
 
         $this->tenant->products()->create([
@@ -155,16 +157,17 @@ class BillingCheckoutTest extends TestCase
             ->assertRedirect()
             ->assertSessionHas('error');
 
-        // Non-owners see the subscription but cannot manage it.
+        // Non-owners cannot unlock the central dashboard even on a multi-store plan.
         $cashier = User::factory()->create();
         $this->tenant->memberships()->create(['user_id' => $cashier->id, 'role' => 'cashier']);
 
         $this->actingAs($cashier)
             ->get('/dashboard')
-            ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page
-                ->where('tenants.0.billing.can_manage', false)
-                ->where('tenants.0.billing.can_checkout', false));
+            ->assertRedirect(TenantUrl::app($this->tenant));
+
+        $this->actingAs($cashier)
+            ->post(route('billing.checkout', $this->tenant))
+            ->assertForbidden();
     }
 
     public function test_stripe_checkout_redirects_to_the_hosted_session(): void
@@ -193,6 +196,8 @@ class BillingCheckoutTest extends TestCase
                 && ($data['line_items'][0]['quantity'] ?? null) === 1
                 && ($data['client_reference_id'] ?? null) === (string) $this->tenant->id
                 && ($data['customer_email'] ?? null) === $this->owner->email
+                && ($data['success_url'] ?? null) === TenantUrl::subscription($this->tenant, ['billing' => 'success'])
+                && ($data['cancel_url'] ?? null) === TenantUrl::subscription($this->tenant, ['billing' => 'cancelled'])
                 && ($data['metadata']['tenant_id'] ?? null) === (string) $this->tenant->id
                 && ($data['metadata']['plan_id'] ?? null) === (string) $this->plan->id
                 && ($data['subscription_data']['metadata']['plan_id'] ?? null) === (string) $this->plan->id;
@@ -212,6 +217,7 @@ class BillingCheckoutTest extends TestCase
     public function test_stripe_portal_and_cancel_at_period_end(): void
     {
         $this->configureStripe();
+        $this->plan->update(['features' => array_keys(Plan::FEATURES)]);
         $this->markSubscriptionAsActive('stripe', 'cus_123', 'sub_123');
 
         Http::fake([
@@ -295,7 +301,7 @@ class BillingCheckoutTest extends TestCase
                 && $request->hasHeader('Authorization', 'Bearer mp_test_token')
                 && ($data['external_reference'] ?? null) === (string) $this->tenant->id
                 && ($data['payer_email'] ?? null) === $this->owner->email
-                && ($data['back_url'] ?? null) === route('dashboard', ['billing' => 'success'])
+                && ($data['back_url'] ?? null) === TenantUrl::subscription($this->tenant, ['billing' => 'success'])
                 && ($data['auto_recurring']['frequency'] ?? null) === 1
                 && ($data['auto_recurring']['frequency_type'] ?? null) === 'months'
                 && (float) ($data['auto_recurring']['transaction_amount'] ?? 0) === 199.0

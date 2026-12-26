@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Link, useForm } from '@inertiajs/react';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { FormEventHandler, useEffect, useState } from 'react';
 
 export interface CategoryOption {
@@ -78,6 +79,9 @@ const selectClassName =
     'border-input bg-background ring-offset-background focus-visible:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50';
 
 export default function ProductForm({ mode, product, categories, taxes, warehouses, defaultWarehouseId, units, imageMaxKb }: ProductFormProps) {
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
+    const showWarehousePicker = showLocations && warehouses.length > 1;
     const { data, setData, post, put, processing, errors } = useForm<ProductFormData>({
         name: product?.name ?? '',
         brand: product?.brand ?? '',
@@ -404,28 +408,32 @@ export default function ProductForm({ mode, product, categories, taxes, warehous
             {mode === 'create' && data.track_stock && (
                 <div className="rounded-lg border p-4">
                     <p className="text-sm font-medium">Stock inicial</p>
-                    <p className="text-muted-foreground mt-1 text-xs">Se registrará como movimiento inicial en el almacén seleccionado.</p>
+                    <p className="text-muted-foreground mt-1 text-xs">
+                        Se registrará como movimiento inicial{showWarehousePicker ? ' en el almacén seleccionado' : ''}.
+                    </p>
 
-                    <div className="mt-4 grid gap-4 sm:grid-cols-3">
-                        <div className="grid gap-2">
-                            <Label htmlFor="warehouse_id">Almacén</Label>
-                            <select
-                                id="warehouse_id"
-                                value={data.warehouse_id}
-                                onChange={(event) => setData('warehouse_id', event.target.value)}
-                                disabled={processing || warehouses.length === 0}
-                                className={selectClassName}
-                            >
-                                {warehouses.length === 0 && <option value="">Sin almacenes</option>}
-                                {warehouses.map((warehouse) => (
-                                    <option key={warehouse.id} value={String(warehouse.id)}>
-                                        {warehouse.name}
-                                        {warehouse.is_default ? ' · principal' : ''}
-                                    </option>
-                                ))}
-                            </select>
-                            <InputError message={errors.warehouse_id} />
-                        </div>
+                    <div className={`mt-4 grid gap-4 ${showWarehousePicker ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                        {showWarehousePicker && (
+                            <div className="grid gap-2">
+                                <Label htmlFor="warehouse_id">Almacén</Label>
+                                <select
+                                    id="warehouse_id"
+                                    value={data.warehouse_id}
+                                    onChange={(event) => setData('warehouse_id', event.target.value)}
+                                    disabled={processing || warehouses.length === 0}
+                                    className={selectClassName}
+                                >
+                                    {warehouses.length === 0 && <option value="">Sin almacenes</option>}
+                                    {warehouses.map((warehouse) => (
+                                        <option key={warehouse.id} value={String(warehouse.id)}>
+                                            {warehouse.name}
+                                            {warehouse.is_default ? ' · principal' : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                                <InputError message={errors.warehouse_id} />
+                            </div>
+                        )}
 
                         <div className="grid gap-2">
                             <Label htmlFor="initial_stock">Cantidad inicial</Label>
@@ -460,7 +468,7 @@ export default function ProductForm({ mode, product, categories, taxes, warehous
 
             {mode === 'edit' && data.track_stock && (
                 <p className="text-muted-foreground text-xs">
-                    El stock actual se muestra arriba. Los ajustes y transferencias se harán desde Inventario.
+                    El stock actual se muestra arriba. Los ajustes se harán desde Inventario.
                 </p>
             )}
 

@@ -35,7 +35,7 @@ class SubscriptionCanceledMail extends Mailable implements ShouldQueue
             markdown: 'mail.subscription-canceled',
             with: [
                 'url' => TenantUrl::app($this->tenant),
-                'dashboardUrl' => route('dashboard'),
+                'dashboardUrl' => TenantUrl::subscription($this->tenant),
             ],
         );
     }

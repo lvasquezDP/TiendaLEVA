@@ -5,12 +5,13 @@ namespace App\Http\Controllers\Tenant;
 use App\Models\Branch;
 use App\Models\Stock;
 use App\Models\Warehouse;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class WorkspaceController extends TenantController
 {
-    public function dashboard(): Response
+    public function dashboard(Request $request): Response
     {
         $tenant = $this->tenant();
         $tenant->loadMissing('subscription.plan');
@@ -41,6 +42,7 @@ class WorkspaceController extends TenantController
         return Inertia::render('tenant/dashboard', [
             'branches' => $branches,
             'warehouses' => $warehouses,
+            'onboarding' => $request->boolean('onboarding'),
             'lowStockCount' => Stock::query()->lowStock()->count(),
             'subscription' => $tenant->subscription === null ? null : [
                 'status' => $tenant->subscription->status->value,

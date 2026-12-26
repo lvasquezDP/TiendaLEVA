@@ -41,7 +41,7 @@ class PaymentReceivedMail extends Mailable implements ShouldQueue
                 'url' => TenantUrl::app($this->tenant),
                 'plan' => $this->subscription->plan?->name,
                 'periodEnd' => $this->subscription->current_period_end?->format('d/m/Y'),
-                'dashboardUrl' => route('dashboard'),
+                'dashboardUrl' => TenantUrl::subscription($this->tenant),
             ],
         );
     }

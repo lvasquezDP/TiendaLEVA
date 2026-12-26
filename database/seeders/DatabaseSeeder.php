@@ -22,12 +22,37 @@ class DatabaseSeeder extends Seeder
         $plan = Plan::query()->updateOrCreate(
             ['slug' => 'basico'],
             [
-                'name' => 'Plan Básico',
+                'name' => 'Paquete 1',
                 'price' => 0,
                 'currency' => 'MXN',
                 'interval' => 'monthly',
-                'description' => 'Plan inicial. Edita el precio, límites y funciones desde /admin/plans.',
+                'description' => 'Paquete para tiendas pequeñas de una sola tienda: sin sucursales ni almacenes múltiples.',
                 'is_active' => true,
+                'max_employees' => 1,
+                'max_pos_devices' => 1,
+                'max_warehouses' => 1,
+                'max_branches' => 1,
+                'max_products' => 5000,
+                'max_suppliers' => null,
+                'features' => ['supplier_documents', 'support_chat'],
+            ],
+        );
+
+        Plan::query()->updateOrCreate(
+            ['slug' => 'paquete-2'],
+            [
+                'name' => 'Paquete 2',
+                'price' => 0,
+                'currency' => 'MXN',
+                'interval' => 'monthly',
+                'description' => 'Paquete multi-tienda: varias sucursales, almacenes y terminales. Precio pendiente de definir en /admin/plans.',
+                'is_active' => true,
+                'max_employees' => 4,
+                'max_pos_devices' => 3,
+                'max_warehouses' => 2,
+                'max_branches' => 2,
+                'max_products' => null,
+                'max_suppliers' => null,
                 'features' => array_keys(Plan::FEATURES),
             ],
         );

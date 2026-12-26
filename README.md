@@ -14,7 +14,10 @@ además de activación manual; Fase 2 en curso
 del POS operativas (ventas, caja, cajeros/PIN, devoluciones, descuentos/propina y endurecimiento
 offline de la Tanda 4C); reportes básicos/avanzados con exportación CSV/Excel, reportes
 programados por correo, pagos a proveedores reales, movimientos manuales de efectivo y chat de
-soporte en tiempo real con IA de primera línea y escalamiento humano hechos.**
+soporte en tiempo real con IA de primera línea y escalamiento humano hechos. La experiencia
+**Paquete 1 (tienda única)** también está hecha: `/app` como destino de auth/onboarding, suscripción
+dentro de `/app/suscripcion`, gating de `/dashboard` y `/app/locations`, chat incluido y límites por
+tienda con `limit_overrides`.**
 
 - Laravel 12 + React 19 + Inertia 2 + TypeScript.
 - Autenticación, recuperación de contraseña y perfil (la verificación de correo está disponible,
@@ -25,8 +28,9 @@ soporte en tiempo real con IA de primera línea y escalamiento humano hechos.**
 - Correos de bienvenida, pago recibido, pago fallido, cancelación y recordatorio de fin de prueba.
 - Configuración inicial de la tienda (nombre, moneda, zona horaria y pie de ticket). Las tiendas
   nuevas usan **MXN** y **America/Mexico_City** por defecto.
-- Fase 2 en curso: workspace de tienda, sucursal principal y almacén principal.
-- Sucursales y almacenes editables desde `/app/locations`.
+- Fase 2 en curso: workspace de tienda, sucursal principal y almacén principal (conceptos ocultos
+  en la interfaz de Paquete 1; módulo `/app/locations` reservado a paquetes con `locations`).
+- Suscripción de la tienda y uso vs. límites dentro de `/app/suscripcion` (solo dueño).
 - Catálogo: categorías, impuestos, productos con SKU/código de barras y stock inicial.
 - Importación de catálogo por CSV en `/app/products/import` (plantilla descargable, vista previa
   con validación/errores, upsert por SKU sin tocar stock existente y stock inicial para productos
@@ -347,8 +351,12 @@ Reglas al añadir modelos de negocio:
 4. La membresía `owner` en `memberships`.
 
 El slug se normaliza con `Str::slug`, se valida contra `config('tenancy.reserved_slugs')` y debe ser
-único. Tras registrarse, el usuario va al dashboard central, donde ve sus tiendas y el enlace al
-subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.php`.
+único. Tras registrarse, el usuario cae en `/app` de su tienda con el aviso de onboarding; el
+onboarding enlaza a la configuración de tienda existente (`/stores/{tenant}/settings`), que al
+guardar regresa a `/app`. Cuando la cookie de sesión no puede compartirse entre dominios (localhost
+o dominio propio de la tienda), un GET firmado y temporal `/auth/handoff/{user}` inicia la sesión en
+el dominio de la tienda y redirige al destino `/app`. Los tests del flujo están en
+`tests/Feature/Auth/RegistrationTest.php`.
 
 ## Paquetes y suscripciones
 
@@ -356,8 +364,25 @@ subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.p
   incluido**, moneda, periodicidad mensual, `stripe_price_id`, límites numéricos (`max_employees`,
   `max_pos_devices`, `max_warehouses`, `max_branches`, `max_products`, `max_suppliers`; `null` =
   ilimitado, `0` = no permitido) y `features` JSON (`supplier_documents`, `advanced_reports`,
-  `scheduled_reports`, `support_chat`). Un `plans.features = null` legado equivale a todas las
-  funciones habilitadas; un arreglo vacío deshabilita todas.
+  `scheduled_reports`, `support_chat`, `multi_store` «Panel central multi-tienda» y `locations`
+  «Sucursales y almacenes»). Un `plans.features = null` legado habilita solo `Plan::LEGACY_FEATURES`
+  (las cuatro funciones originales), nunca `multi_store`/`locations`; un arreglo vacío deshabilita
+  todas. Editar un paquete legado en `/admin/plans` no activa las funciones nuevas por accidente.
+- **Matriz de paquetes del seeder**:
+  - **Paquete 1** (`basico`): 1 empleado, 1 terminal POS, 1 almacén, 1 sucursal, **5,000 productos**,
+    proveedores ilimitados, funciones `supplier_documents` + `support_chat` (sin reportes avanzados
+    ni programados, sin `multi_store` ni `locations`). El catálogo semilla de 2,000 productos cabe
+    en la carga inicial. Una migración aplica esta matriz al `basico` existente sin tocar sus
+    suscripciones.
+  - **Paquete 2** (`paquete-2`): 4 empleados, 3 terminales, 2 almacenes, 2 sucursales, productos y
+    proveedores ilimitados, todas las funciones (incluidos `multi_store` y `locations`). Precio 0
+    como marcador editable en `/admin/plans`.
+- **`limit_overrides` por tienda** (JSON en `tenants`): regalos o ajustes por tienda con `value`
+  (entero o `null` = ilimitado), `reason`, `updated_by_id`, `updated_by_name` y `updated_at`.
+  `PlanAccess` resuelve override de la tienda > límite del paquete en `limit`, `ensureWithinLimit`
+  y `usageSummary`; quitar el override vuelve al valor del paquete y bajar un límite nunca borra
+  datos. `/admin/tenants/{id}/edit` incluye la sección **Límites personalizados** con cada límite,
+  interruptor, valor, motivo obligatorio, línea de auditoría y opción de volver al valor del plan.
 - `subscriptions`: una por tienda (`tenant_id` único). Estados en `App\Enums\SubscriptionStatus`:
   `trialing`, `active`, `past_due`, `suspended`, `canceled`. También guarda `billing_provider`
   (`stripe`/`mercadopago`), `provider_customer_id`, `provider_subscription_id`, `provider_status`,
@@ -378,9 +403,12 @@ subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.p
   permitido. Un `PlanLimitException` responde 422 JSON o redirige con flash de error.
 - **Funciones de paquete**: el middleware `tenant.feature:<feature>` (alias `tenant.feature`)
   bloquea con 403 `supplier_documents` (rutas de facturas), `advanced_reports` (exportaciones y
-  secciones avanzadas de reportes), `scheduled_reports` (rutas y envío programado) y `support_chat`
-  (rutas de soporte). Los administradores de plataforma conservan acceso para soporte; el sidebar,
-  accesos rápidos y el dashboard reciben `tenantFeatures`/`features` para ocultar lo no incluido.
+  secciones avanzadas de reportes), `scheduled_reports` (rutas y envío programado), `support_chat`
+  (rutas de soporte) y `locations` (`/app/locations` y alta/edición de sucursales/almacenes). Los
+  administradores de plataforma conservan acceso para soporte; el sidebar, accesos rápidos y el
+  dashboard reciben `tenantFeatures`/`features` para ocultar lo no incluido. En Paquete 1 se ocultan
+  Sucursales, tarjetas de sucursal/almacén y selectores con una sola opción; los conceptos siguen
+  existiendo por dentro. Los reportes básicos y el chat quedan visibles.
 - En `/admin/tenants` siguen disponibles las acciones manuales por fila: **Extender prueba**,
   **Activar** con un plan y **Suspender**. `tenants.status` es el estado operativo;
   `subscriptions.status` es el estado de facturación.
@@ -401,17 +429,31 @@ subdominio. Los tests del flujo están en `tests/Feature/Auth/RegistrationTest.p
     `MERCADOPAGO_WEBHOOK_SECRET` (opcionales `*/BASE_URL`, `MERCADOPAGO_SANDBOX`,
     `MERCADOPAGO_BACK_URL` y `BILLING_CA_BUNDLE` para un bundle de certificados local en Windows).
     MercadoPago exige `back_url` HTTPS: en local usa la URL HTTPS de tu túnel
-    (`MERCADOPAGO_BACK_URL=https://<tunel>/dashboard?billing=success`); si no se define, usa la ruta
-    del dashboard con `APP_URL`. Las pruebas usan `Http::fake` y no requieren credenciales reales.
+    (`MERCADOPAGO_BACK_URL=https://<tunel>/app/suscripcion?billing=success`); si no se define, usa
+    `/app/suscripcion` de la tienda (o `/dashboard` si el paquete incluye `multi_store`) con
+    `APP_URL`. Las pruebas usan `Http::fake` y no requieren credenciales reales.
     El gateway de Stripe soporta tanto los campos de periodo en la raíz como la forma nueva de la API
     2026 (`items.data[].current_period_*` e invoices con `parent.subscription_details.subscription`).
     En MercadoPago, `sandbox_init_point` es opcional: si no viene, se usa `init_point`. Para probar
     suscripciones reales en sandbox se necesitan dos cuentas de prueba (vendedora y compradora), una
     aplicación creada desde la cuenta vendedora de prueba con sus credenciales de producción y el
     webhook configurado en esa aplicación.
-- **Dashboard central (`/dashboard`)**: cada tienda muestra su paquete (precio con IVA incluido),
-  uso vs. límite de cada recurso y funciones. Solo el dueño (o un administrador de plataforma)
-  puede iniciar checkout, abrir el portal de pagos o cancelar al final del periodo.
+- **Suscripción dentro de `/app` (`/app/suscripcion`)**: visible y accesible solo para el dueño
+  (platform admin permitido). Muestra plan actual, funciones incluidas, uso vs. límites (empleados,
+  terminales, productos; oculta sucursales/almacenes si `locations` no está activo), estado y
+  periodo, y acciones de cobro solo si hay pasarela configurada. Con `BILLING_GATEWAY=manual` el
+  dueño puede cancelar al final del periodo (`cancel_at_period_end = true`) y el scheduler suspende
+  al terminar el periodo; `/admin` puede reactivar como siempre. Stripe
+  (`success_url`/`cancel_url`/`return_url`) y MercadoPago (`back_url` por defecto) regresan a
+  `/app/suscripcion` en Paquete 1. Una tienda suspendida sigue resolviendo `/app/suscripcion` para
+  su dueño; el resto de `/app` responde 404.
+- **Dashboard central (`/dashboard`)**: queda como panel multi-tienda para platform admins o dueños
+  de al menos una tienda cuyo paquete incluya `multi_store`; en cualquier otro caso redirige a `/app`
+  de su tienda (o `/app/suscripcion` si está suspendida). Un empleado/cajero invitado no desbloquea
+  el panel. Un usuario sin tiendas conserva el dashboard vacío para evitar bucles. Cada tienda
+  muestra su paquete (precio con IVA incluido), uso vs. límite de cada recurso y funciones. Solo el
+  dueño (o un administrador de plataforma) puede iniciar checkout, abrir el portal de pagos o
+  cancelar al final del periodo.
 - **Gracia y suspensión**: al vencer la prueba o fallar un cobro, la suscripción pasa a `past_due`
   con `grace_ends_at = vencimiento + BILLING_GRACE_DAYS` (5 por defecto); el scheduler
   (`billing:process-subscriptions`, cada 10 minutos) suspende la tienda al expirar la gracia o
@@ -464,8 +506,12 @@ por cada tienda.
 La cuenta central (`/dashboard`) muestra las tiendas del usuario. El trabajo diario ocurre en el
 subdominio de cada tienda, bajo el prefijo `/app`:
 
-- `/app`: panel de la tienda con sucursales, almacenes y suscripción.
-- `/app/locations`: gestión de sucursales y almacenes.
+- `/app`: panel de la tienda (en Paquete 1 sin conceptos de sucursal/almacén; el onboarding enlaza
+  a la configuración de tienda).
+- `/app/suscripcion`: plan, uso vs. límites, estado/periodo y cancelación al final del periodo
+  (solo dueño).
+- `/app/locations`: gestión de sucursales y almacenes (requiere función `locations`; Paquete 1
+  recibe 403 y no ve el módulo).
 - `/app/products`, `/app/categories`, `/app/taxes`: catálogo real.
 - `/app/inventory`, `/app/inventory/movements`: inventario real.
 - `/app/suppliers`, `/app/purchases`: proveedores y compras reales.
@@ -954,8 +1000,13 @@ Specs actuales: `auth`, `central`, `account`, `settings`, `workspace`, `location
 `pos-devices`, `support`, `team`, `sales`, `returns`, `cash-sessions`, `reports`,
 `report-schedules` y `pos-sale` (se irán sumando por tanda).
 
+Las pruebas de backend cubren la matriz de paquetes, overrides, gating de `/dashboard` y
+`/app/locations`, `/app/suscripcion`, cancelación manual y carga inicial de 2,000 productos en
+`tests/Feature/Billing/PackageExperienceTest.php`.
 `prepare.php` refresca el trial, el stock base, los PIN POS y los códigos de emparejamiento; vuelve a
 ejecutarlo antes de cada corrida completa (el token de recuperación de contraseña es de un solo uso).
+Nota: la suite Playwright manual aún asume el flujo anterior (login a `/dashboard` y plan `basico`
+con todas las funciones); actualizarla para la experiencia Paquete 1 queda pendiente y no corre en CI.
 Playwright inicia sesión una vez por rol (`owner`, `admin`, `cashier`, `warehouse`, `platformAdmin`)
 más `settings` (dueño de `e2e-settings`), `locations` (dueño de `e2e-locations`), `catalog`
 (dueño de `e2e-catalog`), `products` (dueño de `e2e-products`), `import` (dueño de `e2e-import`) e

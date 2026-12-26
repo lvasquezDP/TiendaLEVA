@@ -5,16 +5,27 @@ namespace App\Http\Controllers;
 use App\Models\Tenant;
 use App\Services\Billing\BillingManager;
 use App\Services\Billing\PlanAccess;
+use App\Services\Tenancy\UserLanding;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Throwable;
 
 class DashboardController extends Controller
 {
-    public function index(Request $request, BillingManager $billing, PlanAccess $planAccess): Response
+    public function index(Request $request, BillingManager $billing, PlanAccess $planAccess, UserLanding $landing): Response|SymfonyResponse
     {
         $user = $request->user();
+
+        if (! $landing->canAccessDashboard($user)) {
+            $redirectUrl = $landing->redirectUrlFor($user);
+
+            if ($redirectUrl !== null) {
+                return Inertia::location($redirectUrl);
+            }
+        }
+
         $activeGateway = null;
         $gatewayConfigured = false;
 

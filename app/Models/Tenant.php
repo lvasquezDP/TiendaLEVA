@@ -26,6 +26,7 @@ class Tenant extends Model
         'timezone',
         'currency',
         'trial_ends_at',
+        'limit_overrides',
     ];
 
     /**
@@ -35,6 +36,7 @@ class Tenant extends Model
     {
         return [
             'trial_ends_at' => 'datetime',
+            'limit_overrides' => 'array',
         ];
     }
 

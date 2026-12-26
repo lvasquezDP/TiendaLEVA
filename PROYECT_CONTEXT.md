@@ -50,7 +50,13 @@ CSV/Excel), los reportes programados por correo, el chat/soporte en tiempo real 
 escalamiento humano, y los pagos a proveedores también están hechos; la lectura de tickets reales de
 proveedores (fotos con Tesseract en Docker) está probada y cubierta por tests; faltan credenciales
 reales de cobro, credenciales de OCR nube/IA (opcional) y facturación fiscal (CFDI/PAC queda para un
-sistema separado); producción sigue pendiente.
+sistema separado); producción sigue pendiente. La **tanda de experiencia Paquete 1 (tienda única)**
+del 2026-12-26 está hecha: `/app` es el destino de auth/onboarding/verificación, suscripción en
+`/app/suscripcion`, gating de `/dashboard` por `multi_store` y de `/app/locations` por `locations`,
+funciones `multi_store`/`locations` en `Plan::FEATURES`, matriz Paquete 1 (`basico`, 5,000
+productos) + Paquete 2 en el seeder y `tenants.limit_overrides` con auditoría. Queda para la tanda
+multi-tienda el panel de métricas en `/dashboard`, crear la segunda tienda desde `/admin` enlazada
+al dueño y la acción «Cambiar paquete».
 
 ---
 
@@ -119,9 +125,11 @@ BillingWebhookEvent (plataforma: provider + event_id idempotente, payload y proc
 |---|---|---|
 | `/` | Landing | Público |
 | `/register` | Registro de negocio + trial + dueño | Público |
-| `/dashboard` | Cuenta central: “Mis tiendas”, suscripción, uso, checkout/portal/cancelar (dueño/admin plataforma) | Usuarios autenticados |
+| `/dashboard` | Panel central multi-tienda: “Mis tiendas”, suscripción, uso, checkout/portal/cancelar. Solo platform admin o dueño de una tienda con `multi_store`; si no, redirige a `/app` de su tienda (o `/app/suscripcion` si está suspendida) | Dueño multi-tienda / platform admin |
 | `/stores/{tenant}/settings` | Configuración inicial/tienda | Dueño/admin del tenant o platform admin |
-| `/app` | Workspace operativo de una tienda | Miembros del tenant; platform admin para soporte |
+| `/app` | Workspace operativo de una tienda (destino de login, registro, verificación, recuperación y onboarding) | Miembros del tenant; platform admin para soporte |
+| `/app/suscripcion` | Plan actual, uso vs. límites, funciones, estado/periodo y cancelar al final del periodo | Solo dueño (o platform admin); resoluble aún suspendida |
+| `/auth/handoff/{user}` | Puente SSO firmado temporal (`redirect` limitado a `/app`) cuando la cookie de sesión no cubre otro host (localhost o dominio propio) | Usuario con URL firmada |
 | `/admin` | Panel de plataforma: tiendas, paquetes, suscripciones | Solo `is_platform_admin` |
 | `/webhooks/billing/{provider}` | Webhooks firmados de Stripe/MercadoPago (sin CSRF) | Proveedor de pago |
 | `/pos` | POS PWA (Fases 3/4): emparejamiento, catálogo, ventas, devoluciones, caja y cajero/PIN offline | Terminal emparejada por tienda |
@@ -134,7 +142,7 @@ tenant y se gestionan en `/app/locations`.
 - Una sola base de datos, `tenant_id` en tablas de negocio.
 - `App\Models\Concerns\BelongsToTenant`: global scope + relleno/bloqueo de `tenant_id`.
 - `App\Tenancy\TenantContext`: tienda activa durante la petición.
-- `ResolveTenant`: resuelve por subdominio/dominio; `X-Tenant` solo en local/testing.
+- `ResolveTenant`: resuelve por subdominio/dominio y limpia `TenantContext` por petición; `X-Tenant` solo en local/testing. Una tienda suspendida solo se resuelve para `/app/suscripcion` (el resto de `/app` da 404).
 - `tenant.required` + `tenant.member` protegen `/app`; platform admins pueden entrar.
 - `tenant.can:<permiso>` aplica roles/permisos; `tenant.feature:<feature>` aplica funciones del
   paquete (platform admin exento) y responde 403 si el paquete no la incluye.
@@ -199,8 +207,22 @@ precios definitivos y facturación fiscal (CFDI/PAC diferida a un sistema separa
       CSV e importación desde factura de proveedor. Bajar de límite no borra datos: solo bloquea
       creaciones nuevas; editar/actualizar sigue permitido.
 - [x] Funciones de paquete aplicadas con middleware `tenant.feature`: bloquea facturas de proveedor,
-      reportes avanzados/exportaciones, reportes programados y chat de soporte; sidebar, panel y
-      reportes reciben `tenantFeatures`/`features` para ocultar lo no incluido. Platform admin exento.
+      reportes avanzados/exportaciones, reportes programados, chat de soporte y `locations`
+      (`/app/locations` + sucursales/almacenes); sidebar, panel y reportes reciben
+      `tenantFeatures`/`features` para ocultar lo no incluido. Platform admin exento. `multi_store`
+      y `locations` se agregaron a `Plan::FEATURES`; `features = null` legado solo conserva las
+      cuatro funciones originales (`Plan::LEGACY_FEATURES`).
+- [x] Tanda 2026-12-26 experiencia Paquete 1: matriz Paquete 1 en `basico` (1 empleado, 1 terminal,
+      1 sucursal, 1 almacén, 5,000 productos, proveedores ilimitados, solo `supplier_documents` +
+      `support_chat`) y `paquete-2` en el seeder (4 empleados, 3 terminales, 2 sucursales, 2
+      almacenes, productos/proveedores ilimitados, todas las funciones, precio 0 marcador);
+      `tenants.limit_overrides` con `PlanAccess` override > plan y UI «Límites personalizados» en
+      `/admin/tenants/{id}/edit` con auditoría y vuelta al valor del plan; `/dashboard` bloqueado
+      por `multi_store`/dueño y `/app/locations` por `locations`; login/registro/verificación/
+      recuperación/onboarding caen en `/app` (con handoff firmado si la cookie no cruza de host);
+      `/app/suscripcion` solo dueño con uso vs. límites y cancelación manual al final del periodo;
+      callbacks Stripe/MercadoPago a `/app/suscripcion`; interfaz Paquete 1 sin sucursales/almacenes
+      (menú, tarjetas, selectores de una opción); chat y reportes básicos visibles.
 - [x] Correo de bienvenida, prueba extendida, suscripción activada, pago recibido, pago fallido con
       gracia, suscripción cancelada y tienda suspendida.
 - [x] Recordatorio de fin de prueba (comando + scheduler diario 09:00).
@@ -227,7 +249,11 @@ precios definitivos y facturación fiscal (CFDI/PAC diferida a un sistema separa
 - [ ] Credenciales reales/sandbox de Stripe y MercadoPago y validación de webhooks en producción.
 - [ ] Facturas/recibos de suscripción e historial de pagos locales (el historial vive en el
       proveedor).
-- [ ] Precios definitivos de paquetes (el seeder crea `basico` con precio 0 como marcador).
+- [ ] Precios definitivos de paquetes (el seeder crea `basico`/Paquete 1 y `paquete-2` con precio 0
+      como marcador).
+- [ ] Tanda multi-tienda (siguiente): panel central con métricas en `/dashboard`, crear la segunda
+      tienda desde `/admin` enlazada al dueño y acción «Cambiar paquete» (la base de funciones,
+      gating y overrides ya existe).
 - [ ] Preferencias de notificación de cobro por usuario/tienda.
 - [ ] Facturación fiscal CFDI/PAC (diferida a un sistema de facturación separado; los precios se
       manejan con IVA incluido).
@@ -872,17 +898,23 @@ con IA y escalamiento humano hechos).**
     **paquetes** en `/admin/plans`) llevan precio mensual con **IVA incluido**, `stripe_price_id`,
     límites numéricos (`max_employees`, `max_pos_devices`, `max_warehouses`, `max_branches`,
     `max_products`, `max_suppliers`; `null` = ilimitado, `0` = bloqueado) y `features` JSON
-    (`supplier_documents`, `advanced_reports`, `scheduled_reports`, `support_chat`; `null` legado =
-    todas, `[]` = ninguna). Los límites se aplican al crear (empleados sin contar al dueño,
-    terminales POS, sucursales/almacenes, productos, proveedores, productos nuevos por CSV y
-    creación desde factura) con `PlanAccess::ensureWithinLimit` y `PlanLimitException` (422 JSON o
-    flash de error); bajar de límite nunca borra datos existentes, solo bloquea altas nuevas. Las
-    funciones se aplican en rutas con middleware `tenant.feature:<feature>` (403; platform admin
-    exento) y se reflejan en props compartidos `tenantFeatures`/`useTenantFeatures()` y
-    `advancedEnabled`; no confiar solo en ocultar UI. `BillingManager` selecciona
-    `StripeGateway` o `MercadoPagoGateway` según `BILLING_GATEWAY` (default `manual` con activación
-    manual en `/admin/tenants`). Checkout, portal y cancelación son solo para dueño o platform
-    admin (`TenantPolicy::manageBilling`) desde `/dashboard` (`BillingController`). Los webhooks
+    (`supplier_documents`, `advanced_reports`, `scheduled_reports`, `support_chat`, `multi_store`,
+    `locations`; `null` legado = solo `Plan::LEGACY_FEATURES` originales, `[]` = ninguna). Los
+    límites se aplican al crear (empleados sin contar al dueño, terminales POS, sucursales/almacenes,
+    productos, proveedores, productos nuevos por CSV y creación desde factura) con
+    `PlanAccess::ensureWithinLimit` y `PlanLimitException` (422 JSON o flash de error); bajar de
+    límite nunca borra datos existentes, solo bloquea altas nuevas. `tenants.limit_overrides` guarda
+    overrides por tienda (`value` int|null, `reason`, `updated_by_id/name`, `updated_at`) y
+    `PlanAccess` resuelve override > plan en `limit`, `ensureWithinLimit` y `usageSummary`; quitar
+    el override vuelve al plan. Las funciones se aplican en rutas con middleware
+    `tenant.feature:<feature>` (403; platform admin exento) y se reflejan en props compartidos
+    `tenantFeatures`/`useTenantFeatures()` y `advancedEnabled`; no confiar solo en ocultar UI.
+    `/dashboard` solo se permite a platform admins o dueños de una tienda con `multi_store` (los
+    demás son redirigidos a `/app` o `/app/suscripcion`); `/app/suscripcion` es solo dueño.
+    `BillingManager` selecciona `StripeGateway` o `MercadoPagoGateway` según `BILLING_GATEWAY`
+    (default `manual` con activación manual en `/admin/tenants`). Checkout, portal y cancelación son
+    solo para dueño o platform admin (`TenantPolicy::manageBilling`) desde `/app/suscripcion`
+    (manual también permite cancelar al final del periodo) y `/dashboard` (`BillingController`). Los webhooks
     `/webhooks/billing/{provider}` son públicos sin CSRF pero exigen firma válida, se guardan una
     sola vez por `(provider, event_id)` en `billing_webhook_events` y procesan con
     `ProcessBillingWebhook`; nunca se confía en IDs de tenant sin verificar/relacionar el payload.
@@ -936,7 +968,9 @@ con IA y escalamiento humano hechos).**
   CSV/Excel (5A/5B), pagos a proveedores y movimientos manuales de efectivo listos; faltan
   cancelaciones, definir hardware (PC/tablet) e impresión silenciosa/bloqueo kiosco del
   sistema operativo.
-- **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión.
+- **Dominio/sesión:** subdominio en producción y `SESSION_DOMAIN` para compartir sesión; en local
+  (`localhost`/`127.0.0.1`) la cookie queda host-only y el puente firmado `/auth/handoff/{user}`
+  inicia sesión en el subdominio; también cubre dominios propios de tienda.
 - **Fiscalidad:** operación de tiendas y proveedores en México (MXN, `America/Mexico_City`, RFC de
   proveedor); CFDI/PAC de las suscripciones de TiendaLEVA queda diferido para un sistema de
   facturación fiscal separado que podrá integrarse después.
@@ -969,6 +1003,9 @@ con IA y escalamiento humano hechos).**
 
 ## 9. Próximo paso recomendado
 
+0. Tanda multi-tienda: panel central con métricas en `/dashboard`, crear la segunda tienda desde
+   `/admin` enlazada al dueño y acción «Cambiar paquete» (sin precios inventados); la matriz de
+   funciones, `limit_overrides` y el gating ya están listos.
 1. Configurar credenciales reales/sandbox de Stripe y MercadoPago, validar webhooks y precios
    definitivos de los paquetes en producción.
 2. Validación en hardware real/impresión silenciosa del POS y endurecimiento de producción

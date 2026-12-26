@@ -2,6 +2,20 @@
 
 use Illuminate\Support\Str;
 
+$centralDomain = env('TENANCY_CENTRAL_DOMAIN');
+
+if (! is_string($centralDomain) || trim($centralDomain) === '') {
+    $centralDomain = parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST) ?: 'localhost';
+}
+
+$sessionDomain = env('SESSION_DOMAIN');
+$isLocalCentral = in_array(strtolower(trim((string) $centralDomain)), ['localhost', '127.0.0.1'], true)
+    || str_ends_with(strtolower(trim((string) $centralDomain)), '.localhost');
+
+if (! is_string($sessionDomain) || trim($sessionDomain) === '') {
+    $sessionDomain = $isLocalCentral ? null : '.'.ltrim(trim((string) $centralDomain), '.');
+}
+
 return [
 
     /*
@@ -156,7 +170,7 @@ return [
     |
     */
 
-    'domain' => env('SESSION_DOMAIN'),
+    'domain' => $sessionDomain,
 
     /*
     |--------------------------------------------------------------------------

@@ -12,7 +12,10 @@ class ResolveTenant
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $tenant = $this->fromDomain($request) ?? $this->fromHeader($request);
+        app(TenantContext::class)->forget();
+
+        $allowSuspended = $request->is('app/suscripcion', 'app/suscripcion/*');
+        $tenant = $this->fromDomain($request, $allowSuspended) ?? $this->fromHeader($request, $allowSuspended);
 
         if ($tenant !== null) {
             app(TenantContext::class)->set($tenant);
@@ -21,7 +24,7 @@ class ResolveTenant
         return $next($request);
     }
 
-    private function fromHeader(Request $request): ?Tenant
+    private function fromHeader(Request $request, bool $allowSuspended): ?Tenant
     {
         if (! app()->environment(['local', 'testing'])) {
             return null;
@@ -33,10 +36,10 @@ class ResolveTenant
             return null;
         }
 
-        return $this->findActive($value);
+        return $this->findActive($value, $allowSuspended);
     }
 
-    private function fromDomain(Request $request): ?Tenant
+    private function fromDomain(Request $request, bool $allowSuspended): ?Tenant
     {
         $host = strtolower($request->getHost());
         $central = strtolower((string) config('tenancy.central_domain'));
@@ -45,17 +48,21 @@ class ResolveTenant
             $slug = substr($host, 0, -strlen('.'.$central));
 
             if ($slug !== '' && ! str_contains($slug, '.')) {
-                return $this->findActive($slug);
+                return $this->findActive($slug, $allowSuspended);
             }
         }
 
-        return $this->findActive($host);
+        return $this->findActive($host, $allowSuspended);
     }
 
-    private function findActive(string $value): ?Tenant
+    private function findActive(string $value, bool $allowSuspended = false): ?Tenant
     {
         return Tenant::query()
-            ->where('status', 'active')
+            ->when(
+                $allowSuspended,
+                fn ($query) => $query->whereIn('status', ['active', 'suspended']),
+                fn ($query) => $query->where('status', 'active'),
+            )
             ->where(function ($query) use ($value): void {
                 $query->where('slug', $value)->orWhere('domain', $value);
             })

@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { Plus, Trash2 } from 'lucide-react';
@@ -105,6 +106,9 @@ export default function PurchaseForm({
     purchase = null,
 }: PurchaseFormProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
+    const showWarehousePicker = showLocations && warehouses.length > 1;
     const isEdit = purchase !== null;
 
     const { data, setData, post, put, processing, errors } = useForm<PurchaseForm>({
@@ -189,7 +193,7 @@ export default function PurchaseForm({
 
                 {missingData && (
                     <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
-                        Necesitas al menos un proveedor, un almacén y un producto.
+                        {showLocations ? 'Necesitas al menos un proveedor, un almacén y un producto.' : 'Necesitas al menos un proveedor y un producto.'}
                         {suppliers.length === 0 && (
                             <>
                                 {' '}
@@ -198,7 +202,7 @@ export default function PurchaseForm({
                                 </Link>
                             </>
                         )}
-                        {warehouses.length === 0 && (
+                        {showLocations && warehouses.length === 0 && (
                             <>
                                 {' '}
                                 <Link href={route('tenant.locations.index')} className="underline">
@@ -221,7 +225,9 @@ export default function PurchaseForm({
                     <Card>
                         <CardHeader>
                             <CardTitle>Datos de la compra</CardTitle>
-                            <CardDescription>Proveedor, almacén de destino y documento.</CardDescription>
+                            <CardDescription>
+                                {showLocations ? 'Proveedor, almacén de destino y documento.' : 'Proveedor y documento.'}
+                            </CardDescription>
                         </CardHeader>
                         <CardContent className="grid gap-4 sm:grid-cols-2">
                             <div className="grid gap-2">
@@ -244,25 +250,27 @@ export default function PurchaseForm({
                                 <InputError message={errors.supplier_id} />
                             </div>
 
-                            <div className="grid gap-2">
-                                <Label htmlFor="warehouse_id">Almacén de destino</Label>
-                                <select
-                                    id="warehouse_id"
-                                    value={data.warehouse_id}
-                                    onChange={(event) => setData('warehouse_id', event.target.value)}
-                                    disabled={processing}
-                                    className={selectClassName}
-                                    required
-                                >
-                                    <option value="">Selecciona un almacén</option>
-                                    {warehouses.map((warehouse) => (
-                                        <option key={warehouse.id} value={String(warehouse.id)}>
-                                            {warehouse.name}
-                                        </option>
-                                    ))}
-                                </select>
-                                <InputError message={errors.warehouse_id} />
-                            </div>
+                            {showWarehousePicker && (
+                                <div className="grid gap-2">
+                                    <Label htmlFor="warehouse_id">Almacén de destino</Label>
+                                    <select
+                                        id="warehouse_id"
+                                        value={data.warehouse_id}
+                                        onChange={(event) => setData('warehouse_id', event.target.value)}
+                                        disabled={processing}
+                                        className={selectClassName}
+                                        required
+                                    >
+                                        <option value="">Selecciona un almacén</option>
+                                        {warehouses.map((warehouse) => (
+                                            <option key={warehouse.id} value={String(warehouse.id)}>
+                                                {warehouse.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <InputError message={errors.warehouse_id} />
+                                </div>
+                            )}
 
                             <div className="grid gap-2">
                                 <Label htmlFor="purchased_at">Fecha de compra</Label>

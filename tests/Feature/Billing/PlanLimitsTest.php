@@ -74,6 +74,7 @@ class PlanLimitsTest extends TestCase
             'max_products' => 1,
             'max_suppliers' => 1,
             'max_pos_devices' => 1,
+            'features' => array_keys(Plan::FEATURES),
         ]);
 
         $branch = $tenant->branches()->firstOrFail();
@@ -164,6 +165,7 @@ class PlanLimitsTest extends TestCase
             'max_products' => null,
             'max_suppliers' => null,
             'max_pos_devices' => null,
+            'features' => array_keys(Plan::FEATURES),
         ]);
 
         $branch = $tenant->branches()->firstOrFail();

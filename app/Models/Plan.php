@@ -20,6 +20,22 @@ class Plan extends Model
         'advanced_reports' => 'Reportes avanzados, exportaciones y programación',
         'scheduled_reports' => 'Reportes programados por correo',
         'support_chat' => 'Chat de soporte en tiempo real',
+        'multi_store' => 'Panel central multi-tienda',
+        'locations' => 'Sucursales y almacenes',
+    ];
+
+    /**
+     * Funciones vigentes cuando un paquete legado tiene `features = null`.
+     * Las funciones nuevas no se heredan automáticamente para no abrir
+     * accidentalmente multi-tienda o sucursales en planes existentes.
+     *
+     * @var list<string>
+     */
+    public const LEGACY_FEATURES = [
+        'supplier_documents',
+        'advanced_reports',
+        'scheduled_reports',
+        'support_chat',
     ];
 
     /**
@@ -84,7 +100,7 @@ class Plan extends Model
     public function enabledFeatures(): array
     {
         if ($this->features === null) {
-            return array_keys(self::FEATURES);
+            return self::LEGACY_FEATURES;
         }
 
         return array_values(array_filter(

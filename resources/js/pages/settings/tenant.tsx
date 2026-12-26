@@ -176,11 +176,16 @@ export default function TenantSettings({ tenant, receiptFooter, currencies, time
                                     <Button type="submit" disabled={processing}>
                                         Guardar configuración
                                     </Button>
-                                    {onboarding && (
-                                        <Button asChild variant="ghost">
-                                            <Link href={workspace ? '/app' : '/dashboard'}>Saltar por ahora</Link>
-                                        </Button>
-                                    )}
+                                    {onboarding &&
+                                        (workspace ? (
+                                            <Button asChild variant="ghost">
+                                                <Link href="/app">Saltar por ahora</Link>
+                                            </Button>
+                                        ) : (
+                                            <Button asChild variant="ghost">
+                                                <a href={storeUrl}>Saltar por ahora</a>
+                                            </Button>
+                                        ))}
                                 </div>
                             </form>
                         </CardContent>

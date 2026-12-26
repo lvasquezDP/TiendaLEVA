@@ -299,6 +299,8 @@ export default function ReportsIndex({ report, advancedEnabled, branches, filter
     const { tenant } = usePage<TenantSharedData>().props;
     const { hasFeature } = useTenantFeatures();
     const scheduledReportsEnabled = hasFeature('scheduled_reports');
+    const showLocations = hasFeature('locations');
+    const showBranchFilter = showLocations && branches.length > 1;
     const [from, setFrom] = useState(filters.from);
     const [to, setTo] = useState(filters.to);
     const [branchId, setBranchId] = useState(filters.branch_id ? String(filters.branch_id) : '');
@@ -358,7 +360,9 @@ export default function ReportsIndex({ report, advancedEnabled, branches, filter
                             Reportes
                         </h1>
                         <p className="text-muted-foreground text-sm">
-                            Ventas, utilidad, productos, cajeros, cierres de caja, inventario y compras en el periodo seleccionado.
+                            {advancedEnabled
+                                ? 'Ventas, utilidad, productos, cajeros, cierres de caja, inventario y compras en el periodo seleccionado.'
+                                : 'Ventas, utilidad, productos, cajeros y cierres de caja en el periodo seleccionado.'}
                         </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -376,26 +380,32 @@ export default function ReportsIndex({ report, advancedEnabled, branches, filter
                 <Card>
                     <CardHeader>
                         <CardTitle>Periodo</CardTitle>
-                        <CardDescription>Filtra por rango de fechas y sucursal (zona horaria de la tienda).</CardDescription>
+                        <CardDescription>
+                            {showLocations
+                                ? 'Filtra por rango de fechas y sucursal (zona horaria de la tienda).'
+                                : 'Filtra por rango de fechas (zona horaria de la tienda).'}
+                        </CardDescription>
                     </CardHeader>
                     <CardContent>
                         <form onSubmit={applyFilters} className="flex flex-wrap items-end gap-3">
-                            <div className="grid w-full max-w-xs gap-2">
-                                <Label htmlFor="report_branch">Sucursal</Label>
-                                <select
-                                    id="report_branch"
-                                    value={branchId}
-                                    onChange={(event) => setBranchId(event.target.value)}
-                                    className={selectClassName}
-                                >
-                                    <option value="">Todas las sucursales</option>
-                                    {branches.map((branch) => (
-                                        <option key={branch.id} value={String(branch.id)}>
-                                            {branch.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
+                            {showBranchFilter && (
+                                <div className="grid w-full max-w-xs gap-2">
+                                    <Label htmlFor="report_branch">Sucursal</Label>
+                                    <select
+                                        id="report_branch"
+                                        value={branchId}
+                                        onChange={(event) => setBranchId(event.target.value)}
+                                        className={selectClassName}
+                                    >
+                                        <option value="">Todas las sucursales</option>
+                                        {branches.map((branch) => (
+                                            <option key={branch.id} value={String(branch.id)}>
+                                                {branch.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
                             <div className="grid w-full max-w-xs gap-2">
                                 <Label htmlFor="report_from">Desde</Label>
                                 <Input id="report_from" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
@@ -771,7 +781,7 @@ export default function ReportsIndex({ report, advancedEnabled, branches, filter
                                                             Caja #{session.id}
                                                         </Link>
                                                         <p className="text-muted-foreground text-xs">
-                                                            {[session.device, session.branch].filter(Boolean).join(' · ') || '—'}
+                                                            {[session.device, showLocations ? session.branch : null].filter(Boolean).join(' · ') || '—'}
                                                         </p>
                                                     </td>
                                                     <td className="px-3 py-2">

@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
 import { paymentMethodLabel, reviewReasonKey, reviewReasonLabel, saleStatusVariant, type SaleReviewReason } from '@/lib/sales';
-import { useTenantPermissions } from '@/lib/tenant-permissions';
+import { useTenantFeatures, useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, RotateCcw } from 'lucide-react';
@@ -103,6 +103,8 @@ function formatDateTime(iso: string | null): string {
 export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
     const { tenant, errors: pageErrors } = usePage<TenantSharedData>().props;
     const { can } = useTenantPermissions();
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
     const canManageReturns = can('returns.manage');
     const returnableItems = useMemo(() => sale.items.filter((item) => item.returnable_quantity > 0), [sale.items]);
     const allowedMethods = useMemo(() => {
@@ -352,8 +354,9 @@ export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
                             <CardHeader>
                                 <CardTitle>Devoluciones y notas de crédito</CardTitle>
                                 <CardDescription>
-                                    Devuelve total o parcialmente esta venta. El stock regresa al almacén original mediante un movimiento de
-                                    devolución y el reembolso queda auditado.
+                                    {showLocations
+                                        ? 'Devuelve total o parcialmente esta venta. El stock regresa al almacén original mediante un movimiento de devolución y el reembolso queda auditado.'
+                                        : 'Devuelve total o parcialmente esta venta. El stock regresa al inventario mediante un movimiento de devolución y el reembolso queda auditado.'}
                                 </CardDescription>
                             </CardHeader>
                             <CardContent className="space-y-4">
@@ -522,14 +525,18 @@ export default function SaleShow({ sale, canOverrideRefund }: SaleShowProps) {
                                     <p className="text-muted-foreground text-xs">Terminal</p>
                                     <p className="font-medium">{sale.device?.name ?? '—'}</p>
                                 </div>
-                                <div>
-                                    <p className="text-muted-foreground text-xs">Sucursal</p>
-                                    <p className="font-medium">{sale.branch?.name ?? '—'}</p>
-                                </div>
-                                <div>
-                                    <p className="text-muted-foreground text-xs">Almacén</p>
-                                    <p className="font-medium">{sale.warehouse?.name ?? '—'}</p>
-                                </div>
+                                {showLocations && (
+                                    <div>
+                                        <p className="text-muted-foreground text-xs">Sucursal</p>
+                                        <p className="font-medium">{sale.branch?.name ?? '—'}</p>
+                                    </div>
+                                )}
+                                {showLocations && (
+                                    <div>
+                                        <p className="text-muted-foreground text-xs">Almacén</p>
+                                        <p className="font-medium">{sale.warehouse?.name ?? '—'}</p>
+                                    </div>
+                                )}
                                 <div>
                                     <p className="text-muted-foreground text-xs">Vendida</p>
                                     <p className="font-medium">{formatDateTime(sale.sold_at)}</p>

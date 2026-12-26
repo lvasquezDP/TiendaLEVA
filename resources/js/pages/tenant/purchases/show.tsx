@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
-import { useTenantPermissions } from '@/lib/tenant-permissions';
+import { useTenantFeatures, useTenantPermissions } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowLeft, CheckCircle2, Pencil, XCircle } from 'lucide-react';
@@ -103,6 +103,8 @@ function statusVariant(status: string): 'default' | 'secondary' | 'outline' | 'd
 export default function PurchaseShow({ purchase, paymentMethods, today }: PurchaseShowProps) {
     const { tenant } = usePage<TenantSharedData>().props;
     const { can } = useTenantPermissions();
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
     const paidTotal = Number(purchase.paid_total);
     const balanceTotal = Number(purchase.balance_total);
     const isReceived = purchase.status === 'received';
@@ -149,7 +151,7 @@ export default function PurchaseShow({ purchase, paymentMethods, today }: Purcha
     });
 
     const receive = () => {
-        if (!window.confirm('¿Recibir esta compra? Se sumará el stock al almacén seleccionado.')) {
+        if (!window.confirm(showLocations ? '¿Recibir esta compra? Se sumará el stock al almacén seleccionado.' : '¿Recibir esta compra? Se sumará el stock al inventario.')) {
             return;
         }
 
@@ -461,10 +463,12 @@ export default function PurchaseShow({ purchase, paymentMethods, today }: Purcha
                                     <p className="text-muted-foreground text-xs">Proveedor</p>
                                     <p className="font-medium">{purchase.supplier?.name ?? '—'}</p>
                                 </div>
-                                <div>
-                                    <p className="text-muted-foreground text-xs">Almacén de destino</p>
-                                    <p className="font-medium">{purchase.warehouse?.name ?? '—'}</p>
-                                </div>
+                                {showLocations && (
+                                    <div>
+                                        <p className="text-muted-foreground text-xs">Almacén de destino</p>
+                                        <p className="font-medium">{purchase.warehouse?.name ?? '—'}</p>
+                                    </div>
+                                )}
                                 <div>
                                     <p className="text-muted-foreground text-xs">Creada por</p>
                                     <p className="font-medium">{purchase.user?.name ?? '—'}</p>

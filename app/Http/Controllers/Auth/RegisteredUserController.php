@@ -9,13 +9,15 @@ use App\Models\User;
 use App\Services\Billing\BillingNotifier;
 use App\Services\Billing\SubscriptionManager;
 use App\Services\Tenancy\TenantProvisioner;
+use App\Services\Tenancy\UserLanding;
+use App\Support\TenantUrl;
 use Illuminate\Auth\Events\Registered;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class RegisteredUserController extends Controller
 {
@@ -32,7 +34,7 @@ class RegisteredUserController extends Controller
     /**
      * Handle an incoming registration request.
      */
-    public function store(RegisterRequest $request, SubscriptionManager $subscriptions, BillingNotifier $notifier, TenantProvisioner $provisioner): RedirectResponse
+    public function store(RegisterRequest $request, SubscriptionManager $subscriptions, BillingNotifier $notifier, TenantProvisioner $provisioner, UserLanding $landing): SymfonyResponse
     {
         $validated = $request->validated();
         $trialDays = (int) config('billing.trial_days', 14);
@@ -70,7 +72,8 @@ class RegisteredUserController extends Controller
 
         $notifier->welcome($user, $tenant, $trialDays);
 
-        return to_route('tenant.settings.edit', ['tenant' => $tenant, 'onboarding' => 1])
-            ->with('success', 'Tu tienda "'.$validated['store_name'].'" está lista. Completa la configuración inicial.');
+        session()->flash('success', 'Tu tienda "'.$validated['store_name'].'" está lista. Completa la configuración inicial.');
+
+        return $landing->redirectResponse($landing->loginUrlTo($user, $tenant, TenantUrl::app($tenant).'?onboarding=1'));
     }
 }

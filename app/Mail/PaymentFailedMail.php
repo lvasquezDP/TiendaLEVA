@@ -36,7 +36,7 @@ class PaymentFailedMail extends Mailable implements ShouldQueue
             markdown: 'mail.payment-failed',
             with: [
                 'url' => TenantUrl::app($this->tenant),
-                'dashboardUrl' => route('dashboard'),
+                'dashboardUrl' => TenantUrl::subscription($this->tenant),
                 'graceDays' => $this->graceDays,
             ],
         );

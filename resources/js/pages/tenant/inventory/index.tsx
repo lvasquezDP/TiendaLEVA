@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import { ArrowLeftRight, Building2, History, SlidersHorizontal } from 'lucide-react';
@@ -93,6 +94,9 @@ function formatQuantity(value: number): string {
 }
 
 export default function InventoryIndex({ stocks, warehouses, products, filters, lowStockCount }: InventoryProps) {
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
+    const showWarehousePicker = showLocations && warehouses.length > 1;
     const [warehouseId, setWarehouseId] = useState(filters.warehouse_id ? String(filters.warehouse_id) : '');
     const [lowStock, setLowStock] = useState(filters.low_stock);
 
@@ -158,15 +162,19 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                 <div className="flex flex-wrap items-end justify-between gap-3">
                     <div>
                         <h1 className="text-2xl font-semibold tracking-tight">Inventario</h1>
-                        <p className="text-muted-foreground text-sm">Stock por almacén, ajustes y transferencias.</p>
+                        <p className="text-muted-foreground text-sm">
+                            {showLocations ? 'Stock por almacén, ajustes y transferencias.' : 'Control de existencias, entradas y ajustes.'}
+                        </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        <Button asChild variant="outline">
-                            <Link href={route('tenant.locations.index')}>
-                                <Building2 className="size-4" />
-                                Sucursales y almacenes
-                            </Link>
-                        </Button>
+                        {showLocations && (
+                            <Button asChild variant="outline">
+                                <Link href={route('tenant.locations.index')}>
+                                    <Building2 className="size-4" />
+                                    Sucursales y almacenes
+                                </Link>
+                            </Button>
+                        )}
                         <Button asChild variant="outline">
                             <Link href={route('tenant.inventory.movements')}>
                                 <History className="size-4" />
@@ -188,27 +196,29 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                 <Card>
                     <CardHeader>
                         <CardTitle>Stock actual</CardTitle>
-                        <CardDescription>Existencias por producto y almacén.</CardDescription>
+                        <CardDescription>{showLocations ? 'Existencias por producto y almacén.' : 'Existencias por producto.'}</CardDescription>
                     </CardHeader>
                     <CardContent>
                         <form onSubmit={applyFilters} className="mb-4 flex flex-wrap items-end gap-3">
-                            <div className="grid w-full max-w-xs gap-2">
-                                <Label htmlFor="filter_warehouse">Almacén</Label>
-                                <select
-                                    id="filter_warehouse"
-                                    value={warehouseId}
-                                    onChange={(event) => setWarehouseId(event.target.value)}
-                                    className={selectClassName}
-                                >
-                                    <option value="">Todos los almacenes</option>
-                                    {warehouses.map((warehouse) => (
-                                        <option key={warehouse.id} value={String(warehouse.id)}>
-                                            {warehouse.name}
-                                            {warehouse.branch ? ` · ${warehouse.branch.name}` : ''}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
+                            {showWarehousePicker && (
+                                <div className="grid w-full max-w-xs gap-2">
+                                    <Label htmlFor="filter_warehouse">Almacén</Label>
+                                    <select
+                                        id="filter_warehouse"
+                                        value={warehouseId}
+                                        onChange={(event) => setWarehouseId(event.target.value)}
+                                        className={selectClassName}
+                                    >
+                                        <option value="">Todos los almacenes</option>
+                                        {warehouses.map((warehouse) => (
+                                            <option key={warehouse.id} value={String(warehouse.id)}>
+                                                {warehouse.name}
+                                                {showLocations && warehouse.branch ? ` · ${warehouse.branch.name}` : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
 
                             <label className="flex h-9 items-center gap-2 text-sm">
                                 <input
@@ -233,11 +243,11 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                         </form>
 
                         <div className="overflow-x-auto">
-                            <table className="w-full min-w-[760px] text-sm">
+                            <table className={`w-full ${showLocations ? 'min-w-[760px]' : 'min-w-[600px]'} text-sm`}>
                                 <thead>
                                     <tr className="text-muted-foreground border-b text-left">
                                         <th className="px-3 py-2 font-medium">Producto</th>
-                                        <th className="px-3 py-2 font-medium">Almacén / sucursal</th>
+                                        {showLocations && <th className="px-3 py-2 font-medium">Almacén / sucursal</th>}
                                         <th className="px-3 py-2 text-right font-medium">Cantidad</th>
                                         <th className="px-3 py-2 text-right font-medium">Mínimo</th>
                                         <th className="px-3 py-2 font-medium">Estado</th>
@@ -250,12 +260,14 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                                                 <p className="font-medium">{stock.product.name}</p>
                                                 <p className="text-muted-foreground text-xs">{stock.product.sku}</p>
                                             </td>
-                                            <td className="px-3 py-3">
-                                                <p>{stock.warehouse.name}</p>
-                                                <p className="text-muted-foreground text-xs">
-                                                    {stock.warehouse.branch?.name ?? 'Sin sucursal'}
-                                                </p>
-                                            </td>
+                                            {showLocations && (
+                                                <td className="px-3 py-3">
+                                                    <p>{stock.warehouse.name}</p>
+                                                    <p className="text-muted-foreground text-xs">
+                                                        {stock.warehouse.branch?.name ?? 'Sin sucursal'}
+                                                    </p>
+                                                </td>
+                                            )}
                                             <td className="px-3 py-3 text-right">
                                                 {formatQuantity(stock.quantity)} {stock.product.unit}
                                             </td>
@@ -307,7 +319,7 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                     </CardContent>
                 </Card>
 
-                <div className="grid gap-4 lg:grid-cols-2">
+                <div className={`grid gap-4 ${showLocations ? 'lg:grid-cols-2' : ''}`}>
                     <Card>
                         <CardHeader>
                             <CardTitle>Ajuste manual</CardTitle>
@@ -318,7 +330,7 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                         <CardContent>
                             {noProducts || noWarehouses ? (
                                 <p className="text-muted-foreground text-sm">
-                                    Necesitas al menos un producto y un almacén para ajustar stock.
+                                    Necesitas al menos un producto para ajustar stock.
                                 </p>
                             ) : (
                                 <form onSubmit={submitAdjustment} className="grid gap-4">
@@ -342,26 +354,28 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                                         <InputError message={adjustment.errors.product_id} />
                                     </div>
 
-                                    <div className="grid gap-2">
-                                        <Label htmlFor="adjust_warehouse">Almacén</Label>
-                                        <select
-                                            id="adjust_warehouse"
-                                            value={adjustment.data.warehouse_id}
-                                            onChange={(event) => adjustment.setData('warehouse_id', event.target.value)}
-                                            disabled={adjustment.processing}
-                                            className={selectClassName}
-                                            required
-                                        >
-                                            <option value="">Selecciona un almacén</option>
-                                            {warehouses.map((warehouse) => (
-                                                <option key={warehouse.id} value={String(warehouse.id)}>
-                                                    {warehouse.name}
-                                                    {warehouse.branch ? ` · ${warehouse.branch.name}` : ''}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <InputError message={adjustment.errors.warehouse_id} />
-                                    </div>
+                                    {showWarehousePicker && (
+                                        <div className="grid gap-2">
+                                            <Label htmlFor="adjust_warehouse">Almacén</Label>
+                                            <select
+                                                id="adjust_warehouse"
+                                                value={adjustment.data.warehouse_id}
+                                                onChange={(event) => adjustment.setData('warehouse_id', event.target.value)}
+                                                disabled={adjustment.processing}
+                                                className={selectClassName}
+                                                required
+                                            >
+                                                <option value="">Selecciona un almacén</option>
+                                                {warehouses.map((warehouse) => (
+                                                    <option key={warehouse.id} value={String(warehouse.id)}>
+                                                        {warehouse.name}
+                                                        {showLocations && warehouse.branch ? ` · ${warehouse.branch.name}` : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <InputError message={adjustment.errors.warehouse_id} />
+                                        </div>
+                                    )}
 
                                     <div className="grid gap-4 sm:grid-cols-2">
                                         <div className="grid gap-2">
@@ -401,6 +415,7 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                         </CardContent>
                     </Card>
 
+                    {showLocations && (
                     <Card>
                         <CardHeader>
                             <CardTitle>Transferencia</CardTitle>
@@ -513,6 +528,7 @@ export default function InventoryIndex({ stocks, warehouses, products, filters, 
                             )}
                         </CardContent>
                     </Card>
+                    )}
                 </div>
             </div>
         </TenantLayout>

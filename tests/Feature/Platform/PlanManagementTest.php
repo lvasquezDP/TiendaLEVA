@@ -125,10 +125,35 @@ class PlanManagementTest extends TestCase
         $this->assertSame([], $plan->enabledFeatures());
         $this->assertFalse($plan->hasFeature('supplier_documents'));
 
-        // Legacy plans without explicit features keep all features enabled.
+        // Legacy plans without explicit features keep only the original functions enabled;
+        // multi_store and locations are never inherited implicitly.
         $legacy = Plan::factory()->create(['slug' => 'legacy', 'features' => null]);
-        $this->assertSame(array_keys(Plan::FEATURES), $legacy->enabledFeatures());
+        $this->assertSame(Plan::LEGACY_FEATURES, $legacy->enabledFeatures());
         $this->assertTrue($legacy->hasFeature('advanced_reports'));
+        $this->assertFalse($legacy->hasFeature('multi_store'));
+        $this->assertFalse($legacy->hasFeature('locations'));
+    }
+
+    public function test_editing_a_legacy_plan_does_not_accidentally_enable_new_features(): void
+    {
+        $legacy = Plan::factory()->create([
+            'name' => 'Plan legado',
+            'slug' => 'legado',
+            'features' => null,
+        ]);
+
+        Livewire::actingAs($this->admin)
+            ->test(EditPlan::class, ['record' => $legacy->getRouteKey()])
+            ->fillForm(['name' => 'Plan legado editado'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $legacy->refresh();
+
+        $this->assertSame('Plan legado editado', $legacy->name);
+        $this->assertSame(Plan::LEGACY_FEATURES, $legacy->enabledFeatures());
+        $this->assertFalse($legacy->hasFeature('multi_store'));
+        $this->assertFalse($legacy->hasFeature('locations'));
     }
 
     public function test_paquetes_resource_labels_and_listing(): void

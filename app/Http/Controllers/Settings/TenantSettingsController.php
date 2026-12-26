@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Settings;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\UpdateTenantSettingsRequest;
 use App\Models\Tenant;
+use App\Services\Tenancy\UserLanding;
 use App\Tenancy\TenantContext;
 use DateTimeZone;
 use Illuminate\Http\RedirectResponse;
@@ -45,7 +46,7 @@ class TenantSettingsController extends Controller
         ]);
     }
 
-    public function update(UpdateTenantSettingsRequest $request, Tenant $tenant): RedirectResponse
+    public function update(UpdateTenantSettingsRequest $request, Tenant $tenant, UserLanding $landing): RedirectResponse
     {
         $validated = $request->validated();
 
@@ -60,8 +61,12 @@ class TenantSettingsController extends Controller
             ['value' => ['text' => $validated['receipt_footer'] ?? '']],
         );
 
-        return app(TenantContext::class)->has()
-            ? to_route('tenant.dashboard')->with('success', 'Configuración de la tienda actualizada.')
-            : to_route('dashboard')->with('success', 'Configuración de la tienda actualizada.');
+        if (app(TenantContext::class)->has()) {
+            return to_route('tenant.dashboard')->with('success', 'Configuración de la tienda actualizada.');
+        }
+
+        session()->flash('success', 'Configuración de la tienda actualizada.');
+
+        return $landing->redirectResponse($landing->handoffWhenNeeded($request->user(), $tenant, $landing->appUrlFor($tenant)));
     }
 }

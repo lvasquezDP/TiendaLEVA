@@ -25,4 +25,14 @@ class TenantUrl
     {
         return self::for($tenant).'/app';
     }
+
+    /**
+     * @param  array<string, string>  $query
+     */
+    public static function subscription(Tenant $tenant, array $query = []): string
+    {
+        $url = self::for($tenant).'/app/suscripcion';
+
+        return $query === [] ? $url : $url.'?'.http_build_query($query);
+    }
 }

@@ -15,6 +15,42 @@ class PlanAccess
 
     public function limit(Tenant $tenant, string $key): ?int
     {
+        $overrides = $tenant->limit_overrides;
+
+        if (is_array($overrides) && array_key_exists($key, $overrides) && is_array($overrides[$key])) {
+            $value = $overrides[$key]['value'] ?? null;
+
+            return $value === null || $value === '' ? null : max(0, (int) $value);
+        }
+
+        return $this->planFor($tenant)?->limit($key);
+    }
+
+    /**
+     * @return array{value: int|null, reason: string, updated_by_id: int|null, updated_by_name: string|null, updated_at: string|null}|null
+     */
+    public function overrideFor(Tenant $tenant, string $key): ?array
+    {
+        $overrides = $tenant->limit_overrides;
+
+        if (! is_array($overrides) || ! array_key_exists($key, $overrides) || ! is_array($overrides[$key])) {
+            return null;
+        }
+
+        $override = $overrides[$key];
+        $value = $override['value'] ?? null;
+
+        return [
+            'value' => $value === null || $value === '' ? null : max(0, (int) $value),
+            'reason' => (string) ($override['reason'] ?? ''),
+            'updated_by_id' => isset($override['updated_by_id']) ? (int) $override['updated_by_id'] : null,
+            'updated_by_name' => isset($override['updated_by_name']) ? (string) $override['updated_by_name'] : null,
+            'updated_at' => isset($override['updated_at']) ? (string) $override['updated_at'] : null,
+        ];
+    }
+
+    public function limitFromPlan(Tenant $tenant, string $key): ?int
+    {
         return $this->planFor($tenant)?->limit($key);
     }
 

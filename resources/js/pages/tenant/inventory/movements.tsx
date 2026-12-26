@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router } from '@inertiajs/react';
 import { ArrowLeft, History } from 'lucide-react';
@@ -88,6 +89,9 @@ function typeVariant(type: string): 'default' | 'secondary' | 'outline' | 'destr
 }
 
 export default function InventoryMovements({ movements, warehouses, types, filters }: MovementsProps) {
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
+    const showWarehouseFilter = showLocations && warehouses.length > 1;
     const [warehouseId, setWarehouseId] = useState(filters.warehouse_id ? String(filters.warehouse_id) : '');
     const [type, setType] = useState(filters.type ?? '');
 
@@ -128,22 +132,24 @@ export default function InventoryMovements({ movements, warehouses, types, filte
                     </CardHeader>
                     <CardContent>
                         <form onSubmit={applyFilters} className="mb-4 flex flex-wrap items-end gap-3">
-                            <div className="grid w-full max-w-xs gap-2">
-                                <Label htmlFor="filter_warehouse">Almacén</Label>
-                                <select
-                                    id="filter_warehouse"
-                                    value={warehouseId}
-                                    onChange={(event) => setWarehouseId(event.target.value)}
-                                    className={selectClassName}
-                                >
-                                    <option value="">Todos los almacenes</option>
-                                    {warehouses.map((warehouse) => (
-                                        <option key={warehouse.id} value={String(warehouse.id)}>
-                                            {warehouse.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
+                            {showWarehouseFilter && (
+                                <div className="grid w-full max-w-xs gap-2">
+                                    <Label htmlFor="filter_warehouse">Almacén</Label>
+                                    <select
+                                        id="filter_warehouse"
+                                        value={warehouseId}
+                                        onChange={(event) => setWarehouseId(event.target.value)}
+                                        className={selectClassName}
+                                    >
+                                        <option value="">Todos los almacenes</option>
+                                        {warehouses.map((warehouse) => (
+                                            <option key={warehouse.id} value={String(warehouse.id)}>
+                                                {warehouse.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
 
                             <div className="grid w-full max-w-xs gap-2">
                                 <Label htmlFor="filter_type">Tipo</Label>
@@ -175,12 +181,12 @@ export default function InventoryMovements({ movements, warehouses, types, filte
                         </form>
 
                         <div className="overflow-x-auto">
-                            <table className="w-full min-w-[900px] text-sm">
+                            <table className={`w-full ${showLocations ? 'min-w-[900px]' : 'min-w-[760px]'} text-sm`}>
                                 <thead>
                                     <tr className="text-muted-foreground border-b text-left">
                                         <th className="px-3 py-2 font-medium">Fecha</th>
                                         <th className="px-3 py-2 font-medium">Producto</th>
-                                        <th className="px-3 py-2 font-medium">Almacén</th>
+                                        {showLocations && <th className="px-3 py-2 font-medium">Almacén</th>}
                                         <th className="px-3 py-2 font-medium">Tipo</th>
                                         <th className="px-3 py-2 text-right font-medium">Cantidad</th>
                                         <th className="px-3 py-2 font-medium">Usuario</th>
@@ -195,7 +201,7 @@ export default function InventoryMovements({ movements, warehouses, types, filte
                                                 <p className="font-medium">{movement.product?.name ?? 'Producto eliminado'}</p>
                                                 <p className="text-muted-foreground text-xs">{movement.product?.sku ?? ''}</p>
                                             </td>
-                                            <td className="px-3 py-3">{movement.warehouse?.name ?? '—'}</td>
+                                            {showLocations && <td className="px-3 py-3">{movement.warehouse?.name ?? '—'}</td>}
                                             <td className="px-3 py-3">
                                                 <Badge variant={typeVariant(movement.type)}>{movement.type_label}</Badge>
                                             </td>

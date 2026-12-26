@@ -10,6 +10,7 @@ use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Billing\Contracts\BillingGateway;
+use App\Support\TenantUrl;
 use Carbon\Carbon;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Request;
@@ -38,11 +39,21 @@ class MercadoPagoGateway implements BillingGateway
         return false;
     }
 
-    private function backUrl(): string
+    private function backUrl(Tenant $tenant): string
     {
         $configured = trim((string) config('billing.providers.mercadopago.back_url', ''));
 
-        return $configured !== '' ? $configured : route('dashboard', ['billing' => 'success']);
+        if ($configured !== '') {
+            return $configured;
+        }
+
+        $plan = $tenant->subscription?->plan;
+
+        if ($plan !== null && $plan->hasFeature('multi_store')) {
+            return route('dashboard', ['billing' => 'success']);
+        }
+
+        return TenantUrl::subscription($tenant, ['billing' => 'success']);
     }
 
     public function startCheckout(Tenant $tenant, Plan $plan, User $actor): string
@@ -57,7 +68,7 @@ class MercadoPagoGateway implements BillingGateway
             'reason' => 'Suscripción '.$plan->name.' - '.$tenant->name,
             'external_reference' => (string) $tenant->id,
             'payer_email' => $actor->email,
-            'back_url' => $this->backUrl(),
+            'back_url' => $this->backUrl($tenant),
             'status' => 'pending',
             'auto_recurring' => [
                 'frequency' => $frequency,

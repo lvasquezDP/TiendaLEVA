@@ -88,6 +88,7 @@ function statusVariant(status: string): 'default' | 'secondary' | 'outline' | 'd
 export default function PurchasesIndex({ purchases, suppliers, statuses, filters }: PurchasesIndexProps) {
     const { tenant } = usePage<TenantSharedData>().props;
     const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
     const [supplierId, setSupplierId] = useState(filters.supplier_id ? String(filters.supplier_id) : '');
     const [status, setStatus] = useState(filters.status ?? '');
     const [from, setFrom] = useState(filters.from ?? '');
@@ -211,7 +212,7 @@ export default function PurchasesIndex({ purchases, suppliers, statuses, filters
                                         <th className="px-3 py-2 font-medium">Compra</th>
                                         <th className="px-3 py-2 font-medium">Fecha</th>
                                         <th className="px-3 py-2 font-medium">Proveedor</th>
-                                        <th className="px-3 py-2 font-medium">Almacén</th>
+                                        {showLocations && <th className="px-3 py-2 font-medium">Almacén</th>}
                                         <th className="px-3 py-2 text-right font-medium">Ítems</th>
                                         <th className="px-3 py-2 text-right font-medium">Total</th>
                                         <th className="px-3 py-2 font-medium">Estado</th>
@@ -228,8 +229,8 @@ export default function PurchasesIndex({ purchases, suppliers, statuses, filters
                                                 )}
                                             </td>
                                             <td className="px-3 py-3">{formatDate(purchase.purchased_at)}</td>
-                                            <td className="px-3 py-3">{purchase.supplier ?? '—'}</td>
-                                            <td className="px-3 py-3">{purchase.warehouse ?? '—'}</td>
+                                            <td className="px-3 py-3">{purchase.supplier ?? '-'}</td>
+                                            {showLocations && <td className="px-3 py-3">{purchase.warehouse ?? '-'}</td>}
                                             <td className="px-3 py-3 text-right">{purchase.items_count}</td>
                                             <td className="px-3 py-3 text-right">{money.format(Number(purchase.total))}</td>
                                             <td className="px-3 py-3">

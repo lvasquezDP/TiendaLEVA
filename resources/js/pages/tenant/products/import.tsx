@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { ArrowLeft, Download, Upload } from 'lucide-react';
@@ -110,6 +111,8 @@ function statusBadge(status: PreviewRow['status']): { label: string; variant: 'd
 
 export default function ImportProducts({ columns, templateUrl, maxRows, file, preview, warehouses, defaultWarehouseId }: ImportPageProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { hasFeature } = useTenantFeatures();
+    const showWarehousePicker = hasFeature('locations') && warehouses.length > 1;
 
     const uploadForm = useForm<UploadFormData>({ file: null });
     const confirmForm = useForm<ConfirmFormData>({
@@ -343,24 +346,26 @@ export default function ImportProducts({ columns, templateUrl, maxRows, file, pr
                             </CardHeader>
                             <CardContent>
                                 <form onSubmit={submitConfirm} className="grid gap-4">
-                                    <div className="grid max-w-md gap-2">
-                                        <Label htmlFor="warehouse_id">Almacén para stock inicial</Label>
-                                        <select
-                                            id="warehouse_id"
-                                            value={confirmForm.data.warehouse_id}
-                                            onChange={(event) => confirmForm.setData('warehouse_id', event.target.value)}
-                                            disabled={confirmForm.processing}
-                                            className={selectClassName}
-                                        >
-                                            <option value="">Sin stock inicial</option>
-                                            {warehouses.map((warehouse) => (
-                                                <option key={warehouse.id} value={String(warehouse.id)}>
-                                                    {warehouse.name}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <InputError message={confirmForm.errors.warehouse_id} />
-                                    </div>
+                                    {showWarehousePicker && (
+                                        <div className="grid max-w-md gap-2">
+                                            <Label htmlFor="warehouse_id">Almacén para stock inicial</Label>
+                                            <select
+                                                id="warehouse_id"
+                                                value={confirmForm.data.warehouse_id}
+                                                onChange={(event) => confirmForm.setData('warehouse_id', event.target.value)}
+                                                disabled={confirmForm.processing}
+                                                className={selectClassName}
+                                            >
+                                                <option value="">Sin stock inicial</option>
+                                                {warehouses.map((warehouse) => (
+                                                    <option key={warehouse.id} value={String(warehouse.id)}>
+                                                        {warehouse.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <InputError message={confirmForm.errors.warehouse_id} />
+                                        </div>
+                                    )}
 
                                     <div className="flex flex-wrap gap-2">
                                         <Button type="submit" disabled={confirmForm.processing || validCount === 0}>

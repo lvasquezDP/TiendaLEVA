@@ -2,6 +2,7 @@ import ProductForm, { type CategoryOption, type ProductData, type TaxOption, typ
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head } from '@inertiajs/react';
 import { Warehouse } from 'lucide-react';
@@ -40,6 +41,8 @@ const breadcrumbs: BreadcrumbItem[] = [
 ];
 
 export default function EditProduct({ product, stocks, categories, taxes, warehouses, defaultWarehouseId, units, imageMaxKb }: EditProductProps) {
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
     return (
         <TenantLayout breadcrumbs={breadcrumbs}>
             <Head title={`Editar ${product.name}`} />
@@ -74,7 +77,7 @@ export default function EditProduct({ product, stocks, categories, taxes, wareho
                             <Warehouse className="size-4" />
                             Stock actual
                         </CardTitle>
-                        <CardDescription>Distribución por almacén.</CardDescription>
+                        <CardDescription>{showLocations ? 'Distribución por almacén.' : 'Existencias disponibles.'}</CardDescription>
                     </CardHeader>
                     <CardContent>
                         {!product.track_stock ? (
@@ -86,7 +89,7 @@ export default function EditProduct({ product, stocks, categories, taxes, wareho
                                 <table className="w-full min-w-[420px] text-sm">
                                     <thead>
                                         <tr className="text-muted-foreground border-b text-left">
-                                            <th className="px-3 py-2 font-medium">Almacén</th>
+                                            {showLocations && <th className="px-3 py-2 font-medium">Almacén</th>}
                                             <th className="px-3 py-2 text-right font-medium">Cantidad</th>
                                             <th className="px-3 py-2 text-right font-medium">Mínimo</th>
                                         </tr>
@@ -94,7 +97,7 @@ export default function EditProduct({ product, stocks, categories, taxes, wareho
                                     <tbody>
                                         {stocks.map((stock) => (
                                             <tr key={stock.id} className="border-b last:border-0">
-                                                <td className="px-3 py-2">{stock.warehouse ?? 'Sin almacén'}</td>
+                                                {showLocations && <td className="px-3 py-2">{stock.warehouse ?? 'Sin almacén'}</td>}
                                                 <td className="px-3 py-2 text-right">
                                                     {stock.quantity.toLocaleString('es', { maximumFractionDigits: 3 })}
                                                 </td>
@@ -109,7 +112,11 @@ export default function EditProduct({ product, stocks, categories, taxes, wareho
                         )}
 
                         <div className="mt-4">
-                            <Badge variant="outline">Los ajustes y transferencias se gestionan desde Inventario.</Badge>
+                            <Badge variant="outline">
+                                {showLocations
+                                    ? 'Los ajustes y transferencias se gestionan desde Inventario.'
+                                    : 'Los ajustes de inventario se gestionan desde Inventario.'}
+                            </Badge>
                         </div>
                     </CardContent>
                 </Card>

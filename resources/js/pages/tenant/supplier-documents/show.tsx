@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileText, Loader2, Plus, Save, Upload } from 'lucide-react';
@@ -232,6 +233,9 @@ export default function ShowSupplierDocument({
     today,
 }: ShowSupplierDocumentProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
+    const showWarehousePicker = showLocations && warehouses.length > 1;
     const isProcessing = document.status === 'uploaded' || document.status === 'processing';
     const isReview = document.status === 'review';
     const [creatingLine, setCreatingLine] = useState<DocumentLine | null>(null);
@@ -339,7 +343,7 @@ export default function ShowSupplierDocument({
             return;
         }
 
-        if (receive && !window.confirm('¿Confirmar el documento y recibir la compra? Se sumará el stock al almacén seleccionado.')) {
+        if (receive && !window.confirm(showLocations ? '¿Confirmar el documento y recibir la compra? Se sumará el stock al almacén seleccionado.' : '¿Confirmar el documento y recibir la compra? Se sumará el stock al inventario.')) {
             return;
         }
 
@@ -531,7 +535,11 @@ export default function ShowSupplierDocument({
                         <Card>
                             <CardHeader>
                                 <CardTitle>Datos de la compra</CardTitle>
-                                <CardDescription>Revisa la cabecera y el almacén donde se sumará el stock si decides recibirla.</CardDescription>
+                                <CardDescription>
+                                    {showLocations
+                                        ? 'Revisa la cabecera y el almacén donde se sumará el stock si decides recibirla.'
+                                        : 'Revisa la cabecera antes de crear la compra si decides recibirla.'}
+                                </CardDescription>
                             </CardHeader>
                             <CardContent className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                                 <div className="grid gap-2">
@@ -553,24 +561,26 @@ export default function ShowSupplierDocument({
                                     <InputError message={errors.supplier_id} />
                                 </div>
 
-                                <div className="grid gap-2">
-                                    <Label htmlFor="warehouse_id">Almacén</Label>
-                                    <select
-                                        id="warehouse_id"
-                                        value={data.warehouse_id}
-                                        onChange={(event) => setData('warehouse_id', event.target.value)}
-                                        disabled={processing}
-                                        className={selectClassName}
-                                    >
-                                        <option value="">Selecciona un almacén</option>
-                                        {warehouses.map((warehouse) => (
-                                            <option key={warehouse.id} value={String(warehouse.id)}>
-                                                {warehouse.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                    <InputError message={errors.warehouse_id} />
-                                </div>
+                                {showWarehousePicker && (
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="warehouse_id">Almacén</Label>
+                                        <select
+                                            id="warehouse_id"
+                                            value={data.warehouse_id}
+                                            onChange={(event) => setData('warehouse_id', event.target.value)}
+                                            disabled={processing}
+                                            className={selectClassName}
+                                        >
+                                            <option value="">Selecciona un almacén</option>
+                                            {warehouses.map((warehouse) => (
+                                                <option key={warehouse.id} value={String(warehouse.id)}>
+                                                    {warehouse.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <InputError message={errors.warehouse_id} />
+                                    </div>
+                                )}
 
                                 <div className="grid gap-2">
                                     <Label htmlFor="document_number">Folio / número de documento</Label>
@@ -815,6 +825,8 @@ interface CreateProductDialogProps {
 }
 
 function CreateProductDialog({ documentId, line, products, categories, taxes, units, onClose }: CreateProductDialogProps) {
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
     const code = line.code?.trim() ?? '';
     const looksLikeBarcode = /^\d{8,14}$/.test(code);
     const codeAlreadyUsedAsSku = code !== '' && products.some((product) => product.sku.toLowerCase() === code.toLowerCase());
@@ -859,7 +871,7 @@ function CreateProductDialog({ documentId, line, products, categories, taxes, un
                 <DialogHeader>
                     <DialogTitle>Crear producto para la línea #{line.line_number}</DialogTitle>
                     <DialogDescription>
-                        Se creará en tu catálogo sin stock inicial; al recibir la compra se sumará al almacén seleccionado.
+                        Se creará en tu catálogo sin stock inicial; al recibir la compra se sumará {showLocations ? 'al almacén seleccionado' : 'al inventario'}.
                     </DialogDescription>
                 </DialogHeader>
 

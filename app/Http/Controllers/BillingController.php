@@ -82,6 +82,25 @@ class BillingController extends Controller
 
         $tenant->loadMissing('subscription');
         $subscription = $tenant->subscription;
+
+        if ($billing->isManual()) {
+            if ($subscription === null) {
+                throw new BillingException('La tienda no tiene una suscripción registrada.');
+            }
+
+            if (! in_array($subscription->status->value, ['active', 'trialing', 'past_due'], true)) {
+                throw new BillingException('No hay una suscripción activa para cancelar.');
+            }
+
+            if ($subscription->cancel_at_period_end) {
+                return back()->with('error', 'La suscripción ya está programada para cancelarse al final del periodo actual.');
+            }
+
+            $subscriptions->markCancelAtPeriodEnd($subscription, true, $subscription->provider_status);
+
+            return back()->with('success', 'Tu suscripción se cancelará al final del periodo actual. Mientras tanto conservas el acceso.');
+        }
+
         $gateway = $billing->activeGateway();
 
         if ($gateway === null || ! $gateway->isConfigured()) {

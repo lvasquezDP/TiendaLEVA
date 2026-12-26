@@ -22,6 +22,19 @@ class EditPlan extends EditRecord
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        if ($this->record->features === null) {
+            $data['features'] = Plan::LEGACY_FEATURES;
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
     protected function mutateFormDataBeforeSave(array $data): array
     {
         $data['features'] = $this->normalizeFeatures($data['features'] ?? null);

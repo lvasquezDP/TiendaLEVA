@@ -9,6 +9,7 @@ import {
     BarChart3,
     Boxes,
     Building2,
+    CreditCard,
     FileText,
     History,
     LayoutGrid,
@@ -38,7 +39,7 @@ interface TenantSharedData extends SharedData {
 
 export function TenantSidebar() {
     const { tenant, supportUnreadCount } = usePage<TenantSharedData>().props;
-    const { can } = useTenantPermissions();
+    const { can, role } = useTenantPermissions();
     const { hasFeature } = useTenantFeatures();
     const canSupport = can('support.view') && hasFeature('support_chat');
     const [supportUnread, setSupportUnread] = useState(supportUnreadCount ?? 0);
@@ -109,6 +110,14 @@ export function TenantSidebar() {
         });
     }
 
+    if (role === 'owner') {
+        workspaceNavItems.push({
+            title: 'Suscripción',
+            url: '/app/suscripcion',
+            icon: CreditCard,
+        });
+    }
+
     const catalogNavItems: NavItem[] = can('catalog.view')
         ? [
               {
@@ -162,6 +171,7 @@ export function TenantSidebar() {
                 url: '/app/locations',
                 icon: Building2,
                 permission: 'locations.manage',
+                feature: 'locations',
             },
             {
                 title: 'Inventario',

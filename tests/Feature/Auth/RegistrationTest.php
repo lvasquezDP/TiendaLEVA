@@ -7,6 +7,7 @@ use App\Mail\TenantWelcomeMail;
 use App\Models\Plan;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Support\TenantUrl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Mail;
@@ -31,7 +32,7 @@ class RegistrationTest extends TestCase
 
     private function onboardingUrl(Tenant $tenant): string
     {
-        return route('tenant.settings.edit', ['tenant' => $tenant, 'onboarding' => 1]);
+        return TenantUrl::app($tenant).'?onboarding=1';
     }
 
     public function test_registration_screen_can_be_rendered(): void
@@ -58,7 +59,7 @@ class RegistrationTest extends TestCase
         $user = User::query()->where('email', 'ana@example.com')->firstOrFail();
         $tenant = Tenant::query()->where('slug', 'mi-tienda')->firstOrFail();
 
-        $response->assertRedirect($this->onboardingUrl($tenant));
+        $this->assertTenantHandoff($response, $tenant, $this->onboardingUrl($tenant));
         Mail::assertQueued(TenantWelcomeMail::class, 1);
 
         $this->assertSame('Mi Tienda', $tenant->name);
@@ -105,7 +106,7 @@ class RegistrationTest extends TestCase
 
         $tenant = Tenant::query()->where('slug', 'mi-tienda')->firstOrFail();
 
-        $response->assertRedirect($this->onboardingUrl($tenant));
+        $this->assertTenantHandoff($response, $tenant, $this->onboardingUrl($tenant));
     }
 
     public function test_it_normalizes_a_manual_slug(): void
@@ -121,7 +122,7 @@ class RegistrationTest extends TestCase
 
         $tenant = Tenant::query()->where('slug', 'mi-tienda')->firstOrFail();
 
-        $response->assertRedirect($this->onboardingUrl($tenant));
+        $this->assertTenantHandoff($response, $tenant, $this->onboardingUrl($tenant));
     }
 
     public function test_it_rejects_reserved_slugs(): void
@@ -185,10 +186,13 @@ class RegistrationTest extends TestCase
 
         Auth::logout();
 
-        $this->post('/login', [
+        $tenant = Tenant::query()->where('slug', 'mi-tienda')->firstOrFail();
+        $login = $this->post('/login', [
             'email' => 'ana@example.com',
             'password' => 'password',
-        ])->assertRedirect(route('dashboard', absolute: false));
+        ]);
+
+        $this->assertTenantHandoff($login, $tenant, TenantUrl::app($tenant));
 
         $this->assertAuthenticated();
     }

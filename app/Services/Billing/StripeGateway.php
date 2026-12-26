@@ -9,6 +9,7 @@ use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Billing\Contracts\BillingGateway;
+use App\Support\TenantUrl;
 use Carbon\Carbon;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Request;
@@ -50,8 +51,8 @@ class StripeGateway implements BillingGateway
                 'price' => $priceId,
                 'quantity' => 1,
             ]],
-            'success_url' => route('dashboard', ['billing' => 'success']),
-            'cancel_url' => route('dashboard', ['billing' => 'cancelled']),
+            'success_url' => $this->returnUrl($tenant, ['billing' => 'success']),
+            'cancel_url' => $this->returnUrl($tenant, ['billing' => 'cancelled']),
             'client_reference_id' => (string) $tenant->id,
             'customer_email' => $actor->email,
             'metadata' => [
@@ -91,7 +92,7 @@ class StripeGateway implements BillingGateway
 
         $response = $this->client()->asForm()->post($this->baseUrl().'/billing_portal/sessions', [
             'customer' => $customerId,
-            'return_url' => route('dashboard', ['billing' => 'portal']),
+            'return_url' => $this->returnUrl($tenant, ['billing' => 'portal']),
         ]);
 
         if (! $response->successful()) {
@@ -491,5 +492,19 @@ class StripeGateway implements BillingGateway
     private function baseUrl(): string
     {
         return rtrim((string) config('billing.providers.stripe.base_url', 'https://api.stripe.com/v1'), '/');
+    }
+
+    /**
+     * @param  array<string, string>  $query
+     */
+    private function returnUrl(Tenant $tenant, array $query): string
+    {
+        $plan = $tenant->subscription?->plan;
+
+        if ($plan !== null && $plan->hasFeature('multi_store')) {
+            return route('dashboard', $query);
+        }
+
+        return TenantUrl::subscription($tenant, $query);
     }
 }

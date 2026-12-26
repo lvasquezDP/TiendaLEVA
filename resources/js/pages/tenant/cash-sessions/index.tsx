@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
 import { cashSessionStatusVariant } from '@/lib/sales';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem, type Paginated } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { Eye, Search } from 'lucide-react';
@@ -78,6 +79,8 @@ function formatDateTime(iso: string | null): string {
 
 export default function CashSessionsIndex({ sessions, devices, statuses, filters }: CashSessionsIndexProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
     const [status, setStatus] = useState(filters.status ?? '');
     const [deviceId, setDeviceId] = useState(filters.device_id ? String(filters.device_id) : '');
     const [from, setFrom] = useState(filters.from ?? '');
@@ -183,7 +186,7 @@ export default function CashSessionsIndex({ sessions, devices, statuses, filters
                                 <thead>
                                     <tr className="text-muted-foreground border-b text-left">
                                         <th className="px-3 py-2 font-medium">Sesión</th>
-                                        <th className="px-3 py-2 font-medium">Terminal / almacén</th>
+                                        <th className="px-3 py-2 font-medium">{showLocations ? 'Terminal / almacén' : 'Terminal'}</th>
                                         <th className="px-3 py-2 font-medium">Cajero(s)</th>
                                         <th className="px-3 py-2 font-medium">Apertura</th>
                                         <th className="px-3 py-2 font-medium">Cierre</th>
@@ -212,9 +215,11 @@ export default function CashSessionsIndex({ sessions, devices, statuses, filters
                                                 </td>
                                                 <td className="px-3 py-3">
                                                     <p>{session.device ?? '—'}</p>
-                                                    <p className="text-muted-foreground text-xs">
-                                                        {[session.branch, session.warehouse].filter(Boolean).join(' · ') || '—'}
-                                                    </p>
+                                                    {showLocations && (
+                                                        <p className="text-muted-foreground text-xs">
+                                                            {[session.branch, session.warehouse].filter(Boolean).join(' · ') || '—'}
+                                                        </p>
+                                                    )}
                                                 </td>
                                                 <td className="px-3 py-3">
                                                     {session.opened_by || session.closed_by

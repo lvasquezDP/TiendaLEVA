@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TenantLayout from '@/layouts/tenant-layout';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router, useForm } from '@inertiajs/react';
 import { KeyRound, Plus, Tablet, XCircle } from 'lucide-react';
@@ -91,6 +92,9 @@ export default function PosDevicesIndex({
     pairingDeviceId,
     pairingCodeTtlMinutes,
 }: PosDevicesIndexProps) {
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
+    const showLocationPickers = showLocations && (branches.length > 1 || warehouses.length > 1);
     const firstBranchId = branches[0] ? String(branches[0].id) : '';
     const firstWarehouseId = warehouses.find((warehouse) => String(warehouse.branch_id) === firstBranchId);
 
@@ -150,7 +154,9 @@ export default function PosDevicesIndex({
                 <div>
                     <h1 className="text-2xl font-semibold tracking-tight">Terminales POS</h1>
                     <p className="text-muted-foreground text-sm">
-                        Empareja cada terminal con un almacén para que la PWA del POS pueda sincronizar catálogo, stock y ventas.
+                        {showLocations
+                            ? 'Empareja cada terminal con un almacén para que la PWA del POS pueda sincronizar catálogo, stock y ventas.'
+                            : 'Empareja cada terminal para que la PWA del POS pueda sincronizar catálogo, stock y ventas.'}
                     </p>
                 </div>
 
@@ -193,43 +199,47 @@ export default function PosDevicesIndex({
                                     <InputError message={form.errors.name} />
                                 </div>
 
-                                <div className="grid gap-2">
-                                    <Label htmlFor="device_branch">Sucursal</Label>
-                                    <select
-                                        id="device_branch"
-                                        value={form.data.branch_id}
-                                        onChange={(event) => changeBranch(event.target.value)}
-                                        disabled={form.processing}
-                                        className={selectClassName}
-                                    >
-                                        <option value="">Selecciona una sucursal</option>
-                                        {branches.map((branch) => (
-                                            <option key={branch.id} value={String(branch.id)}>
-                                                {branch.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                    <InputError message={form.errors.branch_id} />
-                                </div>
+                                {showLocationPickers && (
+                                    <>
+                                        <div className="grid gap-2">
+                                            <Label htmlFor="device_branch">Sucursal</Label>
+                                            <select
+                                                id="device_branch"
+                                                value={form.data.branch_id}
+                                                onChange={(event) => changeBranch(event.target.value)}
+                                                disabled={form.processing}
+                                                className={selectClassName}
+                                            >
+                                                <option value="">Selecciona una sucursal</option>
+                                                {branches.map((branch) => (
+                                                    <option key={branch.id} value={String(branch.id)}>
+                                                        {branch.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <InputError message={form.errors.branch_id} />
+                                        </div>
 
-                                <div className="grid gap-2">
-                                    <Label htmlFor="device_warehouse">Almacén</Label>
-                                    <select
-                                        id="device_warehouse"
-                                        value={form.data.warehouse_id}
-                                        onChange={(event) => form.setData('warehouse_id', event.target.value)}
-                                        disabled={form.processing}
-                                        className={selectClassName}
-                                    >
-                                        <option value="">Selecciona un almacén</option>
-                                        {branchWarehouses.map((warehouse) => (
-                                            <option key={warehouse.id} value={String(warehouse.id)}>
-                                                {warehouse.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                    <InputError message={form.errors.warehouse_id} />
-                                </div>
+                                        <div className="grid gap-2">
+                                            <Label htmlFor="device_warehouse">Almacén</Label>
+                                            <select
+                                                id="device_warehouse"
+                                                value={form.data.warehouse_id}
+                                                onChange={(event) => form.setData('warehouse_id', event.target.value)}
+                                                disabled={form.processing}
+                                                className={selectClassName}
+                                            >
+                                                <option value="">Selecciona un almacén</option>
+                                                {branchWarehouses.map((warehouse) => (
+                                                    <option key={warehouse.id} value={String(warehouse.id)}>
+                                                        {warehouse.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <InputError message={form.errors.warehouse_id} />
+                                        </div>
+                                    </>
+                                )}
 
                                 <Button type="submit" disabled={form.processing}>
                                     <Tablet className="size-4" />
@@ -246,11 +256,11 @@ export default function PosDevicesIndex({
                         </CardHeader>
                         <CardContent>
                             <div className="overflow-x-auto">
-                                <table className="w-full min-w-[760px] text-sm">
+                                <table className={`w-full ${showLocations ? 'min-w-[760px]' : 'min-w-[620px]'} text-sm`}>
                                     <thead>
                                         <tr className="text-muted-foreground border-b text-left">
                                             <th className="px-3 py-2 font-medium">Terminal</th>
-                                            <th className="px-3 py-2 font-medium">Sucursal / almacén</th>
+                                            {showLocations && <th className="px-3 py-2 font-medium">Sucursal / almacén</th>}
                                             <th className="px-3 py-2 font-medium">Estado</th>
                                             <th className="px-3 py-2 font-medium">Último uso</th>
                                             <th className="px-3 py-2 text-right font-medium">Acciones</th>
@@ -263,10 +273,12 @@ export default function PosDevicesIndex({
                                                     <p className="font-medium">{device.name}</p>
                                                     <p className="text-muted-foreground font-mono text-xs">{device.uuid}</p>
                                                 </td>
-                                                <td className="px-3 py-3">
-                                                    <p>{device.branch?.name ?? '—'}</p>
-                                                    <p className="text-muted-foreground text-xs">{device.warehouse?.name ?? '—'}</p>
-                                                </td>
+                                                {showLocations && (
+                                                    <td className="px-3 py-3">
+                                                        <p>{device.branch?.name ?? '—'}</p>
+                                                        <p className="text-muted-foreground text-xs">{device.warehouse?.name ?? '—'}</p>
+                                                    </td>
+                                                )}
                                                 <td className="px-3 py-3">
                                                     <Badge variant={statusVariant(device.status)}>{device.status_label}</Badge>
                                                     {device.status === 'pending' && device.pairing_expires_at && (

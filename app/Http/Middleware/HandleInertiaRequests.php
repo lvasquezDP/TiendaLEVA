@@ -49,7 +49,7 @@ class HandleInertiaRequests extends Middleware
                 'user' => $request->user(),
             ],
             'tenant' => fn (): ?array => app(TenantContext::class)->get()
-                ?->only(['id', 'name', 'slug', 'currency', 'timezone']),
+                ?->only(['id', 'name', 'slug', 'currency', 'timezone', 'status']),
             'tenantRole' => fn (): ?string => app(TenantAccess::class)
                 ->role($request->user(), app(TenantContext::class)->get())?->value,
             'tenantPermissions' => fn (): array => app(TenantAccess::class)

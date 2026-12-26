@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import TenantLayout from '@/layouts/tenant-layout';
 import { cashSessionStatusVariant, saleStatusVariant } from '@/lib/sales';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, usePage } from '@inertiajs/react';
 import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react';
@@ -74,6 +75,8 @@ function formatDateTime(iso: string | null): string {
 
 export default function CashSessionShow({ session }: CashSessionShowProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
 
     const breadcrumbs: BreadcrumbItem[] = [
         {
@@ -116,8 +119,8 @@ export default function CashSessionShow({ session }: CashSessionShowProps) {
                     </div>
                     <p className="text-muted-foreground text-sm">
                         {session.device?.name ?? 'Terminal'}
-                        {session.branch ? ` · ${session.branch.name}` : ''}
-                        {session.warehouse ? ` · ${session.warehouse.name}` : ''}
+                        {showLocations && session.branch ? ` · ${session.branch.name}` : ''}
+                        {showLocations && session.warehouse ? ` · ${session.warehouse.name}` : ''}
                     </p>
                     <p className="text-muted-foreground text-xs">
                         {session.opened_by ? `Abrió: ${session.opened_by}` : 'Cajero de apertura no registrado'}

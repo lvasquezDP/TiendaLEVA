@@ -6,6 +6,7 @@ use App\Models\Plan;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Billing\SubscriptionManager;
+use App\Support\TenantUrl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -50,14 +51,15 @@ class TenantSettingsTest extends TestCase
 
     public function test_owner_can_update_the_tenant_settings(): void
     {
-        $this->actingAs($this->owner)
+        $response = $this->actingAs($this->owner)
             ->put(route('tenant.settings.update', $this->tenant), [
                 'name' => 'Tienda Actualizada',
                 'currency' => 'COP',
                 'timezone' => 'America/Bogota',
                 'receipt_footer' => 'Gracias por comprar',
-            ])
-            ->assertRedirect(route('dashboard', absolute: false));
+            ]);
+
+        $this->assertTenantHandoff($response, $this->tenant, TenantUrl::app($this->tenant));
 
         $this->tenant->refresh();
 

@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import TenantLayout from '@/layouts/tenant-layout';
 import { paymentMethodLabel } from '@/lib/sales';
+import { useTenantFeatures } from '@/lib/tenant-permissions';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, usePage } from '@inertiajs/react';
 import { ArrowLeft, RotateCcw } from 'lucide-react';
@@ -63,6 +64,8 @@ function formatDateTime(iso: string | null): string {
 
 export default function CreditNoteShow({ creditNote }: CreditNoteShowProps) {
     const { tenant } = usePage<TenantSharedData>().props;
+    const { hasFeature } = useTenantFeatures();
+    const showLocations = hasFeature('locations');
 
     const breadcrumbs: BreadcrumbItem[] = [
         {
@@ -148,9 +151,13 @@ export default function CreditNoteShow({ creditNote }: CreditNoteShowProps) {
                     <Card>
                         <CardHeader className="pb-2">
                             <CardDescription>Reposición de stock</CardDescription>
-                            <CardTitle className="text-lg font-semibold">{creditNote.warehouse?.name ?? '—'}</CardTitle>
+                            <CardTitle className="text-lg font-semibold">
+                                {showLocations ? (creditNote.warehouse?.name ?? '—') : 'Inventario actualizado'}
+                            </CardTitle>
                         </CardHeader>
-                        <CardContent className="text-muted-foreground text-xs">{creditNote.branch?.name ?? '—'}</CardContent>
+                        <CardContent className="text-muted-foreground text-xs">
+                            {showLocations ? (creditNote.branch?.name ?? '—') : `${creditNote.items.length} líneas repuestas al inventario`}
+                        </CardContent>
                     </Card>
                 </div>
 
